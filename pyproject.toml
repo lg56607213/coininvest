@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coin-radar-lab"
+version = "0.1.0"
+description = "개인용 코인 시장 연구 도구 (Bybit 공개 데이터, 주문 기능 없음)"
+requires-python = ">=3.12,<3.13"
+# 직접 의존성은 정확한 버전으로 고정. 전이 의존성 포함 전체 잠금은 requirements.lock
+dependencies = [
+  "httpx==0.29.0",
+  "polars==2.2.0",
+  "pyarrow==26.0.1",
+  "duckdb==2.0.1",
+  "pyyaml==6.0.4",
+  "pydantic==2.14.4",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["backend"]
+markers = ["live: 실제 Bybit 공개 API를 호출하는 테스트 (기본 제외, -m live 로 실행)"]
+addopts = "-m 'not live'"

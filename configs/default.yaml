@@ -1,0 +1,72 @@
+# Coin Radar Lab 기본 설정 (Phase 0~1)
+# 모든 기준값은 여기서 관리한다. 코드에 상수로 박지 않는다.
+
+exchange: bybit
+category: linear
+
+api:
+  base_url: "https://api.bybit.com"
+  timeout_sec: 20
+  # 공식 IP 한도: 5초 600회(=120 req/s). 한도 근처 운용은 비권장 → 보수적으로 설정
+  max_requests_per_sec: 15
+  max_workers: 4
+  retry:
+    max_attempts: 6
+    base_delay_sec: 1.0
+    max_delay_sec: 60.0
+    jitter_ratio: 0.3
+  # 403 "access too frequent" 수신 시 공식 문서 권고: 모든 세션 종료 후 최소 10분 대기
+  ban_wait_sec: 600
+  # 재시도할 retCode (10006: Too many visits, 10016: server error, 10000: server timeout)
+  retryable_ret_codes: [10000, 10006, 10016]
+
+universe:
+  contract_type: LinearPerpetual
+  settle_coin: USDT
+  status: Trading
+  # "" = 일반 코인, innovation = 신규/혁신존 코인. stock/ETF/commodity/forex(TradFi)는 제외
+  symbol_types: ["", "innovation"]
+  instruments_page_limit: 1000
+
+sample:
+  symbols: [BTCUSDT, ETHUSDT, SOLUSDT, XRPUSDT, DOGEUSDT, 1000PEPEUSDT, SUIUSDT, WIFUSDT, ARBUSDT, ONDOUSDT]
+  days: 7
+
+full:
+  days: 730
+
+datasets:
+  kline:
+    interval: "60"          # Bybit interval 코드(분). 60 = 1시간
+    interval_ms: 3600000
+    page_limit: 1000        # 공식 최대 1000
+  open_interest:
+    interval_time: "1h"
+    interval_ms: 3600000
+    page_limit: 200         # 공식 최대 200
+    # OI timestamp가 '해당 시각 스냅샷'인지 '구간 집계'인지 공식 문서에 명시 없음
+    # → 누수 방지를 위해 보수적으로 timestamp + interval 이후에 사용 가능하다고 본다
+    availability_lag_ms: 3600000
+  funding:
+    page_limit: 200         # 공식 최대 200
+    # 과거 펀딩 주기는 종목마다 다르고 바뀔 수 있다(실측: 60/240/480분)
+    min_interval_ms: 3600000
+    allowed_intervals_ms: [3600000, 7200000, 14400000, 28800000]
+    availability_lag_ms: 0  # 정산 시각에 확정
+
+quality:
+  # 갭 재조회 최대 횟수
+  gap_refetch_rounds: 1
+  # 거래대금 이상치 플래그: 종목 중앙값 대비 배수
+  turnover_spike_ratio: 50
+  # 결측률이 이 값을 넘으면 sample 단계 실패로 판정
+  max_missing_ratio_sample: 0.0
+  max_missing_ratio_full: 0.01
+
+storage:
+  data_dir: data
+  raw_subdir: raw
+  state_db: data/state/jobs.sqlite
+  reports_dir: data/reports
+  backups_dir: backups
+  parquet_compression: zstd

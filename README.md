@@ -1,0 +1,65 @@
+# Coin Radar Lab
+
+개인용 코인 시장 연구 도구입니다. Bybit V5 **공개** 시장 데이터(USDT 무기한 선물)로 급등·급락 전조를 연구합니다.
+**주문·출금 기능은 없고 개인 API 키도 쓰지 않습니다.** 투자 권유가 아닙니다.
+
+- 명세: [docs/SPEC.md](docs/SPEC.md) · 요구사항: [docs/requirements.md](docs/requirements.md) · 아키텍처: [docs/architecture.md](docs/architecture.md)
+- 데이터 사전: [docs/data-dictionary.md](docs/data-dictionary.md) · 로드맵: [docs/roadmap.md](docs/roadmap.md) · 테스트: [docs/test-plan.md](docs/test-plan.md)
+- 현재 단계: Phase 0~1 완료 → [docs/phase-reports/phase-0-1.md](docs/phase-reports/phase-0-1.md)
+
+## 요구 환경
+Windows 10/11, Python 3.12, 디스크 여유 수 GB (전 종목 2년 1시간봉 기준). 아래 명령은 프로젝트 폴더의 PowerShell에서 실행합니다.
+
+## 설치 (최초 1회)
+```powershell
+cd C:\Users\lg566\coin-radar-lab
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.lock
+.\.venv\Scripts\python -m pip install -e . --no-deps
+# 스크립트 실행이 막히면(현재 창에만 적용):
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+## 실행
+```powershell
+.\scripts\collect.ps1 -Mode sample            # 10종목 × 7일 샘플 (수 초)
+.\scripts\collect.ps1 -Mode full              # 전 종목(약 516개) × 2년, 백그라운드 (약 1~1.5시간)
+.\scripts\status.ps1                          # 실행 여부, 최근 작업, 로그 끝부분
+```
+같은 명령을 다시 실행하면 저장된 범위 바깥(새로 확정된 봉 등)만 추가로 받습니다(증분·멱등).
+결과 리포트는 `data\reports\{job_id}_quality.md`, 로그는 `logs\{job_id}.log` 에 남습니다.
+
+## 중지
+```powershell
+.\scripts\stop.ps1
+```
+파일은 원자적으로 교체되므로 중간에 멈춰도 Parquet가 깨지지 않습니다.
+
+## 재시작 (중단된 작업 재개)
+```powershell
+.\scripts\restart.ps1        # 마지막 미완료 job을 같은 job-id로 재개, 완료된 종목은 건너뜀
+# 직접 지정: .\scripts\collect.ps1 -Mode full -JobId full-730d-20261211
+```
+PC 절전·재부팅 뒤에도 `restart.ps1` 하나로 이어서 받을 수 있습니다.
+HTTP 403(IP 호출 한도 초과)으로 멈췄다면 공식 권고에 따라 **10분 이상 기다린 뒤** 재시작하세요.
+
+## 백업 / 복원
+```powershell
+.\scripts\stop.ps1                                  # 일관된 백업을 위해 먼저 중지 권장
+.\scripts\backup.ps1                                # backups\coin-radar-YYYYMMDD-HHmm.zip 생성
+Expand-Archive backups\coin-radar-YYYYMMDD-HHmm.zip -DestinationPath . -Force   # 복원
+```
+
+## 테스트
+```powershell
+.\scripts\test.ps1           # 오프라인 테스트 (모의 데이터)
+.\scripts\test.ps1 -Live     # + 실제 Bybit 공개 API 테스트
+```
+
+## 데이터 조회 예시
+```powershell
+.\.venv\Scripts\python -c "from app.common.config import load_config; from app.storage.parquet_store import ParquetStore; print(ParquetStore(load_config()).duckdb_query('SELECT symbol, count(*) n FROM {kline} GROUP BY 1 ORDER BY n DESC LIMIT 5'))"
+```
+
+## 설정
+모든 기준값(호출 제한, 기간, 종목 필터, 품질 기준)은 [configs/default.yaml](configs/default.yaml) 에 있습니다. 비밀키는 필요 없습니다.

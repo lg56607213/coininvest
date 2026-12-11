@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+# 실데이터·모델·로그·백업은 커밋하지 않는다
+data/
+models/
+logs/
+backups/
+.env
+*.parquet
+*.sqlite

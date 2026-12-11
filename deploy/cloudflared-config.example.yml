@@ -1,0 +1,11 @@
+# /etc/cloudflared/config.yml 예시 (실제 파일은 서버에만, 자격 증명 JSON 은 커밋 금지)
+# 만들기: cloudflared tunnel login → tunnel create coin-radar → tunnel route dns coin-radar <호스트>
+#        → sudo cloudflared service install
+tunnel: <TUNNEL_ID>
+credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
+ingress:
+  - hostname: www.coininvest.co.kr
+    service: http://127.0.0.1:8765      # 에이전트는 127.0.0.1 에만 바인딩. 외부 포트는 열지 않는다
+  - hostname: coininvest.co.kr
+    service: http://127.0.0.1:8765
+  - service: http_status:404

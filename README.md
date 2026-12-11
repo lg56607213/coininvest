@@ -34,6 +34,11 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 신호는 관측값과 평소 대비 배수만 보여 주며 확률이나 매매 권유가 아닙니다. 기준값은 `configs/default.yaml` 의 `live:` 에서 바꿉니다.
 에이전트와 과거 수집(`collect.ps1`)은 같은 파일을 쓰므로 동시에 실행되지 않게 막혀 있습니다.
 
+**보유 추적**: 화면 위쪽 "보유 추적"에 종목과 매수가를 넣으면 진입 후 최고가·수익률과 흐름 약화 조건
+(최고가 대비 되밀림, 매수가 대비 손실, 1시간 RSI 과열 후 꺾임, 볼린저 상단 위→안, 1시간 20이평 이탈,
+가격·OI 동반 감소, 펀딩비 과열, 청산 동반 하락)을 실시간으로 점검하고, 조건이 새로 켜지면 알림을 보냅니다.
+기준값은 `configs/default.yaml` 의 `live.watch`. 조건은 사용자가 정한 점검 기준이며 매매 지시가 아닙니다.
+
 ## 과거 데이터 수집
 ```powershell
 .\scripts\collect.ps1 -Mode sample            # 10종목 × 7일 샘플 (수 초)

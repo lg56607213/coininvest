@@ -123,6 +123,18 @@ live:
     browser_min_rules: 2        # 동시에 이 개수 이상 규칙을 넘으면 브라우저 알림
   events_db: data/state/events.sqlite
   history_hours: 48             # 종목 상세 화면 차트 기간
+  # 보유 종목 추적: 흐름 약화 조건(매매 지시가 아니라 사용자가 정한 점검 기준). 조건이 새로 켜지면 알림
+  watch:
+    trail_pct: 10               # 진입 후 최고가 대비 이만큼 되밀리면
+    stop_pct: 8                 # 매수가 대비 이만큼 손실이면
+    rsi_len: 14                 # 1시간봉 RSI
+    rsi_high: 70                # 최근 rsi_lookback_bars 안에 이 위였다가 아래로 내려오면 "과열 후 꺾임"
+    rsi_lookback_bars: 6
+    bb_len: 20                  # 1시간봉 볼린저: 직전 봉이 상단 위, 최신 봉이 다시 안으로
+    bb_k: 2.0
+    ma_len: 20                  # 1시간봉 종가가 이 이평 아래로 마감
+    oi_drop_pct: 5              # 1시간 OI 감소폭 + 1시간 가격 하락 동반
+    history_bars: 80            # 지표 계산에 쓰는 확정 1시간봉 수
 
 # 기술적 분석 기법별 과거 실측 빈도 (확률·예측이 아니라 "과거에 이 조건 뒤 실제로 어땠나")
 research:

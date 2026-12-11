@@ -15,12 +15,21 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.live.signals import RULE_LABELS
+from app.live.watch import WATCH_LABELS
 
 STATIC = Path(__file__).parent / "static"
+
+
+class WatchIn(BaseModel):
+    symbol: str = Field(min_length=3, max_length=30)
+    entry_price: float = Field(gt=0)
+    entry_ms: int | None = None
+    note: str = Field(default="", max_length=200)
 
 
 def create_app(agent, start_agent: bool = True) -> FastAPI:
@@ -38,8 +47,9 @@ def create_app(agent, start_agent: bool = True) -> FastAPI:
 
     def snapshot() -> dict:
         return {"rows": list(agent.rows.values()), "status": agent.status(), "events": agent.events.recent(200),
-                "labels": RULE_LABELS, "rules": agent.live.rules.model_dump(),
-                "alerts": agent.live.alerts.model_dump()}
+                "labels": {**RULE_LABELS, **WATCH_LABELS}, "rules": agent.live.rules.model_dump(),
+                "alerts": agent.live.alerts.model_dump(), "watch": list(agent.watch_view.values()),
+                "watch_cfg": agent.live.watch.model_dump()}
 
     @app.get("/")
     async def index() -> FileResponse:
@@ -69,6 +79,23 @@ def create_app(agent, start_agent: bool = True) -> FastAPI:
         if symbol not in agent.symbols:
             raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
         return await asyncio.to_thread(agent.detail, symbol)
+
+    @app.get("/api/watch")
+    async def watch_list() -> list[dict]:
+        return list(agent.watch_view.values())
+
+    @app.post("/api/watch")
+    async def watch_add(body: WatchIn) -> dict:
+        try:
+            return agent.add_watch(body.symbol.upper(), body.entry_price, body.entry_ms, body.note)
+        except KeyError:
+            raise HTTPException(404, f"감시 대상이 아닌 종목: {body.symbol}") from None
+
+    @app.delete("/api/watch/{symbol}")
+    async def watch_remove(symbol: str) -> dict:
+        if not agent.remove_watch(symbol.upper()):
+            raise HTTPException(404, f"추적 중이 아닌 종목: {symbol}")
+        return {"removed": symbol.upper()}
 
     @app.get("/api/stream", response_class=EventSourceResponse)
     async def stream() -> AsyncIterable[ServerSentEvent]:

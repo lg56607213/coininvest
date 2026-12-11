@@ -32,7 +32,26 @@
   button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
     padding: 5px 10px; cursor: pointer; font: inherit; }
   button:hover { border-color: var(--accent); }
-  .tablewrap { overflow: auto; height: calc(100% - 42px); }
+  main > section { display: flex; flex-direction: column; min-height: 0; }
+  .tablewrap { overflow: auto; flex: 1; min-height: 0; }
+  #watch { border-bottom: 1px solid var(--line); padding: 8px 12px; background: #12161c; }
+  .wadd { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .wadd h2 { font-size: 15px; margin: 0 6px 0 0; }
+  .wadd input { background: var(--panel2); border: 1px solid var(--line); color: var(--text); padding: 5px 9px;
+    border-radius: 6px; width: 130px; font: inherit; }
+  #wcards { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+  #wcards:empty { display: none; }
+  .wcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 420px; }
+  .wcard.alert { border-color: var(--down); }
+  .wtop { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; font-family: var(--mono); }
+  .wtop .ws { font-size: 18px; font-weight: 700; cursor: pointer; }
+  .wtop .wp { font-size: 18px; }
+  .wtop button { margin-left: auto; padding: 2px 8px; }
+  .wmeta { color: var(--dim); font-family: var(--mono); font-size: 12px; margin: 4px 0 6px; }
+  .cond { display: grid; grid-template-columns: 16px 170px 1fr; gap: 6px; font-size: 12px; padding: 2px 0; }
+  .cond .d { color: var(--dim); font-family: var(--mono); }
+  .cond.on { color: var(--down); font-weight: 600; } .cond.on .d { color: var(--down); }
+  .cond.na { color: #59636f; }
   table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; }
   thead th { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-weight: 500; text-align: right;
     padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; white-space: nowrap; user-select: none; }
@@ -87,6 +106,16 @@
 </header>
 <main>
   <section>
+    <div id="watch">
+      <div class="wadd">
+        <h2>보유 추적</h2>
+        <input id="wSym" placeholder="종목 (예: TRUST)" autocomplete="off">
+        <input id="wPx" placeholder="매수가" inputmode="decimal" autocomplete="off">
+        <button id="wAdd">추적 시작</button>
+        <span class="dim">조건이 새로 켜지면 알림. 조건은 config에서 정한 점검 기준이며 매매 지시가 아닙니다.</span>
+      </div>
+      <div id="wcards"></div>
+    </div>
     <div class="toolbar">
       <input type="search" id="q" placeholder="종목 검색 (예: BTC)">
       <label><input type="checkbox" id="onlyHit"> 기준 넘은 종목만</label>
@@ -244,6 +273,41 @@ function notify(evs) {
   }
 }
 
+// ---- 보유 추적 ----
+function fmtTime(ms) { return new Date(ms).toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); }
+function renderWatch(list) {
+  S.watch = list || [];
+  $("wcards").innerHTML = S.watch.map((w) => {
+    const conds = w.conditions.map((c) => {
+      const cls = c.on ? "on" : c.on === null ? "na" : "";
+      const mark = c.on ? "●" : c.on === null ? "?" : "○";
+      return `<div class="cond ${cls}"><span>${mark}</span><span>${c.label.replace("추적: ", "")}</span><span class="d">${c.detail}</span></div>`;
+    }).join("");
+    return `<div class="wcard ${w.on.length ? "alert" : ""}">
+      <div class="wtop"><span class="ws" data-s="${w.symbol}">${w.symbol.replace(/USDT$/, "")}</span>
+        <span class="wp">${fmtPrice(w.price)}</span><span>${pct(w.pnl_pct)}%</span>
+        <span class="dim">최고가 대비 ${pct(w.from_peak_pct)}%</span>
+        <button data-del="${w.symbol}">추적 해제</button></div>
+      <div class="wmeta">매수가 ${fmtPrice(w.entry_price)} (${fmtTime(w.entry_ms)}) · 진입 후 최고 ${fmtPrice(w.peak)} (${fmtTime(w.peak_ms)})
+        · 1h RSI ${w.indicators.rsi ?? "-"} · 켜진 조건 ${w.on.length}/${w.conditions.length}${w.stale ? " · 데이터 지연" : ""}</div>
+      ${conds}</div>`;
+  }).join("");
+}
+$("wcards").addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-del]")?.dataset.del;
+  if (del) { if (confirm(`${del} 추적을 해제할까요?`)) await fetch(`/api/watch/${del}`, { method: "DELETE" }); return; }
+  const s = e.target.closest("[data-s]")?.dataset.s; if (s) openDetail(s);
+});
+$("wAdd").addEventListener("click", async () => {
+  let sym = $("wSym").value.trim().toUpperCase(); const px = parseFloat($("wPx").value);
+  if (!sym || !(px > 0)) return alert("종목과 매수가를 입력하세요");
+  if (!sym.endsWith("USDT")) sym += "USDT";
+  const r = await fetch("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol: sym, entry_price: px }) });
+  if (!r.ok) return alert((await r.json()).detail || "등록 실패");
+  $("wSym").value = ""; $("wPx").value = "";
+});
+
 // ---- SSE ----
 let es;
 function connect() {
@@ -251,8 +315,9 @@ function connect() {
   es.addEventListener("snapshot", (e) => {
     const d = JSON.parse(e.data);
     S.labels = d.labels; S.rows = new Map(d.rows.map((r) => [r.symbol, r])); S.events = d.events;
-    renderStatus(d.status); S.dirty = true; renderTable(); renderTimeline();
+    renderStatus(d.status); S.dirty = true; renderTable(); renderTimeline(); renderWatch(d.watch);
   });
+  es.addEventListener("watch", (e) => renderWatch(JSON.parse(e.data)));
   es.addEventListener("rows", (e) => { for (const r of JSON.parse(e.data)) S.rows.set(r.symbol, r); S.dirty = true; });
   es.addEventListener("signals", (e) => {
     const evs = JSON.parse(e.data).reverse(); S.events = evs.concat(S.events).slice(0, 1000);

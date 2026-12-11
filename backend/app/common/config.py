@@ -124,6 +124,19 @@ class AlertsCfg(BaseModel):
     browser_min_rules: int
 
 
+class WatchCfg(BaseModel):
+    trail_pct: float
+    stop_pct: float
+    rsi_len: int
+    rsi_high: float
+    rsi_lookback_bars: int
+    bb_len: int
+    bb_k: float
+    ma_len: int
+    oi_drop_pct: float
+    history_bars: int
+
+
 class LiveCfg(BaseModel):
     ws_url: str
     topics: list[str]
@@ -145,6 +158,7 @@ class LiveCfg(BaseModel):
     alerts: AlertsCfg
     events_db: str
     history_hours: int
+    watch: WatchCfg
 
 
 class TaResearchCfg(BaseModel):

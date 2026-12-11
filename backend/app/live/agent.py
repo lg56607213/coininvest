@@ -34,6 +34,7 @@ from app.live.events import EventLog
 from app.live.signals import Metrics, describe, evaluate
 from app.live.state import H1, M5, Bar, MarketState
 from app.live.stream import StreamConnection, build_topics, chunk_topics
+from app.live.watch import WatchBook, evaluate_watch, indicators
 from app.storage.parquet_store import ParquetStore
 
 log = logging.getLogger("live.agent")
@@ -95,6 +96,9 @@ class Agent:
         self.oi_warm = {"done": 0, "total": 0}
         self.clock_offset_ms = 0          # 로컬 시계 - 거래소 시계 (지연·시간창 계산 보정)
         self.clock_rtt_ms: int | None = None
+        self.watch = WatchBook(cfg.resolve(cfg.live.events_db))   # 보유 종목 추적
+        self.watch_view: dict[str, dict] = {}
+        self._watch_closes: dict[str, tuple[int, dict[int, float]]] = {}   # 종목 → (읽은 시각, 확정 1h 종가)
 
     # ---- 수명 주기 --------------------------------------------------------
     async def start(self) -> None:
@@ -122,6 +126,7 @@ class Agent:
         if self._http:
             self._http.close()
         self.events.close()
+        self.watch.close()
 
     def _start_streams(self) -> None:
         topics = build_topics(self.symbols, self.live.topics)
@@ -184,12 +189,74 @@ class Agent:
             if dt > 0:
                 self.msgs_per_sec = round((self.msg_count - self._last_msg_count) / dt, 1)
         self._last_tick_ms, self._last_msg_count = now, self.msg_count
+        if self.watch.items or self.watch_view:
+            try:
+                self._watch_tick(now, new_events)
+            except Exception:
+                log.exception("watch tick failed")
         if changed:
             self._broadcast("rows", changed)
         if new_events:
             self._broadcast("signals", new_events)
         self._broadcast("status", self.status(now))
         return changed, new_events
+
+    # ---- 보유 종목 추적 ------------------------------------------------------
+    def _closes_1h(self, symbol: str, now: int) -> list[float]:
+        """확정 1시간봉 종가(오래된 → 최신): 저장본(1분마다 다시 읽음) + 아직 저장 전인 WS 확정봉."""
+        n = self.live.watch.history_bars
+        cached = self._watch_closes.get(symbol)
+        if not cached or now - cached[0] >= 60_000:
+            bars: dict[int, float] = {}
+            df = self.store.read("kline", symbol)
+            if df is not None:
+                for t0, c in df.sort("open_time").tail(n).select("open_time", "close").rows():
+                    bars[int(t0)] = float(c)
+            cached = (now, bars)
+            self._watch_closes[symbol] = cached
+        bars = dict(cached[1])
+        st = self.state.symbols.get(symbol)
+        if st:
+            for s, b in st.confirmed_60.items():
+                bars.setdefault(s, b.close)          # 같은 봉이면 REST 저장본 우선
+        return [bars[k] for k in sorted(bars)][-n:]
+
+    def _watch_tick(self, now: int, new_events: list[dict]) -> None:
+        c = self.live.watch
+        view: dict[str, dict] = {}
+        for sym, w in list(self.watch.items.items()):
+            row = self.rows.get(sym)
+            if row and not row.get("stale"):
+                self.watch.update_peak(sym, row.get("price"), now)
+            v = evaluate_watch(w, row, indicators(self._closes_1h(sym, now), c), c)
+            prev_on = set((self.watch_view.get(sym) or {}).get("on", []))
+            for cond in v["conditions"]:
+                k = cond["key"]
+                if cond["on"] and k not in prev_on and self.events.should_fire(sym, k, now):
+                    ev = self.events.record(now, sym, k, 1.0, f"{cond['label']} — {cond['detail']}",
+                                            v["price"], v["on"], (row or {}).get("data_ts") or now)
+                    ev["notify"] = True
+                    new_events.append(ev)
+            view[sym] = v
+        if view != self.watch_view:
+            self.watch_view = view
+            self._broadcast("watch", list(view.values()))
+
+    def add_watch(self, symbol: str, entry_price: float, entry_ms: int | None = None, note: str = "") -> dict:
+        if symbol not in self.symbols:
+            raise KeyError(symbol)
+        self.watch.add(symbol, entry_price, entry_ms or now_ms(), note)
+        evs: list[dict] = []
+        self._watch_tick(now_ms(), evs)
+        if evs:                                   # 등록 순간 이미 켜진 조건도 화면·알림으로 보낸다
+            self._broadcast("signals", evs)
+        return self.watch_view.get(symbol, {})
+
+    def remove_watch(self, symbol: str) -> bool:
+        ok = self.watch.remove(symbol)
+        self.watch_view.pop(symbol, None)
+        self._broadcast("watch", list(self.watch_view.values()))
+        return ok
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=50)

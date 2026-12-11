@@ -129,6 +129,16 @@ live:
     browser_min_rules: 2        # 동시에 이 개수 이상 규칙을 넘으면 브라우저 알림
   events_db: data/state/events.sqlite
   history_hours: 48             # 종목 상세 화면 차트 기간
+  analysis:                     # 코인 상세 '기법 분석' (/api/symbol/{symbol}/analysis). 지표 기준값은 research.ta
+    bars: 420                   # 분석에 쓰는 확정 1시간봉 수(매물대 7일·장기 이평 200 포함)
+    cross_lookback_bars: 24     # 이 시간 안의 이평·MACD 교차, RSI 과열 이력을 본다
+    bw_lookback_bars: 120       # 볼린저 밴드 폭을 직전 이 시간과 비교
+    squeeze_pctl: 20            # 밴드 폭이 하위 이 % 이하면 "수축"
+    expand_pctl: 80             # 상위 이 % 이상이면 "확장"
+    swing_pct: 5                # 파동 전환점: 고가·저가가 이 % 이상 되돌릴 때
+    swing_bars: 240             # 파동 구조를 보는 기간(시간)
+    flow_bars: 12               # 매수세 흐름을 보는 기간(시간)
+    refresh_sec: 60             # 화면이 분석을 다시 받는 주기
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"
     coingecko_page: "https://www.coingecko.com/ko/coins"

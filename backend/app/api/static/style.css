@@ -182,3 +182,19 @@ tbody tr.stale td { color: #59636f; }
 .sched { padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
 .sched:first-of-type { border-top: 0; }
 .linkbtn { background: none; border: 0; color: var(--accent); padding: 0; cursor: pointer; font: inherit; }
+
+/* ---- 코인 상세 오른쪽: 탭 + 기법 분석 ---- */
+.dbody { grid-template-columns: minmax(0, 1fr) 400px; }
+.stabs { display: flex; gap: 4px; position: sticky; top: -10px; background: var(--panel); padding: 2px 0 8px; z-index: 2; }
+.stabs button { flex: 1; padding: 6px 4px; }
+.spane { display: flex; flex-direction: column; gap: 10px; }
+#dAnalysis { display: flex; flex-direction: column; gap: 8px; }
+.sumrow { display: grid; grid-template-columns: 16px 92px 1fr; gap: 6px; padding: 3px 0; font-size: 12.5px; align-items: baseline; }
+.sumrow b { font-weight: 500; }
+.accent { color: var(--accent); }
+.tech summary { cursor: pointer; font-size: 13px; color: var(--dim); }
+.tech summary b { color: var(--text); font-weight: 600; margin-left: 4px; }
+.tech ul { margin: 8px 0 0; padding-left: 16px; font-size: 12.5px; line-height: 1.55; }
+.tech .reading { margin: 8px 0 0; padding: 7px 9px; background: #141a22; border-left: 2px solid var(--accent); border-radius: 0 6px 6px 0;
+  font-size: 12.5px; line-height: 1.5; }
+@media (max-width: 900px) { .dbody { grid-template-columns: 1fr; } }

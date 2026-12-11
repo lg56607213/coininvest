@@ -25,6 +25,11 @@ export function init() {
     pref.show[k] = e.target.checked; save(); if (D.data) draw(D.data); });
   $("dMore").addEventListener("click", () => { D.limit = Math.min(1000, (D.limit || S.chart.default_limit) * 2); load(); });
   $("dSide").addEventListener("click", async (e) => {
+    const pane = e.target.dataset?.pane;
+    if (pane) { localStorage.setItem("cr.side", pane);
+      for (const b of $("dSide").querySelectorAll("[data-pane]")) b.classList.toggle("on", b.dataset.pane === pane);
+      for (const p of $("dSide").querySelectorAll("[data-p]")) p.hidden = p.dataset.p !== pane;
+      return; }
     if (e.target.id === "dDescMore") { const o = $("dDesc").classList.toggle("open"); e.target.textContent = o ? "접기" : "더 보기"; return; }
     if (e.target.id === "dAdd") {
       const px = parseFloat($("dAddPx").value); if (!(px > 0)) return alert("매수가를 입력하세요");
@@ -48,11 +53,13 @@ export function show(sym, from) {
     .catch((e) => { if (D.sym === sym) $("dAbout").innerHTML = `<h4>코인 소개</h4><div class="empty">불러오지 못했습니다: ${esc(e.message)}</div>`; });
   api(`/api/symbol/${sym}`).then((d) => { if (D.sym !== sym) return; D.info = d; side(); D.chart.setEvents(d.events); })
     .catch((e) => msg(e.message));
-  clearInterval(D.timer);
+  clearInterval(D.timer); clearInterval(D.aTimer);
   D.timer = setInterval(refresh, (S.chart?.refresh_sec || 4) * 1000);
+  loadAnalysis();
+  D.aTimer = setInterval(loadAnalysis, (S.chart?.analysis_refresh_sec || 60) * 1000);
 }
 
-export function hide() { clearInterval(D.timer); D.timer = null; D.sym = null; D.chart.destroy(); }
+export function hide() { clearInterval(D.timer); clearInterval(D.aTimer); D.timer = null; D.sym = null; D.chart.destroy(); }
 
 function interval() { return S.chart.intervals.includes(pref.interval) ? pref.interval : S.chart.default_interval; }
 function msg(t) { $("chartMsg").textContent = t || ""; }
@@ -115,11 +122,36 @@ const x = (v, f = 1, suf = "×") => v == null ? "…" : v.toFixed(f) + suf;
 const num = (v) => v == null ? "없음" : fmtUsd(v);
 
 function skeleton() {
-  $("dSide").innerHTML = `<div class="card" id="dAbout"><h4>코인 소개</h4><div class="empty">불러오는 중…</div></div>
-    <div class="card" id="dSched"><h4>주요 일정</h4><div class="empty">불러오는 중…</div></div>
-    <div class="card" id="dNow"></div><div class="card" id="dTrack"></div>
-    <div class="card"><h4 id="dEvHead">이 종목 신호 기록</h4><div class="evlist" id="dEvents"><div class="empty">불러오는 중…</div></div></div>
-    <div class="card"><details><summary id="dBaseHead">평소 수준 (기준선)</summary><div id="dBase"></div></details></div>`;
+  const tab = localStorage.getItem("cr.side") || "analysis", hid = (k) => (k === tab ? "" : "hidden");
+  $("dSide").innerHTML = `<div class="stabs">${[["analysis", "기법 분석"], ["about", "코인 소개·일정"], ["live", "실시간·기록"]]
+      .map(([k, l]) => `<button data-pane="${k}" class="${k === tab ? "on" : ""}">${l}</button>`).join("")}</div>
+    <div class="spane" data-p="analysis" ${hid("analysis")}><div id="dAnalysis"><div class="empty">분석 중…</div></div></div>
+    <div class="spane" data-p="about" ${hid("about")}>
+      <div class="card" id="dAbout"><h4>코인 소개</h4><div class="empty">불러오는 중…</div></div>
+      <div class="card" id="dSched"><h4>주요 일정</h4><div class="empty">불러오는 중…</div></div></div>
+    <div class="spane" data-p="live" ${hid("live")}>
+      <div class="card" id="dNow"></div><div class="card" id="dTrack"></div>
+      <div class="card"><h4 id="dEvHead">이 종목 신호 기록</h4><div class="evlist" id="dEvents"><div class="empty">불러오는 중…</div></div></div>
+      <div class="card"><details><summary id="dBaseHead">평소 수준 (기준선)</summary><div id="dBase"></div></details></div></div>`;
+}
+
+const TONE = { up: ["up", "▲"], down: ["down", "▼"], hot: ["r2", "●"], cold: ["accent", "●"], neutral: ["dim", "■"], na: ["dim", "?"] };
+async function loadAnalysis() {
+  const sym = D.sym; if (!sym || document.hidden) return;
+  try {
+    const a = await api(`/api/symbol/${sym}/analysis`);
+    if (D.sym !== sym || !$("dAnalysis")) return;
+    if (a.error) { $("dAnalysis").innerHTML = `<div class="card"><div class="empty">${esc(a.error)}</div></div>`; return; }
+    const open = new Set([...$("dAnalysis").querySelectorAll("details[open]")].map((d) => d.dataset.k));
+    const first = !$("dAnalysis").querySelector("details");
+    $("dAnalysis").innerHTML = `<div class="card"><h4>한눈에 (확정 1시간봉 ${kstShort(a.as_of_ms)} 마감 기준 · ${a.bars}봉${a.gaps ? ` · 빠진 봉 ${a.gaps}` : ""})</h4>
+        ${a.sections.map((s) => `<div class="sumrow"><span class="${TONE[s.tone][0]}">${TONE[s.tone][1]}</span><span>${esc(s.title.replace(/ \(.*/, ""))}</span><b>${esc(s.state)}</b></div>`).join("")}
+        <p class="dim" style="margin:8px 0 0">▲▼는 그 기법이 통념상 읽히는 방향입니다. ${esc(a.caveat)}</p></div>` +
+      a.sections.map((s) => `<details class="card tech" data-k="${s.key}" ${first || open.has(s.key) ? "open" : ""}>
+        <summary><span class="${TONE[s.tone][0]}">${TONE[s.tone][1]}</span> ${esc(s.title)} <b>${esc(s.state)}</b></summary>
+        <ul>${s.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+        ${s.reading ? `<p class="reading">${esc(s.reading)}</p>` : ""}</details>`).join("");
+  } catch (e) { if (D.sym === sym && $("dAnalysis")) $("dAnalysis").innerHTML = `<div class="card"><div class="empty">분석을 불러오지 못했습니다: ${esc(e.message)}</div></div>`; }
 }
 
 function about() {

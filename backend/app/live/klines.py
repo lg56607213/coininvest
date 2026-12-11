@@ -137,6 +137,14 @@ class KlineService:
         self._forming[key] = (now, live)
         return live
 
+    def oi_map(self, symbol: str, since: int) -> dict[int, float]:
+        """저장된 1시간 미결제약정 표본 {시각: 값}(since 이후). 없는 시각은 넣지 않는다."""
+        df = self.a.store.read("open_interest", symbol)
+        if df is None:
+            return {}
+        return {int(t): float(v) for t, v in df.filter(pl.col("ts") >= since).select("ts", "open_interest").rows()
+                if v is not None}
+
     def _oi(self, symbol: str, times: set[int]) -> list[list]:
         """봉 시작 시각과 같은 시각의 1시간 OI 표본만(다른 시각 값으로 채우지 않는다)."""
         df = self.a.store.read("open_interest", symbol)

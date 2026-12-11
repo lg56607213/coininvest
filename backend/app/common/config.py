@@ -148,6 +148,18 @@ class WatchCfg(BaseModel):
     history_bars: int
 
 
+class AnalysisCfg(BaseModel):
+    bars: int
+    cross_lookback_bars: int
+    bw_lookback_bars: int
+    squeeze_pctl: float
+    expand_pctl: float
+    swing_pct: float
+    swing_bars: int
+    flow_bars: int
+    refresh_sec: float
+
+
 class CoinInfoCfg(BaseModel):
     coingecko_url: str
     coingecko_page: str
@@ -195,6 +207,7 @@ class LiveCfg(BaseModel):
     events_db: str
     history_hours: int
     chart: ChartCfg
+    analysis: AnalysisCfg
     coin_info: CoinInfoCfg
     watch: WatchCfg
 

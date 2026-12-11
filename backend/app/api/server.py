@@ -2,6 +2,7 @@
 
 GET /                     화면 (static/index.html). 나머지 화면 파일은 GET /static/…
 GET /api/klines           캔들 차트: 확정봉 + 진행 중 봉 + 지표·OI·펀딩 (app.live.klines)
+GET /api/symbol/{symbol}/analysis  기법별 분석(이평·볼린저·RSI·MACD·매물대·채널·파동·매수세)과 통념상 해석
 GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
 GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
 GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
@@ -25,6 +26,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.api.auth import Auth, AuthMiddleware, client_ip, login_page, parse_form
 from app.live import conditions as user_conditions
+from app.live.analysis import analyze
 from app.live.coininfo import CoinInfoService
 from app.live.klines import KlineService
 from app.live.signals import RULE_LABELS
@@ -88,7 +90,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 "alerts": agent.live.alerts.model_dump(), "watch": list(agent.watch_view.values()),
                 "watch_cfg": agent.live.watch.model_dump(),
                 "chart": {"intervals": sorted(chart_cfg.intervals, key=chart_cfg.intervals.get), "default_interval": chart_cfg.default_interval,
-                          "default_limit": chart_cfg.default_limit, "refresh_sec": chart_cfg.refresh_sec}}
+                          "default_limit": chart_cfg.default_limit, "refresh_sec": chart_cfg.refresh_sec,
+                          "analysis_refresh_sec": agent.live.analysis.refresh_sec}}
 
     @app.get("/")
     async def index() -> FileResponse:
@@ -113,6 +116,18 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if limit is not None and limit < 1:
             raise HTTPException(422, "limit 은 1 이상")
         return await asyncio.to_thread(klines.get, symbol, interval, limit)
+
+    def _analysis(symbol: str) -> dict:
+        k = klines.get(symbol, "60", agent.live.analysis.bars)
+        since = k["bars"][0][0] if k["bars"] else 0
+        return analyze(k, klines.oi_map(symbol, since), agent.rows.get(symbol), agent.cfg.research.ta, agent.live.analysis)
+
+    @app.get("/api/symbol/{symbol}/analysis")
+    async def symbol_analysis(symbol: str) -> dict:
+        symbol = symbol.upper()
+        if symbol not in agent.symbols:
+            raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
+        return await asyncio.to_thread(_analysis, symbol)
 
     @app.get("/api/coin/{symbol}/info")
     async def api_coin_info(symbol: str) -> dict:

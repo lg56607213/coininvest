@@ -262,6 +262,8 @@ research:
     rvol_mult: 5.0
     min_turnover_24h_usdt: 300000   # 이보다 작은 시점의 신호는 제외(실시간 화면과 같은 하한)
     split_ms: 1765000000000     # 기간 안정성 비교용 경계(2025-12-06 UTC 부근): 앞/뒤 1년
+    prob_prior_n: 30            # 종목별 상승·하락 비율을 전체 쪽으로 당기는 세기(DEV_PLAN_v1 §3.4의 m)
+    prob_min_n: 20              # 종목 표본이 이보다 적으면 '표본 부족' 표시
 
 # 사용자조건: 사용자가 이름 붙여 저장한 종목 찾기 기준. 결과는 관측값 순위이며 확률이 아니다.
 # 실행: python -m app.live.conditions run u1 / run u2 / list / review
@@ -271,6 +273,8 @@ user_conditions:
   ta_flow_bars: 12              # "최근 흐름 구간"(등락·양봉 수·거래대금 추세) 길이
   ta_scan_max: 200              # 지표 항목이 든 조건은 실시간 항목을 통과한 종목 중 24시간 거래대금 상위 이만큼만 지표를 계산
   ta_stale_hours: 3             # 마지막 확정봉이 이보다 오래됐으면 지표 = 판단 불가
+  history_dir: "derived/cond_history"   # 조건별 과거 실측(app.research.cond_history) 결과 파일. storage.data_dir 아래
+  history_ttl_hours: 24         # 이보다 오래된 결과는 화면을 열 때 다시 계산한다
   blocks:                       # 조건 편집기의 '자주 쓰는 조각'(눌러서 넣는 기본값. 넣은 뒤 화면에서 고친다)
     - {name: "오르는 중 + 새 돈 유입", rules: [{field: chg_1h, op: ">=", value: 1}, {field: oi_chg_1h, op: ">=", value: 1}]}
     - {name: "거래대금 급증", rules: [{field: rvol_1h_recent, op: ">=", value: 3}]}

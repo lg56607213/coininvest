@@ -9,20 +9,99 @@ function metric(v) { return typeof v === "number" ? (Math.abs(v) >= 1000 ? Math.
   : v === true ? "예" : v === false ? "아니오" : esc(v ?? "-"); }
 const mlabel = (k) => F?.metric_labels?.[k] || k;
 
+// ---- 설명: 왜 나왔나(항목별 지금 값·기준·뜻) · 과거 실측(조건 성립 뒤 24시간 오름·내림 비율과 표본 수) ----
+const HIST = new Map(), PICKS = new Map(), timers = new Map();      // 조건 id → 과거 실측 응답 / 마지막 실행 결과 / 다시 묻기 타이머
+const day = (ms) => ms ? new Date(ms).toLocaleDateString("ko-KR", { timeZone: "Asia/Seoul" }) : "-";
+const pp = (v) => v == null ? "-" : `${v}%`;
+function split(up, down) {           // 오름·내림 비율 막대(나머지는 변동 없음)
+  return `<span class="split" role="img" aria-label="오름 ${up}%, 내림 ${down}%"><i class="u" style="width:${up}%"></i><i class="d" style="width:${down}%"></i></span>`;
+}
+
+function whyHtml(p, meaning) {
+  if (!p.why?.length) return '<span class="dim">근거 항목을 불러오지 못했습니다.</span>';
+  return p.why.map((i) => { const m = meaning?.[i.key];
+    return `<div class="why ${i.ok === false ? "off" : i.ok === null ? "na" : ""}"><span class="mk">${i.ok ? "✓" : i.ok === false ? "×" : "?"}</span>
+      <div><b>${esc(i.label)}</b> <span class="val">${esc(i.detail)}</span>${i.ok === null ? ' <span class="dim">판단 불가</span>' : ""}
+      ${m ? `<p>${esc(m.what)} ${esc(m.why)}</p>` : ""}</div></div>`; }).join("");
+}
+
+function probHtml(cid, sym) {
+  const h = HIST.get(cid), d = h?.data, pr = h?.probs?.[sym];
+  if (!cid) return '<span class="dim">조건을 저장하면 저장된 과거 자료로 이 조건의 실측 비율을 계산해 보여 줍니다.</span>';
+  if (!h || (h.status === "computing" && !d)) return '<span class="dim">저장된 과거 자료로 계산하는 중…</span>';
+  if (h.status === "unsupported" || h.status === "error") return `<span class="dim">${esc(h.reason)}</span>`;
+  if (!pr) return '<span class="dim">저장된 과거 기간에 이 조건이 성립한 사례가 없어 비율을 낼 수 없습니다(표본 0).</span>';
+  const a = d.all, b = d.baseline;
+  return `<div class="prob"><span class="pbig up">상승확률 ${pr.up_pct}%</span><span class="pbig down">하락확률 ${pr.down_pct}%</span>${split(pr.up_pct, pr.down_pct)}
+      ${pr.thin ? '<span class="tag warn">표본 부족</span>' : ""}</div>
+    <p>과거 ${day(d.span_ms[0])} ~ ${day(d.span_ms[1])} 동안 이 조건이 새로 성립한 뒤 ${d.horizon_h}시간을 센 실측입니다.
+      ${pr.n_sym ? `${base(sym)}에서는 <b>${pr.n_sym}번</b> 성립했고 그 뒤 오른 것이 ${pr.up_sym}번, 내린 것이 ${pr.down_sym}번이었습니다.`
+        : `${base(sym)}에서는 이 기간에 성립한 적이 없습니다.`}
+      전체 종목에서는 <b>${a.n.toLocaleString("en-US")}번</b> 중 오름 ${a.up_pct}% · 내림 ${a.down_pct}%였습니다.
+      ${!pr.n_sym ? "그래서 전체 종목의 값을 그대로 보여 줍니다." : pr.n_sym < d.min_n ? `이 종목 표본이 ${d.min_n}번보다 적어 전체 값 쪽으로 당겨 계산했습니다.`
+        : "이 종목 표본이 충분해 종목 자신의 기록에 가깝게 계산했습니다."}</p>
+    <p>조건 없이 아무 때나 봤을 때는 오름 ${pp(b.up_pct)} · 내림 ${pp(b.down_pct)}였습니다. 이 종목의 상승확률은 그보다 <b>${
+      Math.abs(pr.up_pct - b.up_pct).toFixed(1)}%p ${pr.up_pct >= b.up_pct ? "높습니다" : "낮습니다"}</b>.
+      <span class="dim">과거 실측 기준이며 미래를 보장하지 않습니다. 매매 권유가 아닙니다.</span></p>`;
+}
+
+function histHtml(cid) {
+  const h = HIST.get(cid), d = h?.data;
+  if (!h || (h.status === "computing" && !d)) return '<div class="hist"><h5>과거 실측</h5><span class="dim">저장된 과거 자료로 계산하는 중… (보통 10~30초 걸립니다)</span></div>';
+  if (h.status === "unsupported" || h.status === "error") return `<div class="hist"><h5>과거 실측</h5><span class="dim">${esc(h.reason)}</span></div>`;
+  const a = d.all, b = d.baseline, head = `<h5>과거 실측 <span class="dim">· ${day(d.span_ms[0])} ~ ${day(d.span_ms[1])} · ${d.symbols}종목 · ${day(d.generated_at_ms)} 계산${h.refreshing ? " · 새로 계산하는 중" : ""}</span></h5>`;
+  if (!a.n) return `<div class="hist">${head}<span class="dim">이 기간에 조건이 성립한 사례가 없습니다(표본 0). 비율을 낼 수 없습니다.</span></div>`;
+  const diff = a.up_pct - b.up_pct;
+  return `<div class="hist">${head}
+    <p>이 조건이 새로 성립한 <b>${a.n.toLocaleString("en-US")}번</b>(종목 ${a.n_symbols}개) 뒤 ${d.horizon_h}시간 동안 실제로:</p>
+    <div class="prob"><span class="pbig up">오름 ${a.up_pct}%</span><span class="pbig down">내림 ${a.down_pct}%</span>${split(a.up_pct, a.down_pct)}</div>
+    <p>평균 ${a.mean_pct > 0 ? "+" : ""}${a.mean_pct}% · 중앙값 ${a.median_pct > 0 ? "+" : ""}${a.median_pct}% · +${d.big_move_pct}% 이상 오른 경우 ${a.big_up_pct}% · -${d.big_move_pct}% 이하로 내린 경우 ${a.big_down_pct}%</p>
+    <p>견줄 기준: 조건 없이 아무 때나 봤을 때 오름 ${pp(b.up_pct)} · 내림 ${pp(b.down_pct)}.
+      이 조건은 기준보다 오름 비율이 <b>${Math.abs(diff).toFixed(1)}%p ${diff >= 0 ? "높았습니다" : "낮았습니다"}</b>. 이 차이가 조건의 실제 값어치입니다.</p>
+    ${a.first.n && a.second.n ? `<p>기간을 ${day(d.split_ms)} 앞뒤로 나누면 앞쪽 오름 ${pp(a.first.up_pct)}(${a.first.n.toLocaleString("en-US")}번) · 뒤쪽 오름 ${pp(a.second.up_pct)}(${a.second.n.toLocaleString("en-US")}번). 두 값이 크게 다르면 시기에 따라 달랐다는 뜻입니다.</p>` : ""}
+    <details><summary class="dim">계산 방법과 주의할 점</summary><ul>${d.notes.map((n) => `<li>${esc(n)}</li>`).join("")}
+      <li>종목별 상승·하락 확률은 그 종목의 기록에 전체 기록 ${d.prior_n}번어치를 섞어 계산합니다(표본이 적은 종목이 우연한 값으로 튀지 않게).</li>
+      <li>과거 실측이며 미래를 보장하지 않습니다.</li></ul></details></div>`;
+}
+
+function explainHtml(c) {
+  const m = c.explain?.meaning || {};
+  return `<div class="cexp"><p><b>이 조건이 찾는 것</b> — ${esc(c.explain?.story || "")}</p>
+    <details><summary>조건에 쓰인 항목 ${Object.keys(m).length}개의 뜻</summary>${Object.entries(m).map(([k, v]) =>
+      `<div class="mean"><b>${esc(mlabel(k) === k ? ({ funding_cool: "펀딩비가 과열선 아래", g_rise: "기간 상승폭", g_max_bar: "한 봉 최대 상승", g_up_bars: "양봉 수", g_higher_low: "저점이 높아짐",
+        g_turnover: "거래대금이 늘어남", g_oi: "미결제약정 증가", g_oi_hours: "미결제약정이 늘어난 시간" }[k] || k) : mlabel(k))}</b><p>${esc(v.what)} ${esc(v.why)}</p></div>`).join("")}</details>
+    <div id="hist-${esc(c.id)}">${histHtml(c.id)}</div></div>`;
+}
+
+async function loadHist(cid) {
+  clearTimeout(timers.get(cid));
+  if (!list.some((c) => c.id === cid)) return;
+  const syms = (PICKS.get(cid)?.picks || []).map((p) => p.symbol).join(",");
+  try { HIST.set(cid, await api(`/api/conditions/${cid}/history${syms ? `?symbols=${syms}` : ""}`)); }
+  catch (e) { HIST.set(cid, { status: "error", reason: `과거 실측을 불러오지 못했습니다: ${e.message}` }); }
+  const h = HIST.get(cid), box = $(`hist-${cid}`);
+  if (box) box.innerHTML = histHtml(cid);
+  for (const el of document.querySelectorAll(`[data-prob="${cid}"]`)) el.innerHTML = probHtml(cid, el.dataset.sym);
+  if (h.status === "computing" || h.refreshing) timers.set(cid, setTimeout(() => loadHist(cid), 4000));
+}
+
 function resultHtml(r, cid) {
-  return `<p class="dim" style="margin:10px 0 6px">${kstFull(r.ts)} 실행 · ${r.picks.length}종목 · 관측값 순위이며 확률·매매 권유가 아닙니다</p>` +
-    (r.picks.length ? `<div class="tablewrap"><table><thead><tr><th>순위</th><th>종목</th><th>현재가</th><th>조건에 쓰인 관측값</th>${cid ? "<th></th>" : ""}</tr></thead><tbody>` +
-      r.picks.map((p, i) => `<tr data-s="${p.symbol}"><td>${i + 1}</td><td><span class="sym">${base(p.symbol)}</span></td><td>${fmtPrice(p.price)}</td>
-        <td class="metrics">${Object.entries(p.metrics || {}).filter(([k]) => k !== "ok").map(([k, v]) => `${esc(mlabel(k))} <b>${metric(v)}</b>`).join(" · ")}</td>
-        ${cid ? `<td><button data-track="${p.symbol}" data-px="${p.price}" data-cid="${esc(cid)}">추적</button></td>` : ""}</tr>`).join("") +
-      "</tbody></table></div>" : '<div class="empty">지금은 조건에 맞는 종목이 없습니다</div>');
+  const mean = r.explain?.meaning;
+  return `<p class="dim" style="margin:10px 0 6px">${kstFull(r.ts)} 실행 · ${r.picks.length}종목 · 순위는 관측값 순서입니다. 아래 확률은 과거 실측 비율이며 매매 권유가 아닙니다</p>` +
+    (r.picks.length ? r.picks.map((p, i) => `<div class="cpick">
+        <div class="pickHead" data-s="${p.symbol}" title="눌러서 차트 보기"><span class="rk">${i + 1}</span><span class="sym">${base(p.symbol)}</span><span class="mono">${fmtPrice(p.price)}</span>
+          <span class="metrics">${Object.entries(p.metrics || {}).filter(([k]) => k !== "ok").map(([k, v]) => `${esc(mlabel(k))} <b>${metric(v)}</b>`).join(" · ")}</span>
+          ${cid ? `<button data-track="${p.symbol}" data-px="${p.price}" data-cid="${esc(cid)}">추적</button>` : ""}</div>
+        <details class="pickWhy" open><summary>왜 나왔나 — 조건의 항목별 지금 값과 뜻</summary>${whyHtml(p, mean)}</details>
+        <div class="pickProb"><h5>그래서 과거에는 어땠나</h5><div data-prob="${esc(cid || "")}" data-sym="${p.symbol}">${probHtml(cid, p.symbol)}</div></div></div>`).join("")
+      : '<div class="empty">지금은 조건에 맞는 종목이 없습니다</div>');
 }
 
 function renderList() {
   $("condList").innerHTML = list.map((c) => `<div class="card"><div class="condcard">
       <span class="nm">${esc(c.name)}</span><span class="ds">${esc(c.desc)}<br><span class="dim">${KIND[c.kind]} · 상위 ${c.top}개 · 24시간 거래대금 ${Number(c.min_turnover_24h_usdt).toLocaleString("en-US")} USDT 이상${c.desc === c.summary ? "" : ` · ${esc(c.summary)}`}</span></span>
       <button class="primary" data-run="${esc(c.id)}">지금 실행</button><button data-edit="${esc(c.id)}">고치기</button><button data-hide="${esc(c.id)}">숨기기</button></div>
-      <div class="result" id="res-${esc(c.id)}"></div></div>`).join("") || '<div class="empty">저장된 조건이 없습니다. [+ 새 조건 만들기]로 추가하세요.</div>';
+      ${explainHtml(c)}<div class="result" id="res-${esc(c.id)}"></div></div>`).join("") || '<div class="empty">저장된 조건이 없습니다. [+ 새 조건 만들기]로 추가하세요.</div>';
 }
 
 async function load() {
@@ -30,12 +109,13 @@ async function load() {
     [list, F] = await Promise.all([api("/api/conditions"), api("/api/conditions/fields")]);
     S.conditions = list.map(({ id, name, desc }) => ({ id, name, desc })); emit("conditions", S.conditions);
     renderList(); loaded = true;
+    for (const c of list) loadHist(c.id);
   } catch (e) { $("condList").innerHTML = `<div class="empty">조건 목록을 불러오지 못했습니다: ${esc(e.message)}</div>`; }
 }
 
 async function run(id, btn) {
   const box = $(`res-${id}`); btn.disabled = true; btn.textContent = "찾는 중…";
-  try { box.innerHTML = resultHtml(await api(`/api/conditions/${id}/run`, { method: "POST" }), id); }
+  try { const r = await api(`/api/conditions/${id}/run`, { method: "POST" }); PICKS.set(id, r); box.innerHTML = resultHtml(r, id); loadHist(id); }
   catch (e) { box.innerHTML = `<div class="empty">실행 실패: ${esc(e.message)}</div>`; }
   btn.disabled = false; btn.textContent = "지금 실행";
 }
@@ -149,7 +229,7 @@ export function init() {
       keep(); E.spec.rules.splice(i, 1); previewed = false; drawEditor(); }
     else if (id === "edPreview") preview();
     else if (id === "edSave") saveCond();
-    else { const s = e.target.closest("tr")?.dataset.s; if (s) openSymbol(s); }
+    else { const s = e.target.closest("tr, .pickHead")?.dataset.s; if (s) openSymbol(s); }
   });
   $("condEditor").addEventListener("change", (e) => {
     if (e.target.name === "edKind") { const keepName = { name: $("edName").value, desc: $("edDesc").value };
@@ -166,7 +246,7 @@ export function init() {
       return $("condEditor").scrollIntoView({ block: "start" }); }
     if (d.hide) { if (!confirm(`${d.hide} 조건을 목록에서 숨길까요? (기록은 남고, 이 조건으로 추적 중인 종목의 대조는 계속됩니다)`)) return;
       try { await api(`/api/conditions/${d.hide}`, { method: "DELETE" }); await load(); } catch (err) { alert(err.message); } return; }
-    const s = e.target.closest("tr")?.dataset.s; if (s) openSymbol(s);
+    const s = e.target.closest("tr, .pickHead")?.dataset.s; if (s) openSymbol(s);
   });
 }
 export function show() { if (!loaded) load(); }

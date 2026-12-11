@@ -214,6 +214,75 @@ METRIC_LABELS = {k: v[0] for k, v in FIELDS.items()} | {
     "oi_pct": "기간 미결제약정 변화 %", "oi_up_hours": "미결제약정 늘어난 시간", "ok": "조건 충족"}
 
 
+# 항목별 설명: what = 이 값이 무엇인지, why = 조건에서 왜 보는지(통념이며 검증된 예측이 아니다).
+MEANING: dict[str, dict[str, str]] = {
+    "turnover_24h": {"what": "최근 24시간 동안 거래된 금액(USDT)입니다.",
+                     "why": "거래가 너무 적은 종목은 작은 주문에도 가격이 크게 흔들리고 원하는 값에 사고팔기 어려워 처음부터 뺍니다."},
+    "funding_cool": {"what": "펀딩비는 무기한 선물에서 매수 쪽과 매도 쪽이 주고받는 이자입니다. 높을수록 매수 쪽에 사람이 몰려 있다는 뜻입니다. 과열선은 이 종목 최근 90일 펀딩비의 상위 1% 값입니다.",
+                     "why": "이미 매수가 과하게 쏠린 종목은 통념상 되돌림이 크게 나올 수 있어 과열선 아래인 것만 남깁니다."},
+    "funding_pct": {"what": "펀딩비는 무기한 선물에서 매수 쪽과 매도 쪽이 주고받는 이자입니다. 양수가 클수록 매수 쪽 쏠림, 음수가 클수록 매도 쪽 쏠림입니다.",
+                    "why": "한쪽으로 쏠린 정도를 봅니다. 쏠림이 심하면 통념상 반대 방향 움직임이 거칠게 나올 수 있습니다."},
+    "chg_5m": {"what": "5분 전 가격과 견준 등락입니다.", "why": "바로 지금도 오르는 중인지(상승이 이미 멈춘 것은 아닌지) 확인합니다."},
+    "chg_1h": {"what": "1시간 전 가격과 견준 등락입니다.", "why": "최근 1시간의 방향입니다. 조건이 찾는 흐름이 지금도 이어지는지 봅니다."},
+    "chg_24h": {"what": "24시간 전 가격과 견준 등락입니다.",
+                "why": "하루 동안의 큰 방향입니다. 하한은 '오르는 종목'만, 상한은 '이미 너무 많이 오른 종목'을 빼려는 것입니다."},
+    "oi_chg_1h": {"what": "미결제약정은 아직 청산되지 않고 열려 있는 선물 계약의 양입니다. 이 값은 그 1시간 변화입니다.",
+                  "why": "가격이 오르면서 미결제약정도 늘면 통념상 새 돈이 들어오며 오르는 것으로 읽습니다. 가격만 오르고 미결제약정이 줄면 기존 매도 포지션이 정리되며 오른 것일 수 있습니다."},
+    "rvol_1h": {"what": "지금 1시간 거래대금이 평소(최근 14일 같은 시간대 중앙값)의 몇 배인지입니다.", "why": "평소보다 관심이 얼마나 몰렸는지 봅니다."},
+    "rvol_1h_recent": {"what": "지금 1시간 거래대금이 최근 24시간 1시간봉 중앙값의 몇 배인지입니다.",
+                       "why": "오늘 흐름 안에서 거래가 갑자기 터졌는지 봅니다. 점진 매수세 조건은 '한꺼번에 터진 종목'을 빼려고 상한을 둡니다."},
+    "rvol_5m_recent": {"what": "지금 5분 거래대금이 최근 24시간 5분 평균의 몇 배인지입니다.", "why": "바로 지금 거래가 몰리는지 봅니다."},
+    "liq_5m": {"what": "최근 5분 동안 강제 청산된 금액(USDT)입니다.", "why": "청산이 몰리면 가격이 한쪽으로 급하게 밀립니다. 그 움직임이 청산 때문인지 가늠합니다."},
+    "g_rise": {"what": "보는 시간(확정 1시간봉) 전체의 상승폭입니다. 첫 봉 시가에서 마지막 봉 종가까지입니다.",
+               "why": "'조금씩 꾸준히 오른 종목'을 찾습니다. 너무 적게 오르면 흐름이라 보기 어렵고, 너무 많이 올랐으면 이미 늦었을 수 있어 범위를 둡니다."},
+    "g_max_bar": {"what": "그 시간 안에서 한 시간에 가장 많이 오른 폭입니다.",
+                  "why": "상승폭 대부분이 한 봉에서 나왔다면 계단식이 아니라 한 방 급등입니다. 그런 종목을 빼려는 항목입니다."},
+    "g_up_bars": {"what": "그 시간 안에서 종가가 시가보다 높았던 봉(양봉)의 개수입니다.", "why": "여러 시간에 걸쳐 고르게 올랐는지 봅니다. 많을수록 꾸준한 상승입니다."},
+    "g_higher_low": {"what": "뒤 절반 시간의 최저가가 앞 절반의 최저가보다 높은지입니다.",
+                     "why": "눌릴 때마다 더 높은 곳에서 받쳐졌다는 뜻이라 통념상 매수세가 유지되는 모습으로 봅니다."},
+    "g_turnover": {"what": "뒤 절반 시간의 거래대금을 앞 절반과 견준 배수입니다.", "why": "오르면서 거래도 늘었는지 봅니다. 거래가 줄면서 오르면 통념상 힘이 약한 상승으로 봅니다."},
+    "g_oi": {"what": "그 시간 동안 미결제약정(열려 있는 선물 계약의 양)이 변한 폭입니다.", "why": "새 포지션이 쌓이며 올랐는지 봅니다. 통념상 새 돈이 들어온 상승으로 읽습니다."},
+    "g_oi_hours": {"what": "그 시간 중 미결제약정이 직전 시간보다 늘어난 시간 수입니다.", "why": "새 돈이 한 번에 들어온 것이 아니라 꾸준히 들어왔는지 봅니다."},
+    "rsi": {"what": "RSI는 최근 14봉의 오른 폭과 내린 폭을 견줘 0~100으로 나타낸 값입니다. 통념상 70 위는 과매수, 30 아래는 과매도라 부릅니다.",
+            "why": "많이 올라 과열됐는지, 많이 내려 눌려 있는지를 봅니다."},
+    "bb_pctb": {"what": "볼린저밴드(20봉 평균 ± 표준편차 2배) 안에서 종가의 위치입니다. 0이면 하단, 1이면 상단, 1보다 크면 상단 밖입니다.",
+                "why": "최근 움직임 범위에 견줘 지금 가격이 높은 쪽인지 낮은 쪽인지 봅니다."},
+    "bb_width_pct": {"what": "볼린저밴드 상단과 하단 사이의 폭을 평균값에 견준 비율입니다.",
+                     "why": "폭이 좁으면 가격이 좁은 범위에 모여 있었다는 뜻입니다. 통념상 좁아진 뒤에는 큰 움직임이 나오기 쉽다고 보지만 방향은 알려 주지 않습니다."},
+    "ma_fast_gap_pct": {"what": "종가가 단기 이동평균선(20봉 평균)보다 몇 % 위·아래인지입니다.", "why": "짧은 흐름보다 위에 있는지, 얼마나 벌어졌는지 봅니다."},
+    "ma_slow_gap_pct": {"what": "종가가 중기 이동평균선(50봉 평균)보다 몇 % 위·아래인지입니다.", "why": "중간 길이 흐름보다 위에 있는지 봅니다."},
+    "ma_long_gap_pct": {"what": "종가가 장기 이동평균선(200봉 평균)보다 몇 % 위·아래인지입니다.", "why": "긴 흐름보다 위에 있는지 봅니다. 통념상 위면 큰 방향이 상승 쪽입니다."},
+    "ma_align": {"what": "종가 > 단기선 > 중기선 > 장기선 순서면 정배열(1), 정반대 순서면 역배열(-1), 그 밖은 0입니다.",
+                 "why": "짧은 흐름부터 긴 흐름까지 같은 방향인지 봅니다. 통념상 정배열은 상승 추세, 역배열은 하락 추세로 읽습니다."},
+    "macd_hist_pct": {"what": "MACD선(12봉·26봉 지수평균의 차이)과 그 시그널선(9봉 평균)의 차이를 종가에 견준 값입니다. 양수면 MACD가 시그널선 위입니다.",
+                      "why": "상승 힘이 붙는 중인지 빠지는 중인지 봅니다."},
+    "high_gap_pct": {"what": "종가가 직전 7일 최고가보다 몇 % 위·아래인지입니다. 0 이상이면 최고가를 넘은 것입니다.", "why": "최근 고점을 넘어섰는지(돌파) 봅니다."},
+    "flow_rise_pct": {"what": "최근 흐름 구간(확정 1시간봉 12개)의 등락입니다.", "why": "최근 반나절의 방향과 크기를 봅니다."},
+    "flow_up_bars": {"what": "최근 흐름 구간에서 양봉(종가가 시가보다 높은 봉)의 개수입니다.", "why": "고르게 올랐는지 봅니다."},
+    "flow_turnover_ratio": {"what": "최근 흐름 구간의 뒤 절반 거래대금을 앞 절반과 견준 배수입니다.", "why": "거래가 늘면서 움직였는지 봅니다."},
+}
+KIND_STORY = {
+    "surge": "지금 막 강하게 오르는 종목을 찾습니다. 5분과 1시간 모두 오르는 중이고, 미결제약정이 함께 늘어 새 돈이 들어오며 오르는 모습이며, "
+             "펀딩비가 과열선 아래라 매수 쏠림이 아직 지나치지 않은 종목입니다. 순위는 상승폭·거래대금 배수·미결제약정 증가가 함께 큰 순서입니다.",
+    "gradual": "한 번에 튄 종목이 아니라 여러 시간에 걸쳐 계단처럼 조금씩 오른 종목을 찾습니다. 양봉이 많고, 눌린 자리(저점)가 높아지고, "
+               "오르면서 거래대금과 미결제약정이 꾸준히 늘었으며, 한 봉에 몰아서 오르지 않았고 거래대금이 폭발하지도 않은 종목입니다. "
+               "순위는 양봉 수와 미결제약정이 늘어난 시간이 많은 순서입니다.",
+    "custom": "아래 항목을 모두 동시에 만족하는 종목을 찾습니다. 하나라도 벗어나거나 값이 없는 종목은 빠집니다.",
+}
+
+
+def explain(c: UserCondition) -> dict:
+    """조건이 무엇을 찾는지와, 조건에 쓰인 항목별 뜻."""
+    if c.kind == "custom":
+        keys = ["turnover_24h"] + [r.field for r in c.rules]
+    elif c.kind == "surge":
+        keys = ["turnover_24h", "funding_cool", "chg_5m", "chg_1h", "oi_chg_1h"]
+    else:
+        keys = ["turnover_24h", "funding_cool", "chg_24h", "chg_1h", "rvol_1h_recent", "g_rise", "g_max_bar", "g_up_bars",
+                "g_higher_low", "g_turnover", "g_oi", "g_oi_hours"]
+    return {"story": KIND_STORY[c.kind], "meaning": {k: MEANING[k] for k in dict.fromkeys(keys) if k in MEANING}}
+
+
 def field_value(x: dict, key: str, ta: dict | None = None) -> float | None:
     if key in TA_FIELDS:
         return (ta or {}).get(key)
@@ -317,8 +386,8 @@ def check(c: UserCondition, row: dict | None, fetch: Fetch | None = None, ta: Ta
         return out
     items: list[dict] = out["items"]
 
-    def it(label: str, ok: bool | None, detail: str) -> None:
-        items.append({"label": label, "ok": ok, "detail": detail})
+    def it(label: str, ok: bool | None, detail: str, key: str = "") -> None:
+        items.append({"label": label, "ok": ok, "detail": detail, "key": key})
 
     tv = ta(row["symbol"]) if ta and needs_ta(c) else None
 
@@ -330,17 +399,17 @@ def check(c: UserCondition, row: dict | None, fetch: Fetch | None = None, ta: Ta
         sym = "≥" if op == ">=" else "≤"
         u = f" {unit}" if len(unit) > 1 else unit
         it(label or name, None if v is None else _cmp(v, op, value),
-           f"{'-' if v is None else _num(v)}{u} (기준 {sym} {_num(value)}{u})")
+           f"{'-' if v is None else _num(v)}{u} (기준 {sym} {_num(value)}{u})", key)
 
     rule("turnover_24h", ">=", c.min_turnover_24h_usdt, "24시간 거래대금 하한")
     f, fh = row.get("funding"), row.get("funding_high")
     if c.kind in ("surge", "gradual"):
         it("펀딩비가 과열선 아래", None if f is None or fh is None else f < fh,
-           "-" if f is None or fh is None else f"{f * 100:.4f}% (과열선 {fh * 100:.4f}%)")
+           "-" if f is None or fh is None else f"{f * 100:.4f}% (과열선 {fh * 100:.4f}%)", "funding_cool")
     if c.kind == "surge":
         for key, name in (("chg_5m", "5분 상승"), ("chg_1h", "1시간 상승"), ("oi_chg_1h", "미결제약정 1시간 증가")):
             v = num(key)
-            it(name, None if v is None else v > 0, "-" if v is None else f"{v:+.2f}%")
+            it(name, None if v is None else v > 0, "-" if v is None else f"{v:+.2f}%", key)
     elif c.kind == "custom":
         for r in c.rules:
             rule(r.field, r.op, r.value, rule_label(r))
@@ -352,18 +421,18 @@ def check(c: UserCondition, row: dict | None, fetch: Fetch | None = None, ta: Ta
         got = fetch(row["symbol"]) if fetch else None
         m = gradual_metrics(got[0], got[1], c) if got else None
         if m is None:
-            it(f"최근 {c.bars}시간 흐름", None, "1시간봉·미결제약정 이력을 받지 못해 판단 불가")
+            it(f"최근 {c.bars}시간 흐름", None, "1시간봉·미결제약정 이력을 받지 못해 판단 불가", "g_rise")
         else:
             it(f"{c.bars}시간 상승폭", c.rise_min_pct <= m["rise_pct"] <= c.rise_max_pct,
-               f"{m['rise_pct']:+.2f}% (기준 {c.rise_min_pct:g}~{c.rise_max_pct:g}%)")
-            it("한 방 급등 없음", m["max_bar_pct"] < c.max_bar_pct, f"한 봉 최대 {m['max_bar_pct']:+.2f}% (기준 {c.max_bar_pct:g}% 미만)")
-            it("양봉 수", m["up_bars"] >= c.min_up_bars, f"{m['up_bars']}개 / {c.bars}개 (기준 {c.min_up_bars}개 이상)")
-            it("저점이 높아짐", bool(m["higher_low"]), "뒤 절반 저점이 앞 절반 저점보다 " + ("높음" if m["higher_low"] else "낮음"))
+               f"{m['rise_pct']:+.2f}% (기준 {c.rise_min_pct:g}~{c.rise_max_pct:g}%)", "g_rise")
+            it("한 방 급등 없음", m["max_bar_pct"] < c.max_bar_pct, f"한 봉 최대 {m['max_bar_pct']:+.2f}% (기준 {c.max_bar_pct:g}% 미만)", "g_max_bar")
+            it("양봉 수", m["up_bars"] >= c.min_up_bars, f"{m['up_bars']}개 / {c.bars}개 (기준 {c.min_up_bars}개 이상)", "g_up_bars")
+            it("저점이 높아짐", bool(m["higher_low"]), "뒤 절반 저점이 앞 절반 저점보다 " + ("높음" if m["higher_low"] else "낮음"), "g_higher_low")
             tr = m["turnover_ratio"]
-            it("거래대금이 늘어남", None if tr is None else tr > 1, "-" if tr is None else f"뒤 절반이 앞 절반의 {tr:g}배 (기준 1배 초과)")
-            it("미결제약정 증가", m["oi_pct"] > 0, f"{c.bars}시간 {m['oi_pct']:+.2f}%")
+            it("거래대금이 늘어남", None if tr is None else tr > 1, "-" if tr is None else f"뒤 절반이 앞 절반의 {tr:g}배 (기준 1배 초과)", "g_turnover")
+            it("미결제약정 증가", m["oi_pct"] > 0, f"{c.bars}시간 {m['oi_pct']:+.2f}%", "g_oi")
             it("미결제약정이 늘어난 시간", m["oi_up_hours"] >= c.min_oi_up_hours,
-               f"{m['oi_up_hours']}시간 (기준 {c.min_oi_up_hours}시간 이상)")
+               f"{m['oi_up_hours']}시간 (기준 {c.min_oi_up_hours}시간 이상)", "g_oi_hours")
     oks = [i["ok"] for i in items]
     out["ok"] = False if False in oks else None if None in oks else True
     if out["ok"] is None:
@@ -560,14 +629,31 @@ def store_ta(cfg: AppConfig, extra_bars: Callable[[str], list[tuple]] | None = N
     return ta
 
 
-def scan(cfg: AppConfig, c: UserCondition, rows: list[dict], provider=None, ta: Ta | None = None) -> list[dict]:
+def cached_fetch(fetch: Fetch) -> Fetch:
+    seen: dict[str, object] = {}
+
+    def f(sym: str):
+        if sym not in seen:
+            seen[sym] = fetch(sym)
+        return seen[sym]
+    return f
+
+
+def why(c: UserCondition, picks: list[dict], rows: list[dict], fetch: Fetch | None = None, ta: Ta | None = None) -> list[dict]:
+    """찾은 종목마다 '왜 나왔나': 조건의 항목별로 지금 값과 기준을 붙인다(check 와 같은 판정)."""
+    by = {r.get("symbol"): r for r in rows}
+    return [p | {"why": check(c, by.get(p["symbol"]), fetch, ta)["items"]} for p in picks]
+
+
+def scan(cfg: AppConfig, c: UserCondition, rows: list[dict], provider=None, ta: Ta | None = None,
+         fetch: Fetch | None = None) -> list[dict]:
     """조건에 지금 맞는 종목 상위 top개(기록하지 않는다)."""
     if c.kind == "surge":
         found = surge_scan(rows, c)
     elif c.kind == "custom":
         found = custom_scan(rows, c, ta, cfg.user_conditions.ta_scan_max)
     else:
-        found = gradual_scan(rows, c, make_fetch(provider or _provider(cfg), c))
+        found = gradual_scan(rows, c, fetch or make_fetch(provider or _provider(cfg), c))
     return found[:c.top]
 
 

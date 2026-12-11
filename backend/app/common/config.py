@@ -297,6 +297,8 @@ class TaResearchCfg(BaseModel):
     rvol_mult: float
     min_turnover_24h_usdt: float
     split_ms: int
+    prob_prior_n: int
+    prob_min_n: int
 
 
 class ResearchCfg(BaseModel):
@@ -344,6 +346,8 @@ class UserConditionsCfg(BaseModel):
     ta_flow_bars: int
     ta_scan_max: int
     ta_stale_hours: int
+    history_dir: str
+    history_ttl_hours: float
     blocks: list[CondBlock]
     items: list[UserCondition]
 

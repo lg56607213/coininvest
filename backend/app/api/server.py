@@ -9,6 +9,7 @@ GET /api/advisor/latest · POST /api/advisor/auto · POST /api/advisor/{symbol}/
 GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
 GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
 GET /api/conditions/fields  조건에 쓸 수 있는 항목·값 범위 / POST /api/conditions/preview 저장 전 찾아보기
+GET /api/conditions/{id}/history  조건의 과거 실측(성립 뒤 24시간 오름·내림 비율, 표본 수) — app.research.cond_history
 POST /api/conditions      조건 추가(사용자조건N) / PUT /api/conditions/{id} 수정 / DELETE 숨김
 GET|POST /api/watch       추적 목록·등록 / PATCH /api/watch/{symbol} 중점 항목·기준값 수정 / DELETE 해제(숨김)
 GET /api/push             푸시 알림 상태 / POST /api/push/subscribe · unsubscribe · test
@@ -40,6 +41,7 @@ from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
 from app.live.klines import KlineService
+from app.research import cond_history
 from app.live.push import PushService
 from app.live.signals import RULE_LABELS
 from app.live.watch import WATCH_GROUPS, WATCH_LABELS
@@ -349,8 +351,27 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     ta, uc_cfg = agent.cfg.research.ta, agent.cfg.user_conditions
 
+    history = cond_history.HistoryService(agent.cfg)
+
     def cond_out(c) -> dict:
-        return c.model_dump() | {"summary": user_conditions.describe(c)}
+        return c.model_dump() | {"summary": user_conditions.describe(c), "explain": user_conditions.explain(c)}
+
+    def with_why(c, picks: list[dict]) -> list[dict]:
+        """찾은 종목마다 항목별 근거(지금 값·기준)를 붙인다. 점진형은 1시간봉·미결제약정을 다시 받는다(실패하면 그 항목은 판단 불가)."""
+        fetch = user_conditions.cached_fetch(user_conditions.make_fetch(agent.provider, c)) if c.kind == "gradual" and agent.provider else None
+        return user_conditions.why(c, picks, list(agent.rows.values()), fetch, agent.ta_values)
+
+    @app.get("/api/conditions/{cid}/history")
+    async def conditions_history(cid: str, symbols: str = "") -> dict:
+        """과거 실측. 없거나 낡았으면 계산을 시작하고 status=computing 을 돌려준다. symbols(쉼표)에는 종목별 비율을 붙인다."""
+        try:
+            c = agent.conds.get(cid, include_hidden=False)
+        except KeyError:
+            raise HTTPException(404, f"없는 조건: {cid}") from None
+        r = await asyncio.to_thread(history.get, c)
+        d = r.get("data")
+        probs = {x: cond_history.symbol_prob(d, x) for x in dict.fromkeys(symbols.upper().split(",")) if x in agent.symbols} if d else {}
+        return r | {"data": {k: v for k, v in d.items() if k != "by_symbol"} if d else None, "probs": probs}
 
     def cond_err(e: Exception) -> HTTPException:
         if isinstance(e, ValidationError):
@@ -388,7 +409,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             raise HTTPException(503, "거래소 연결 준비 전")
         picks = await asyncio.to_thread(user_conditions.scan, agent.cfg, c, list(agent.rows.values()), agent.provider,
                                         agent.ta_values)
-        return {"summary": user_conditions.describe(c), "ts": user_conditions.now_ms(), "picks": picks}
+        picks = await asyncio.to_thread(with_why, c, picks)
+        return {"summary": user_conditions.describe(c), "ts": user_conditions.now_ms(), "picks": picks,
+                "explain": user_conditions.explain(c)}
 
     @app.post("/api/conditions")
     async def conditions_add(spec: dict) -> dict:
@@ -424,7 +447,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             raise HTTPException(503, "거래소 연결 준비 전")
         c, picks = await asyncio.to_thread(user_conditions.run, agent.cfg, c, True,
                                            list(agent.rows.values()), agent.provider, agent.ta_values)
-        return {"id": c.id, "name": c.name, "desc": c.desc, "ts": user_conditions.now_ms(), "picks": picks}
+        picks = await asyncio.to_thread(with_why, c, picks)
+        return {"id": c.id, "name": c.name, "desc": c.desc, "ts": user_conditions.now_ms(), "picks": picks,
+                "explain": user_conditions.explain(c)}
 
     @app.get("/api/push")
     async def push_status(endpoint: str | None = None) -> dict:

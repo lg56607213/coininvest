@@ -147,6 +147,33 @@ class LiveCfg(BaseModel):
     history_hours: int
 
 
+class TaResearchCfg(BaseModel):
+    horizon_h: int
+    big_move_pct: float
+    ma_fast: int
+    ma_slow: int
+    ma_long: int
+    bb_len: int
+    bb_k: float
+    rsi_len: int
+    rsi_high: float
+    rsi_low: float
+    macd_fast: int
+    macd_slow: int
+    macd_signal: int
+    vp_window_h: int
+    vp_bin_pct: float
+    donchian_h: int
+    rvol_window_h: int
+    rvol_mult: float
+    min_turnover_24h_usdt: float
+    split_ms: int
+
+
+class ResearchCfg(BaseModel):
+    ta: TaResearchCfg
+
+
 class AppConfig(BaseModel):
     exchange: str
     category: str
@@ -158,6 +185,7 @@ class AppConfig(BaseModel):
     quality: QualityCfg
     storage: StorageCfg
     live: LiveCfg
+    research: ResearchCfg
 
     def resolve(self, rel: str) -> Path:
         p = Path(rel)

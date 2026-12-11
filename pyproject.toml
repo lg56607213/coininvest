@@ -16,6 +16,7 @@ dependencies = [
   "pyyaml==6.0.4",
   "pydantic==2.14.4",
   "websockets==17.4",
+  "numpy==2.5.5",
   "fastapi==0.167.0",
   "uvicorn==0.56.0",
 ]

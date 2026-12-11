@@ -162,6 +162,14 @@ class CoinInfoService:
                 "unlock": {"available": False, "links": self.c.unlock_links,
                            "note": "언락 날짜는 무료 공개 자료가 없어 표시하지 않습니다. 아래 비율과 링크로 확인하세요."}}
 
+    def news(self, symbol: str, since_ms: int, now: int | None = None) -> list[dict] | None:
+        """since_ms 이후 올라온, 이 종목이 제목에 든 거래소 공지. 공지를 받지 못했으면 None(판단 불가)."""
+        items, err = self._announcements(now or now_ms())
+        if err and not items:
+            return None
+        return [a for a in match_announcements(items, base_of(symbol), symbol)
+                if (a["publish_ms"] or a["start_ms"] or 0) >= since_ms][: self.c.announce_show]
+
     def close(self) -> None:
         self.db.close()
         if self._client is not None:

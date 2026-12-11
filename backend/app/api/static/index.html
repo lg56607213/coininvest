@@ -2,7 +2,15 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#151a21">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Coin Radar">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Coin Radar</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
@@ -20,7 +28,8 @@
   <button id="conn" title="연결 상태 자세히"><i></i><span id="connText">연결 중…</span></button>
   <div id="connPop" hidden>
     <div class="pills" id="pills"></div>
-    <button id="notifyBtn">브라우저 알림 켜기</button>
+    <div class="poprow"><button id="notifyBtn">알림 켜기</button><button id="installBtn" hidden>홈 화면에 아이콘 만들기</button></div>
+    <p class="dim" id="notifyMsg" style="margin:8px 0 0"></p>
     <p class="dim" style="margin:10px 0 0">표시값은 관측값과 평소 대비 배수입니다. 확률·매매 권유가 아니며, 이 화면은 주문을 하지 않습니다.</p>
   </div>
 </header>
@@ -64,19 +73,22 @@
   </section>
 
   <section class="view page" id="view-conditions">
-    <h2>검색조건</h2>
-    <p class="dim" style="margin:0">저장해 둔 조건으로 지금 시장에서 종목을 찾습니다. 결과는 기록에 남아 나중에 실제 등락과 대조합니다.
-      조건을 화면에서 새로 만들고 고치는 편집기는 단계 C에서 붙입니다.</p>
+    <div class="pagehead"><h2>검색조건</h2><button id="condNew" class="primary">+ 새 조건 만들기</button></div>
+    <p class="dim" style="margin:0">조건으로 지금 시장에서 종목을 찾습니다. 새 조건은 먼저 [찾아보기]로 결과를 확인한 뒤 [추가]하면
+      사용자조건3, 4…로 저장됩니다. 찾은 종목의 [추적]을 누르면 그 조건에서 벗어날 때 알려 줍니다.</p>
+    <div id="condEditor" class="card" hidden></div>
     <div id="condList" style="display:flex;flex-direction:column;gap:12px"><div class="empty">불러오는 중…</div></div>
   </section>
 
   <section class="view page" id="view-trades">
     <h2>추적관리</h2>
+    <div class="card" id="pushCard"></div>
     <div class="card"><div class="wadd">
-      <input id="wSym" placeholder="종목 (예: CAP)" autocomplete="off">
+      <input id="wSym" placeholder="종목 (예: COMP)" autocomplete="off">
       <input id="wPx" placeholder="매수가" inputmode="decimal" autocomplete="off">
+      <select id="wCond" title="이 종목을 찾은 조건"></select>
       <button id="wAdd" class="primary">추적 시작</button>
-      <span class="dim">조건이 새로 켜지면 알림. 조건은 설정에서 정한 점검 기준이며 매매 지시가 아닙니다.</span>
+      <span class="dim">찾은 조건을 고르면 그 조건에서 벗어날 때 알립니다. 알림은 관측 사실이며 매매 지시가 아닙니다.</span>
     </div></div>
     <div id="wcards"></div>
     <p class="dim" style="margin:0">매도가·포지션금액·손익 기록과 이력·조건별 성적은 단계 D에서 붙입니다.</p>

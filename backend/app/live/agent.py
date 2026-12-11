@@ -31,7 +31,8 @@ from app.jobs.backfill import Backfill
 from app.jobs.state import JobState
 from app.live.baseline import SymbolBaseline, compute_baselines
 from app.live.events import EventLog
-from app.live.signals import Metrics, describe, evaluate
+from app.live import conditions as user_conditions
+from app.live.signals import RULE_LABELS, Metrics, describe, evaluate
 from app.live.state import H1, M5, Bar, MarketState
 from app.live.stream import StreamConnection, build_topics, chunk_topics
 from app.live.watch import WatchBook, evaluate_watch, indicators
@@ -99,6 +100,11 @@ class Agent:
         self.watch = WatchBook(cfg.resolve(cfg.live.events_db))   # 보유 종목 추적
         self.watch_view: dict[str, dict] = {}
         self._watch_closes: dict[str, tuple[int, dict[int, float]]] = {}   # 종목 → (읽은 시각, 확정 1h 종가)
+        self.conds = user_conditions.ConditionStore(cfg)          # 사용자조건(화면에서 추가·수정)
+        self._ta = user_conditions.store_ta(cfg, self._ws_bars, lambda: now_ms() - self.clock_offset_ms)
+        self.watch_extra: dict[str, dict] = {}                    # 종목 → {"cond": 조건 대조, "news": 새 공지}
+        self.news_fn: Callable[[str, int], list[dict]] | None = None   # (종목, 이 시각 이후) → 거래소 공지
+        self.event_hooks: list[Callable[[list[dict]], None]] = []      # 새 신호를 받는 곳(푸시 알림 등)
 
     # ---- 수명 주기 --------------------------------------------------------
     async def start(self) -> None:
@@ -115,7 +121,8 @@ class Agent:
         self._start_streams()
         self._tasks += [asyncio.create_task(self._pusher(), name="pusher"),
                         asyncio.create_task(self._scheduler(), name="scheduler"),
-                        asyncio.create_task(self._warm_oi(), name="warm_oi")]
+                        asyncio.create_task(self._warm_oi(), name="warm_oi"),
+                        asyncio.create_task(self._watch_slow(), name="watch_slow")]
 
     async def stop(self) -> None:
         for c in self.conns:
@@ -127,6 +134,7 @@ class Agent:
             self._http.close()
         self.events.close()
         self.watch.close()
+        self.conds.close()
 
     def _start_streams(self) -> None:
         topics = build_topics(self.symbols, self.live.topics)
@@ -198,6 +206,7 @@ class Agent:
             self._broadcast("rows", changed)
         if new_events:
             self._broadcast("signals", new_events)
+            self._hook(new_events)
         self._broadcast("status", self.status(now))
         return changed, new_events
 
@@ -221,6 +230,13 @@ class Agent:
                 bars.setdefault(s, b.close)          # 같은 봉이면 REST 저장본 우선
         return [bars[k] for k in sorted(bars)][-n:]
 
+    def _hook(self, events: list[dict]) -> None:
+        for fn in self.event_hooks:
+            try:
+                fn(events)
+            except Exception:
+                log.exception("event hook failed")
+
     def _watch_tick(self, now: int, new_events: list[dict]) -> None:
         c = self.live.watch
         view: dict[str, dict] = {}
@@ -228,33 +244,141 @@ class Agent:
             row = self.rows.get(sym)
             if row and not row.get("stale"):
                 self.watch.update_peak(sym, row.get("price"), now)
-            v = evaluate_watch(w, row, indicators(self._closes_1h(sym, now), c), c)
-            prev_on = set((self.watch_view.get(sym) or {}).get("on", []))
+            v = evaluate_watch(w, row, indicators(self._closes_1h(sym, now), c), c,
+                               self.watch_extra.get(sym), RULE_LABELS)
+            prev = set((self.watch_view.get(sym) or {}).get("alerts", []))
             for cond in v["conditions"]:
                 k = cond["key"]
-                if cond["on"] and k not in prev_on and self.events.should_fire(sym, k, now):
+                # 계산은 전부 하되, 알림은 사용자가 고른 중점 항목이 새로 켜질 때만 낸다
+                if k == "watch_cond_off" or not (cond["on"] and cond["focus"]) or k in prev:
+                    continue
+                if self.events.should_fire(sym, k, now):
                     ev = self.events.record(now, sym, k, 1.0, f"{cond['label']} — {cond['detail']}",
                                             v["price"], v["on"], (row or {}).get("data_ts") or now)
                     ev["notify"] = True
                     new_events.append(ev)
+            self._basis_tick(w, v, row, now, new_events)
             view[sym] = v
         if view != self.watch_view:
             self.watch_view = view
             self._broadcast("watch", list(view.values()))
 
-    def add_watch(self, symbol: str, entry_price: float, entry_ms: int | None = None, note: str = "") -> dict:
-        if symbol not in self.symbols:
-            raise KeyError(symbol)
-        self.watch.add(symbol, entry_price, entry_ms or now_ms(), note)
+    def _basis_tick(self, w, v: dict, row: dict | None, now: int, new_events: list[dict]) -> None:
+        """찾은 조건의 근거 항목이 하나라도 바뀌면(벗어남·다시 충족) 그 항목을 짚어 알린다.
+        판단 불가(None)인 항목은 직전 상태를 유지한다. 같은 항목의 재알림은 쿨다운 간격을 둔다."""
+        ck = (self.watch_extra.get(w.symbol) or {}).get("cond")
+        if not w.cond or not ck or not ck.get("items") or (row or {}).get("stale"):
+            return
+        cur = {i["label"]: i for i in ck["items"] if i["ok"] is not None}
+        first = w.basis is None
+        old = w.basis or {}
+        broke = [l for l, i in cur.items() if i["ok"] is False and (first or old.get(l) is True)]
+        back = [l for l, i in cur.items() if i["ok"] is True and old.get(l) is False]
+        self.watch.set_basis(w.symbol, {**{l: s for l, s in old.items() if l in {i["label"] for i in ck["items"]}},
+                                        **{l: i["ok"] for l, i in cur.items()}})
+        if not w.wants("watch_cond_off"):
+            return
+        broke = [l for l in broke if self.events.should_fire(w.symbol, f"watch_cond_off:{l}", now)]
+        back = [l for l in back if self.events.should_fire(w.symbol, f"watch_cond_off:{l}", now)]
+        if not (broke or back):
+            return
+        parts = []
+        if broke:
+            parts.append("벗어남: " + " / ".join(f"{l} ({cur[l]['detail']})" for l in broke))
+        if back:
+            parts.append("다시 충족: " + " / ".join(f"{l} ({cur[l]['detail']})" for l in back))
+        met = sum(1 for i in ck["items"] if i["ok"])
+        msg = f"{ck['name']} 근거 변동 — {' · '.join(parts)} · 지금 {met}/{len(ck['items'])} 항목 충족"
+        ev = self.events.record(now, w.symbol, "watch_cond_off", 1.0, msg, v["price"], v["on"],
+                                (row or {}).get("data_ts") or now)
+        for l in broke + back:
+            self.events.mark(w.symbol, f"watch_cond_off:{l}", now)
+        ev["notify"] = True
+        new_events.append(ev)
+
+    def ta_values(self, symbol: str) -> dict | None:
+        """지표 항목 값(확정 1시간봉: 저장본 + 아직 저장 전인 WS 확정봉)."""
+        return self._ta(symbol)
+
+    def _ws_bars(self, symbol: str) -> list[tuple]:
+        st = self.state.symbols.get(symbol)
+        return [(s, b.open, b.high, b.low, b.close, b.turnover) for s, b in sorted(st.confirmed_60.items())] if st else []
+
+    def watch_slow_check(self, symbols: list[str] | None = None, now: int | None = None, news: bool = True) -> None:
+        """외부 조회가 필요한 항목(찾은 조건 대조, 거래소 새 공지). 스레드에서 돈다. 실패는 '판단 불가'로 둔다."""
+        now = now or now_ms()
+        for sym, w in list(self.watch.items.items()):
+            if symbols is not None and sym not in symbols:
+                continue
+            extra: dict = dict(self.watch_extra.get(sym) or {})
+            if w.cond:
+                try:
+                    c = self.conds.get(w.cond)
+                    fetch = user_conditions.make_fetch(self.provider, c) if c.kind == "gradual" and self.provider else None
+                    extra["cond"] = user_conditions.check(c, self.rows.get(sym), fetch, self.ta_values)
+                except KeyError:
+                    extra["cond"] = {"id": w.cond, "name": w.cond, "ok": None, "items": [], "note": f"없는 조건: {w.cond}"}
+                except Exception:
+                    log.exception("condition check failed: %s", sym)
+                    extra["cond"] = {"id": w.cond, "name": w.cond, "ok": None, "items": [], "note": "조건 대조 실패"}
+            else:
+                extra.pop("cond", None)
+            if self.news_fn and news:
+                try:
+                    extra["news"] = self.news_fn(sym, max(w.entry_ms, now - self.live.watch.news_hours * H1))
+                except Exception:
+                    log.exception("news check failed: %s", sym)
+                    extra["news"] = None
+            self.watch_extra[sym] = extra
+        for sym in [s for s in self.watch_extra if s not in self.watch.items]:
+            del self.watch_extra[sym]
+
+    async def _watch_slow(self) -> None:
+        while True:
+            if self.watch.items:
+                try:
+                    await asyncio.to_thread(self.watch_slow_check)
+                except Exception:
+                    log.exception("watch slow check failed")
+            await asyncio.sleep(self.live.watch.slow_check_sec)
+
+    def _watch_refresh(self, symbol: str) -> dict:
         evs: list[dict] = []
         self._watch_tick(now_ms(), evs)
-        if evs:                                   # 등록 순간 이미 켜진 조건도 화면·알림으로 보낸다
+        if evs:                                   # 등록·수정 순간 이미 켜진 중점 항목도 화면·알림으로 보낸다
             self._broadcast("signals", evs)
+            self._hook(evs)
         return self.watch_view.get(symbol, {})
 
+    def add_watch(self, symbol: str, entry_price: float, entry_ms: int | None = None, note: str = "",
+                  cond: str = "", focus: list[str] | None = None, **overrides: float | None) -> dict:
+        if symbol not in self.symbols:
+            raise KeyError(symbol)
+        if cond:
+            self.conds.get(cond)                  # 없는 조건이면 KeyError
+        self.watch.add(symbol, entry_price, entry_ms or now_ms(), note, cond, focus, **overrides)
+        if cond:                                  # 조건으로 찾아 산 종목 = 그 조건의 실제 진입 기록(사후 대조에 쓴다)
+            book = user_conditions.PickLog(self.cfg.resolve(self.live.events_db))
+            book.add(entry_ms or now_ms(), cond, "entry", symbol, float(entry_price))
+            book.close()
+        self.watch_extra.pop(symbol, None)
+        self.watch_slow_check([symbol], news=False)      # 공지는 주기 작업이 채운다(등록을 기다리게 하지 않는다)
+        return self._watch_refresh(symbol)
+
+    def update_watch(self, symbol: str, **changes) -> dict:
+        if symbol not in self.watch.items:
+            raise KeyError(symbol)
+        if changes.get("cond"):
+            self.conds.get(changes["cond"])
+        self.watch.update(symbol, **changes)
+        if "cond" in changes:
+            self.watch_slow_check([symbol], news=False)
+        return self._watch_refresh(symbol)
+
     def remove_watch(self, symbol: str) -> bool:
-        ok = self.watch.remove(symbol)
+        ok = self.watch.remove(symbol, now_ms())
         self.watch_view.pop(symbol, None)
+        self.watch_extra.pop(symbol, None)
         self._broadcast("watch", list(self.watch_view.values()))
         return ok
 

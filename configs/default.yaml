@@ -129,6 +129,17 @@ live:
     browser_min_rules: 2        # 동시에 이 개수 이상 규칙을 넘으면 브라우저 알림
   events_db: data/state/events.sqlite
   history_hours: 48             # 종목 상세 화면 차트 기간
+  push:                         # 휴대폰·브라우저 푸시(Web Push). 추적 알림을 화면이 꺼져 있어도 보낸다
+    enabled: true
+    key_file: push_vapid.pem    # 서버 키 파일 이름. events_db 와 같은 폴더에 처음 켤 때 스스로 만든다(저장소에 올리지 않음)
+    subject: "https://www.coininvest.co.kr"   # 푸시 서비스에 알리는 발신 사이트 주소(규격상 필수)
+    ttl_sec: 3600               # 기기가 꺼져 있으면 이 시간까지만 보관했다 전달
+    timeout_sec: 10
+    allowed_hosts:              # 구독 주소로 받는 푸시 서버(그 밖의 주소는 거절)
+      - fcm.googleapis.com
+      - push.apple.com
+      - push.services.mozilla.com
+      - notify.windows.com
   analysis:                     # 코인 상세 '기법 분석' (/api/symbol/{symbol}/analysis). 지표 기준값은 research.ta
     bars: 420                   # 분석에 쓰는 확정 1시간봉 수(매물대 7일·장기 이평 200 포함)
     cross_lookback_bars: 24     # 이 시간 안의 이평·MACD 교차, RSI 과열 이력을 본다
@@ -179,6 +190,11 @@ live:
     ma_len: 20                  # 1시간봉 종가가 이 이평 아래로 마감
     oi_drop_pct: 5              # 1시간 OI 감소폭 + 1시간 가격 하락 동반
     history_bars: 80            # 지표 계산에 쓰는 확정 1시간봉 수
+    rebound_pct: 5              # 최고가 이후 저점에서 이만큼 다시 오르면 "반등"
+    rebound_min_drop_pct: 5     # 단, 최고가에서 이만큼 이상 빠졌던 경우만 반등으로 본다
+    vol_spike_mult: 3           # 1시간 거래대금이 최근 24시간의 이 배수 이상이면 "거래대금 급증"
+    news_hours: 24              # 매수 뒤, 그리고 최근 이 시간 안에 올라온 거래소 공지만 "새 공지"로 본다
+    slow_check_sec: 60          # 찾은 조건 대조·거래소 공지 확인 주기(외부 조회가 필요한 항목)
 
 # 기술적 분석 기법별 과거 실측 빈도 (확률·예측이 아니라 "과거에 이 조건 뒤 실제로 어땠나")
 research:
@@ -208,6 +224,23 @@ research:
 # 실행: python -m app.live.conditions run u1 / run u2 / list / review
 user_conditions:
   horizons_h: [4, 24]           # review: 뽑힌 뒤 N시간 실제 등락을 본다
+  ta_bars: 480                  # 지표 항목(RSI·볼린저·이평·MACD…) 계산에 읽는 확정 1시간봉 수. 지표 기준값은 research.ta
+  ta_flow_bars: 12              # "최근 흐름 구간"(등락·양봉 수·거래대금 추세) 길이
+  ta_scan_max: 200              # 지표 항목이 든 조건은 실시간 항목을 통과한 종목 중 24시간 거래대금 상위 이만큼만 지표를 계산
+  ta_stale_hours: 3             # 마지막 확정봉이 이보다 오래됐으면 지표 = 판단 불가
+  blocks:                       # 조건 편집기의 '자주 쓰는 조각'(눌러서 넣는 기본값. 넣은 뒤 화면에서 고친다)
+    - {name: "오르는 중 + 새 돈 유입", rules: [{field: chg_1h, op: ">=", value: 1}, {field: oi_chg_1h, op: ">=", value: 1}]}
+    - {name: "거래대금 급증", rules: [{field: rvol_1h_recent, op: ">=", value: 3}]}
+    - {name: "정배열", rules: [{field: ma_align, op: ">=", value: 1}]}
+    - {name: "RSI 과열 아님", rules: [{field: rsi, op: "<=", value: 70}]}
+    - {name: "RSI 과매도권", rules: [{field: rsi, op: "<=", value: 30}]}
+    - {name: "볼린저 상단 돌파", rules: [{field: bb_pctb, op: ">=", value: 1}]}
+    - {name: "볼린저 하단 부근", rules: [{field: bb_pctb, op: "<=", value: 0.1}]}
+    - {name: "밴드 폭 좁음(수렴)", rules: [{field: bb_width_pct, op: "<=", value: 5}]}
+    - {name: "MACD 막대 양수", rules: [{field: macd_hist_pct, op: ">=", value: 0}]}
+    - {name: "최근 최고가 돌파", rules: [{field: high_gap_pct, op: ">=", value: 0}]}
+    - {name: "계단식 상승", rules: [{field: flow_rise_pct, op: ">=", value: 3}, {field: flow_up_bars, op: ">=", value: 7}, {field: flow_turnover_ratio, op: ">=", value: 1}]}
+    - {name: "펀딩 과열 아님", rules: [{field: funding_pct, op: "<=", value: 0.03}]}
   items:
     - id: u1
       name: 사용자조건1

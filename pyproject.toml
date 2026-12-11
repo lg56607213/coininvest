@@ -19,6 +19,7 @@ dependencies = [
   "numpy==2.5.5",
   "fastapi==0.167.0",
   "uvicorn==0.56.0",
+  "pywebpush==2.5.0",
 ]
 
 [project.optional-dependencies]

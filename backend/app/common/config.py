@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG = PROJECT_ROOT / "configs" / "default.yaml"
@@ -146,6 +146,20 @@ class WatchCfg(BaseModel):
     ma_len: int
     oi_drop_pct: float
     history_bars: int
+    rebound_pct: float
+    rebound_min_drop_pct: float
+    vol_spike_mult: float
+    news_hours: int
+    slow_check_sec: int
+
+
+class PushCfg(BaseModel):
+    enabled: bool
+    key_file: str
+    subject: str
+    ttl_sec: int
+    timeout_sec: float
+    allowed_hosts: list[str]
 
 
 class AnalysisCfg(BaseModel):
@@ -208,6 +222,7 @@ class LiveCfg(BaseModel):
     history_hours: int
     chart: ChartCfg
     analysis: AnalysisCfg
+    push: PushCfg
     coin_info: CoinInfoCfg
     watch: WatchCfg
 
@@ -239,27 +254,48 @@ class ResearchCfg(BaseModel):
     ta: TaResearchCfg
 
 
+class CondRule(BaseModel):
+    """직접 조합 조건의 한 줄: 항목 · 비교 · 값. 항목 목록과 값 범위는 app.live.conditions.FIELDS."""
+    field: str
+    op: Literal[">=", "<="]
+    value: float
+
+
 class UserCondition(BaseModel):
     id: str
-    name: str
-    desc: str
-    kind: Literal["surge", "gradual"]
-    top: int
-    min_turnover_24h_usdt: float
+    name: str = Field(min_length=1, max_length=30)
+    desc: str = Field(default="", max_length=200)
+    kind: Literal["surge", "gradual", "custom"]
+    top: int = Field(ge=1, le=50)
+    min_turnover_24h_usdt: float = Field(ge=0)
     chg_24h_min: float | None = None
     chg_24h_max: float | None = None
     chg_1h_min: float | None = None
     rvol_recent_max: float | None = None
-    bars: int | None = None
+    bars: int | None = Field(default=None, ge=4, le=72)
     rise_min_pct: float | None = None
     rise_max_pct: float | None = None
     max_bar_pct: float | None = None
     min_up_bars: int | None = None
     min_oi_up_hours: int | None = None
+    rules: list[CondRule] = Field(default_factory=list, max_length=12)     # kind=custom
+    rank_by: str | None = None                                             # kind=custom: 이 항목이 큰 순서
+    rank_desc: bool = True
+
+
+class CondBlock(BaseModel):
+    """편집기의 '자주 쓰는 조각': 한 번 눌러 항목으로 넣는 조합(값은 넣은 뒤 고칠 수 있다)."""
+    name: str
+    rules: list[CondRule]
 
 
 class UserConditionsCfg(BaseModel):
     horizons_h: list[int]
+    ta_bars: int
+    ta_flow_bars: int
+    ta_scan_max: int
+    ta_stale_hours: int
+    blocks: list[CondBlock]
     items: list[UserCondition]
 
     def get(self, cid: str) -> UserCondition:

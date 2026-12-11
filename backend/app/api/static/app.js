@@ -7,6 +7,7 @@ import * as ta from "./menu-ta.js";
 import * as conditions from "./menu-conditions.js";
 import * as trades from "./menu-trades.js";
 import * as detail from "./detail.js";
+import * as push from "./push.js";
 
 const VIEWS = { home, radar, ta, conditions, trades };
 let current = null, lastTab = "#/home", ready = false;
@@ -45,21 +46,21 @@ function renderStatus(s) {
   $("connText").textContent = bad ? "연결 문제" : warn ? `실시간 · 지연 종목 ${s.stale}` : "실시간";
 }
 
-function updateNotifyBtn() {
-  S.notify = "Notification" in window && Notification.permission === "granted";
-  $("notifyBtn").textContent = S.notify ? "브라우저 알림 켜짐" : "브라우저 알림 켜기";
-}
+// 화면이 열려 있을 때의 알림. 이 기기가 푸시를 받고 있으면 같은 알림이 두 번 뜨지 않게 푸시에 맡긴다.
 function notify(evs) {
-  if (!S.notify) return;
-  for (const ev of evs.filter((e) => e.notify))
-    new Notification(`${ev.symbol} · ${S.labels[ev.rule] || ev.rule}`, { body: ev.message + " (관측값, 매매 권유 아님)", tag: ev.symbol });
+  if (S.pushOn || !("Notification" in window) || Notification.permission !== "granted") return;
+  for (const ev of evs.filter((e) => e.notify)) {
+    try { new Notification(`${ev.symbol} · ${S.labels[ev.rule] || ev.rule}`, { body: ev.message + " (관측값, 매매 권유 아님)", tag: ev.symbol }); }
+    catch { /* 일부 휴대폰 브라우저는 화면 안에서 직접 알림을 못 띄운다 */ }
+  }
 }
 
 function connect() {
   const es = new EventSource("/api/stream");
   es.addEventListener("snapshot", (e) => {
     const d = JSON.parse(e.data);
-    Object.assign(S, { labels: d.labels, rows: new Map(d.rows.map((r) => [r.symbol, r])), events: d.events, watch: d.watch || [], chart: d.chart, status: d.status });
+    Object.assign(S, { labels: d.labels, rows: new Map(d.rows.map((r) => [r.symbol, r])), events: d.events, watch: d.watch || [], chart: d.chart, status: d.status,
+      conditions: d.conditions || [], watchGroups: d.watch_groups || [] });
     renderStatus(d.status); emit("snapshot", d); emit("watch", S.watch);
     if (!ready) { ready = true; route(); }
   });
@@ -76,9 +77,5 @@ detail.init();
 $("conn").addEventListener("click", () => { $("connPop").hidden = !$("connPop").hidden; });
 document.addEventListener("click", (e) => { if (!e.target.closest("#conn, #connPop")) $("connPop").hidden = true; });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && current === "detail") location.hash = lastTab; });
-$("notifyBtn").addEventListener("click", async () => {
-  if (!("Notification" in window)) return alert("이 브라우저는 알림을 지원하지 않습니다");
-  await Notification.requestPermission(); updateNotifyBtn();
-});
 window.addEventListener("hashchange", route);
-updateNotifyBtn(); route(); connect();
+route(); connect(); push.init();

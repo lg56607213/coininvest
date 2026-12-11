@@ -1,5 +1,6 @@
 // 화면 전체가 함께 쓰는 실시간 상태와 간단한 이벤트 버스.
-export const S = { rows: new Map(), events: [], labels: {}, status: null, watch: [], chart: null, notify: false };
+export const S = { rows: new Map(), events: [], labels: {}, status: null, watch: [], chart: null, notify: false,
+  conditions: [], watchGroups: [], pushOn: false };
 const subs = {};
 export function on(topic, fn) { (subs[topic] ||= []).push(fn); }
 export function emit(topic, data) { for (const fn of subs[topic] || []) fn(data); }

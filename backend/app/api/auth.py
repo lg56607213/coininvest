@@ -23,7 +23,9 @@ from app.common.config import AuthCfg
 
 ENV_HASH = "COIN_RADAR_PASSWORD_HASH"
 ENV_SECRET = "COIN_RADAR_SESSION_SECRET"
-OPEN_PATHS = {"/login", "/favicon.ico"}
+# 로그인 없이 열리는 경로: 로그인 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
+OPEN_PATHS = {"/login", "/favicon.ico", "/manifest.webmanifest", "/sw.js"}
+OPEN_PREFIXES = ("/static/icons/",)
 
 
 def hash_password(pw: str, iterations: int = 300_000, salt: bytes | None = None) -> str:
@@ -120,7 +122,8 @@ class AuthMiddleware:
         self.app, self.auth = app, auth
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or not self.auth.enabled or scope["path"] in OPEN_PATHS:
+        if (scope["type"] != "http" or not self.auth.enabled or scope["path"] in OPEN_PATHS
+                or scope["path"].startswith(OPEN_PREFIXES)):
             return await self.app(scope, receive, send)
         if self.auth.valid(_cookies(scope).get(self.auth.cfg.cookie_name)):
             return await self.app(scope, receive, send)
@@ -142,6 +145,10 @@ def login_page(msg: str = "") -> str:
     m = f'<p class="err">{html.escape(msg)}</p>' if msg else ""
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Coin Radar · 로그인</title>
+<meta name="theme-color" content="#151a21"><link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/static/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Coin Radar">
 <style>
 body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e6e8ec;
 font:16px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}}

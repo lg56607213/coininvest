@@ -47,8 +47,12 @@ class EventLog:
                 self._last[(sym, rule)] = ts
 
     def should_fire(self, symbol: str, rule: str, now: int) -> bool:
+        """rule 자리에 "규칙:세부" 같은 키를 주면 세부 항목마다 따로 재알림 간격을 센다(mark 로 기록)."""
         last = self._last.get((symbol, rule))
         return last is None or now - last >= self.cooldown_ms
+
+    def mark(self, symbol: str, key: str, ts: int) -> None:
+        self._last[(symbol, key)] = ts
 
     def record(self, ts: int, symbol: str, rule: str, ratio: float, message: str, price: float | None,
                rules_now: list[str], data_ts: int) -> dict:

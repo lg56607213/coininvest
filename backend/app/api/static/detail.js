@@ -33,7 +33,7 @@ export function init() {
     if (e.target.id === "dDescMore") { const o = $("dDesc").classList.toggle("open"); e.target.textContent = o ? "접기" : "더 보기"; return; }
     if (e.target.id === "dAdd") {
       const px = parseFloat($("dAddPx").value); if (!(px > 0)) return alert("매수가를 입력하세요");
-      try { await postJSON("/api/watch", { symbol: D.sym, entry_price: px }); } catch (err) { alert(err.message); }
+      try { await postJSON("/api/watch", { symbol: D.sym, entry_price: px, cond: $("dAddCond")?.value || "" }); } catch (err) { alert(err.message); }
     }
   });
   on("rows", (rows) => { if (!D.sym) return; const r = rows.find((x) => x.symbol === D.sym); if (r) { head(r); D.chart.setPrice(r.price); side(); } });
@@ -203,19 +203,23 @@ function side() {
       <span>준비 중 지표</span><span>${(r.warming || []).join(", ") || "없음"}</span></div>
       <div style="margin-top:8px">넘은 기준 ${hit}</div>
       <p class="dim" style="margin:8px 0 0">배수 = 관측값 ÷ 평소 수준. 확률·매매 권유가 아닙니다.</p>`;
-  const key = w ? `w${w.pnl_pct}|${w.on.length}|${w.peak}` : "add";
+  const key = w ? `w${w.pnl_pct}|${w.on.join()}|${w.peak}|${w.cond}|${(w.focus || []).join()}` : `add${S.conditions.length}`;
   if (D.trackKey !== key) {
     D.trackKey = key;
+    const short = (c) => c.label.replace("추적: ", ""), cn = (id) => S.conditions.find((c) => c.id === id)?.name || id;
+    const co = w?.conditions.find((c) => c.key === "watch_cond_off");
     $("dTrack").innerHTML = w ? `<h4>추적 중 · 매수가 ${fmtPrice(w.entry_price)} (${kstShort(w.entry_ms)})</h4>
       <div class="kv"><span>손익</span><span>${pct(w.pnl_pct)}%</span>
       <span>진입 후 최고가 대비</span><span>${pct(w.from_peak_pct)}% (최고 ${fmtPrice(w.peak)})</span>
-      <span>켜진 점검 조건</span><span class="${w.on.length ? "down" : ""}">${w.on.length} / ${w.conditions.length}</span></div>
-      ${w.conditions.filter((c) => c.on).map((c) => `<div class="cond on"><span>●</span><span>${c.label.replace("추적: ", "")}</span><span class="d">${c.detail}</span></div>`).join("")}
-      <p class="dim" style="margin:6px 0 0">전체 조건은 <a href="#/trades">추적관리</a>에서 봅니다.</p>`
+      <span>찾은 조건</span><span>${w.cond ? `${esc(cn(w.cond))} · ${co?.on === null ? "판단 불가" : co?.on ? '<span class="down">벗어남</span>' : '<span class="up">지금도 해당</span>'}` : "없음"}</span>
+      <span>알림 중인 중점 항목</span><span class="${w.alerts.length ? "down" : ""}">${w.alerts.length}개 (켜진 항목 ${w.on.length} / ${w.conditions.length})</span></div>
+      ${w.conditions.filter((c) => c.on).map((c) => `<div class="cond on ${c.tone}"><span>●</span><span>${c.focus ? "🔔 " : ""}${short(c)}</span><span class="d">${esc(c.detail)}</span></div>`).join("")}
+      <p class="dim" style="margin:6px 0 0">중점 항목 고르기·기준값·조건 대조 내역은 <a href="#/trades">추적관리</a>에서 봅니다.</p>`
       : `<h4>추적관리에 추가</h4><div class="addrow">
       <input id="dAddPx" inputmode="decimal" placeholder="매수가" value="${r.price != null ? fmtPrice(r.price) : ""}">
+      <select id="dAddCond" title="이 종목을 찾은 조건"><option value="">찾은 조건 없음</option>${S.conditions.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}</select>
       <button id="dAdd" class="primary">추적 시작</button></div>
-      <p class="dim" style="margin:6px 0 0">직접 넣은 매수가를 기준으로 점검 조건을 지켜봅니다. 주문은 하지 않습니다.</p>`;
+      <p class="dim" style="margin:6px 0 0">매수가를 기준으로 손실·매수세 감소·과열·반등·거래량·이슈를 지켜봅니다. 찾은 조건을 고르면 그 조건에서 벗어날 때도 알립니다. 주문은 하지 않습니다.</p>`;
   }
   if (d && D.evKey !== d.events.length) {
     D.evKey = d.events.length;

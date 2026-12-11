@@ -5,6 +5,11 @@ GET /api/klines           캔들 차트: 확정봉 + 진행 중 봉 + 지표·OI
 GET /api/symbol/{symbol}/analysis  기법별 분석(이평·볼린저·RSI·MACD·매물대·채널·파동·매수세)과 통념상 해석
 GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
 GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
+GET /api/conditions/fields  조건에 쓸 수 있는 항목·값 범위 / POST /api/conditions/preview 저장 전 찾아보기
+POST /api/conditions      조건 추가(사용자조건N) / PUT /api/conditions/{id} 수정 / DELETE 숨김
+GET|POST /api/watch       추적 목록·등록 / PATCH /api/watch/{symbol} 중점 항목·기준값 수정 / DELETE 해제(숨김)
+GET /api/push             푸시 알림 상태 / POST /api/push/subscribe · unsubscribe · test
+GET /manifest.webmanifest, /sw.js, /static/icons/…  홈 화면 아이콘 설치용(로그인 없이 열림)
 GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
 GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
@@ -15,12 +20,13 @@ GET|POST /login           자체 비밀번호 로그인(운영 서버에서만 �
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import AsyncIterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
@@ -29,10 +35,14 @@ from app.live import conditions as user_conditions
 from app.live.analysis import analyze
 from app.live.coininfo import CoinInfoService
 from app.live.klines import KlineService
+from app.live.push import PushService
 from app.live.signals import RULE_LABELS
-from app.live.watch import WATCH_LABELS
+from app.live.watch import WATCH_GROUPS, WATCH_LABELS
 
 STATIC = Path(__file__).parent / "static"
+
+
+Pct = Field(default=None, gt=0, le=100)
 
 
 class WatchIn(BaseModel):
@@ -40,10 +50,41 @@ class WatchIn(BaseModel):
     entry_price: float = Field(gt=0)
     entry_ms: int | None = None
     note: str = Field(default="", max_length=200)
+    cond: str = Field(default="", max_length=20)          # 이 종목을 찾은 사용자조건 id
+    focus: list[str] | None = None                        # 알림 받을 항목(없으면 전부)
+    trail_pct: float | None = Pct
+    stop_pct: float | None = Pct
+    rebound_pct: float | None = Pct
+
+
+class WatchPatch(BaseModel):
+    entry_price: float | None = Field(default=None, gt=0)
+    note: str | None = Field(default=None, max_length=200)
+    cond: str | None = Field(default=None, max_length=20)
+    focus: list[str] | None = None
+    trail_pct: float | None = Pct
+    stop_pct: float | None = Pct
+    rebound_pct: float | None = Pct
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=20, max_length=200)
+    auth: str = Field(min_length=8, max_length=100)
+
+
+class PushSub(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=1000)
+    keys: PushKeys
+    radar: bool = False
+    label: str = Field(default="", max_length=60)
+
+
+class PushEndpoint(BaseModel):
+    endpoint: str = Field(min_length=20, max_length=1000)
 
 
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
-               coin_info: CoinInfoService | None = None) -> FastAPI:
+               coin_info: CoinInfoService | None = None, push: PushService | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if start_agent:
@@ -59,6 +100,16 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     klines = KlineService(agent)
     chart_cfg = agent.live.chart
     coin_info = coin_info or CoinInfoService(agent.live.coin_info, agent.cfg.resolve(agent.live.events_db))
+    events_db = agent.cfg.resolve(agent.live.events_db)
+    push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
+    labels = {**RULE_LABELS, **WATCH_LABELS}
+    agent.news_fn = coin_info.news
+
+    def push_events(evs: list[dict]) -> None:      # 전송은 외부 요청이라 실시간 루프 밖(스레드)에서 한다
+        if push.ready and any(e.get("notify") for e in evs):
+            threading.Thread(target=push.send_events, args=(evs, labels), daemon=True).start()
+    agent.event_hooks.append(push_events)
+    app.state.push = push
     app.add_middleware(AuthMiddleware, auth=auth)
 
     @app.get("/login", include_in_schema=False)
@@ -86,7 +137,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     def snapshot() -> dict:
         return {"rows": list(agent.rows.values()), "status": agent.status(), "events": agent.events.recent(200),
-                "labels": {**RULE_LABELS, **WATCH_LABELS}, "rules": agent.live.rules.model_dump(),
+                "labels": labels, "rules": agent.live.rules.model_dump(),
+                "watch_groups": [{"key": k, "name": n, "desc": d, "items": i} for k, n, d, i in WATCH_GROUPS],
+                "conditions": [{"id": c.id, "name": c.name, "desc": c.desc} for c in agent.conds.items()],
                 "alerts": agent.live.alerts.model_dump(), "watch": list(agent.watch_view.values()),
                 "watch_cfg": agent.live.watch.model_dump(),
                 "chart": {"intervals": sorted(chart_cfg.intervals, key=chart_cfg.intervals.get), "default_interval": chart_cfg.default_interval,
@@ -96,6 +149,15 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     @app.get("/")
     async def index() -> FileResponse:
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    async def manifest() -> FileResponse:
+        return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
+                            headers={"Cache-Control": "no-cache"})
+
+    @app.get("/sw.js", include_in_schema=False)
+    async def service_worker() -> FileResponse:      # 사이트 전체를 맡으려면 최상위 경로에서 내려야 한다
+        return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
     @app.get("/static/{path:path}", include_in_schema=False)
     async def static_file(path: str) -> FileResponse:
@@ -136,22 +198,110 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
         return await asyncio.to_thread(coin_info.get, symbol)
 
+    ta, uc_cfg = agent.cfg.research.ta, agent.cfg.user_conditions
+
+    def cond_out(c) -> dict:
+        return c.model_dump() | {"summary": user_conditions.describe(c)}
+
+    def cond_err(e: Exception) -> HTTPException:
+        if isinstance(e, ValidationError):
+            return HTTPException(422, "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors()))
+        return HTTPException(422, str(e))
+
     @app.get("/api/conditions")
     async def conditions_list() -> list[dict]:
-        return [{"id": c.id, "name": c.name, "desc": c.desc, "kind": c.kind, "top": c.top}
-                for c in agent.cfg.user_conditions.items]
+        return [cond_out(c) for c in agent.conds.items()]
+
+    @app.get("/api/conditions/fields")
+    async def conditions_fields() -> dict:
+        base = next((c for c in agent.conds.items(True) if c.kind == "gradual"), None)
+        return {"fields": [{"key": k, "name": n, "unit": u, "min": lo, "max": hi}
+                           for k, (n, u, lo, hi) in user_conditions.FIELDS.items()],
+                "gradual": [{"key": k, "name": n, "min": lo, "max": hi, "default": getattr(base, k, None)}
+                            for k, (n, lo, hi) in user_conditions.GRADUAL_PARAMS.items()],
+                "ta_keys": list(user_conditions.TA_FIELDS),
+                "blocks": [b.model_dump() for b in uc_cfg.blocks],
+                "ta_note": (f"지표 항목은 확정 1시간봉 기준입니다. 단기·중기·장기 이평 = {ta.ma_fast}·{ta.ma_slow}·{ta.ma_long}시간, "
+                            f"RSI {ta.rsi_len}, 볼린저 {ta.bb_len}·{ta.bb_k:g}, MACD {ta.macd_fast}·{ta.macd_slow}·{ta.macd_signal}, "
+                            f"최근 최고가 = 직전 {ta.donchian_h}시간, 최근 흐름 구간 = {uc_cfg.ta_flow_bars}시간. "
+                            f"지표 항목이 든 조건은 24시간 거래대금 상위 {uc_cfg.ta_scan_max}종목 안에서 찾습니다."),
+                "metric_labels": user_conditions.METRIC_LABELS, "next": dict(zip(("id", "name"), agent.conds.next_id()))}
+
+    @app.post("/api/conditions/preview")
+    async def conditions_preview(spec: dict) -> dict:
+        """저장하지 않고, 기록에도 남기지 않고 지금 맞는 종목만 본다."""
+        try:
+            c = user_conditions.validate(user_conditions.UserCondition.model_validate(
+                spec | {"id": "preview", "name": spec.get("name") or "미리보기"}))
+        except (ValidationError, ValueError) as e:
+            raise cond_err(e) from None
+        if c.kind == "gradual" and agent.provider is None:
+            raise HTTPException(503, "거래소 연결 준비 전")
+        picks = await asyncio.to_thread(user_conditions.scan, agent.cfg, c, list(agent.rows.values()), agent.provider,
+                                        agent.ta_values)
+        return {"summary": user_conditions.describe(c), "ts": user_conditions.now_ms(), "picks": picks}
+
+    @app.post("/api/conditions")
+    async def conditions_add(spec: dict) -> dict:
+        try:
+            return cond_out(agent.conds.add(spec))
+        except (ValidationError, ValueError) as e:
+            raise cond_err(e) from None
+
+    @app.put("/api/conditions/{cid}")
+    async def conditions_update(cid: str, spec: dict) -> dict:
+        try:
+            return cond_out(agent.conds.update(cid, spec))
+        except KeyError:
+            raise HTTPException(404, f"없는 조건: {cid}") from None
+        except (ValidationError, ValueError) as e:
+            raise cond_err(e) from None
+
+    @app.delete("/api/conditions/{cid}")
+    async def conditions_hide(cid: str) -> dict:
+        try:
+            agent.conds.hide(cid)
+        except KeyError:
+            raise HTTPException(404, f"없는 조건: {cid}") from None
+        return {"hidden": cid}
 
     @app.post("/api/conditions/{cid}/run")
     async def conditions_run(cid: str) -> dict:
         try:
-            agent.cfg.user_conditions.get(cid)
+            c = agent.conds.get(cid, include_hidden=False)
         except KeyError:
             raise HTTPException(404, f"없는 조건: {cid}") from None
         if agent.provider is None:
             raise HTTPException(503, "거래소 연결 준비 전")
-        c, picks = await asyncio.to_thread(user_conditions.run, agent.cfg, cid, True,
-                                           list(agent.rows.values()), agent.provider)
+        c, picks = await asyncio.to_thread(user_conditions.run, agent.cfg, c, True,
+                                           list(agent.rows.values()), agent.provider, agent.ta_values)
         return {"id": c.id, "name": c.name, "desc": c.desc, "ts": user_conditions.now_ms(), "picks": picks}
+
+    @app.get("/api/push")
+    async def push_status(endpoint: str | None = None) -> dict:
+        return push.status(endpoint)
+
+    @app.post("/api/push/subscribe")
+    async def push_subscribe(body: PushSub) -> dict:
+        if not push.ready:
+            raise HTTPException(503, push.error or "푸시 알림이 꺼져 있습니다")
+        try:
+            push.subscribe(body.endpoint, body.keys.p256dh, body.keys.auth, body.radar, body.label)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return push.status(body.endpoint)
+
+    @app.post("/api/push/unsubscribe")
+    async def push_unsubscribe(body: PushEndpoint) -> dict:
+        push.unsubscribe(body.endpoint)
+        return push.status(body.endpoint)
+
+    @app.post("/api/push/test")
+    async def push_test() -> dict:
+        if not push.ready:
+            raise HTTPException(503, push.error or "푸시 알림이 꺼져 있습니다")
+        return await asyncio.to_thread(push.send, {
+            "title": "Coin Radar 알림 시험", "body": "이 알림이 보이면 휴대폰 푸시가 켜진 것입니다.", "url": "/#/trades", "tag": "test"})
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon() -> Response:
@@ -184,10 +334,32 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.post("/api/watch")
     async def watch_add(body: WatchIn) -> dict:
+        d = body.model_dump()
+        sym = d.pop("symbol").upper()
         try:
-            return agent.add_watch(body.symbol.upper(), body.entry_price, body.entry_ms, body.note)
-        except KeyError:
-            raise HTTPException(404, f"감시 대상이 아닌 종목: {body.symbol}") from None
+            return await asyncio.to_thread(lambda: agent.add_watch(sym, **d))
+        except KeyError as e:
+            what = "없는 조건" if e.args and e.args[0] == body.cond and body.cond else "감시 대상이 아닌 종목"
+            raise HTTPException(404, f"{what}: {e.args[0] if e.args else sym}") from None
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.patch("/api/watch/{symbol}")
+    async def watch_update(symbol: str, body: WatchPatch) -> dict:
+        changes = body.model_dump(exclude_unset=True)      # 보내지 않은 값은 그대로 둔다. null 은 "기본값으로"
+        if changes.get("entry_price", 1) is None:
+            raise HTTPException(422, "매수가는 비울 수 없습니다")
+        for k in ("note", "cond"):
+            if k in changes and changes[k] is None:
+                changes[k] = ""
+        try:
+            return await asyncio.to_thread(lambda: agent.update_watch(symbol.upper(), **changes))
+        except KeyError as e:
+            if e.args and e.args[0] == symbol.upper():
+                raise HTTPException(404, f"추적 중이 아닌 종목: {symbol}") from None
+            raise HTTPException(404, f"없는 조건: {e.args[0] if e.args else ''}") from None
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
 
     @app.delete("/api/watch/{symbol}")
     async def watch_remove(symbol: str) -> dict:

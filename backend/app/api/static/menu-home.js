@@ -1,19 +1,11 @@
 // 첫 화면: 코인 검색. 고르면 코인 상세(차트 + 소개 + 주요 일정)로 간다.
 import { $, base, fmtPrice, pct } from "./util.js";
 import { S, on, openSymbol } from "./state.js";
-
-const KEY = "cr.recent";
-const recent = () => JSON.parse(localStorage.getItem(KEY) || "[]");
-export function remember(sym) { localStorage.setItem(KEY, JSON.stringify([sym, ...recent().filter((s) => s !== sym)].slice(0, 8))); }
+import { matches, recent, remember } from "./picker.js";
+export { remember };
 
 function chip(sym) { const r = S.rows.get(sym);
   return `<button class="coin" data-s="${sym}"><b>${base(sym)}</b> ${r ? `<span class="mono">${fmtPrice(r.price)} ${pct(r.chg_24h)}%</span>` : ""}</button>`; }
-
-function matches(q) {
-  const all = [...S.rows.values()];
-  const rank = (r) => { const b = base(r.symbol); return b === q ? 0 : b.startsWith(q) ? 1 : r.symbol.includes(q) ? 2 : 9; };
-  return all.filter((r) => rank(r) < 9).sort((a, b) => rank(a) - rank(b) || (b.turnover_24h || 0) - (a.turnover_24h || 0)).slice(0, 12);
-}
 
 function render() {
   if (!$("view-home").classList.contains("on")) return;

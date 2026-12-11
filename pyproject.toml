@@ -20,6 +20,7 @@ dependencies = [
   "fastapi==0.167.0",
   "uvicorn==0.56.0",
   "pywebpush==2.5.0",
+  "anthropic==2.20.0",
 ]
 
 [project.optional-dependencies]

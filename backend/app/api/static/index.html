@@ -65,11 +65,11 @@
   </section>
 
   <section class="view page" id="view-ta">
-    <h2>투자기법</h2>
-    <div class="card"><p style="margin:0 0 8px">볼린저밴드·이동평균·RSI·MACD·매물대·가격 채널·거래대금 기법 16개 신호별로
-      <b>지금 그 신호가 발생한 종목</b>과 <b>과거 2년 실측 빈도로 계산한 상승·하락 비율(표본 수 포함)</b>을 보여 줄 메뉴입니다.</p>
-      <p class="dim" style="margin:0">개발계획서 단계 B에서 만듭니다. 그때까지 숫자를 임의로 채워 두지 않습니다.
-        지금도 코인 화면의 캔들 차트에서 이동평균·볼린저·RSI·MACD를 직접 볼 수 있습니다.</p></div>
+    <div class="pagehead"><h2>투자기법</h2>
+      <input type="search" id="taQ" class="big" placeholder="코인 검색 — 이름을 누르면 기법을 적용합니다" aria-label="기법을 적용할 코인 검색">
+      <div class="coins" id="taChips"></div></div>
+    <div class="tahead" id="taHead"></div>
+    <div id="taBody" style="display:flex;flex-direction:column;gap:12px"></div>
   </section>
 
   <section class="view page" id="view-conditions">
@@ -84,11 +84,11 @@
     <h2>추적관리</h2>
     <div class="card" id="pushCard"></div>
     <div class="card"><div class="wadd">
-      <input id="wSym" placeholder="종목 (예: COMP)" autocomplete="off">
+      <input type="search" id="wSym" placeholder="종목 검색" aria-label="추적할 종목 검색" autocomplete="off">
       <input id="wPx" placeholder="매수가" inputmode="decimal" autocomplete="off">
       <select id="wCond" title="이 종목을 찾은 조건"></select>
       <button id="wAdd" class="primary">추적 시작</button>
-      <span class="dim">찾은 조건을 고르면 그 조건에서 벗어날 때 알립니다. 알림은 관측 사실이며 매매 지시가 아닙니다.</span>
+      <span class="dim">종목은 검색해서 목록의 이름을 눌러 고릅니다. 찾은 조건을 고르면 그 조건에서 벗어날 때 알립니다. 알림은 관측 사실이며 매매 지시가 아닙니다.</span>
     </div></div>
     <div id="wcards"></div>
     <p class="dim" style="margin:0">매도가·포지션금액·손익 기록과 이력·조건별 성적은 단계 D에서 붙입니다.</p>
@@ -101,7 +101,8 @@
       <span class="dpx" id="dPx">-</span>
       <div id="dStats" style="display:contents"></div>
       <div class="sp">
-        <input id="dSwitch" list="dSyms" placeholder="다른 코인" autocomplete="off"><datalist id="dSyms"></datalist>
+        <button id="dAdv" class="primary">논의</button>
+        <input type="search" id="dSwitch" placeholder="다른 코인 검색" aria-label="다른 코인 검색" autocomplete="off">
         <a id="dBybit" target="_blank" rel="noopener noreferrer">Bybit에서 열기 ↗</a>
       </div>
     </div>

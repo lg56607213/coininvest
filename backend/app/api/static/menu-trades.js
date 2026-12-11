@@ -3,8 +3,11 @@
 // 거래 기록·이력·손익 합계는 단계 D에서 붙인다.
 import { $, api, base, esc, fmtPrice, fmtUsd, kstShort, pct, postJSON } from "./util.js";
 import { S, on, openSymbol, evHtml } from "./state.js";
+import { attach, matches } from "./picker.js";
+import * as advisor from "./advisor.js";
 
 const editing = new Set(), openDet = new Set(), html = new Map(), A = new Map();
+let wPick = null;
 const TONE = { up: ["up", "▲"], down: ["down", "▼"], neutral: ["dim", "●"], warn: ["r1", "●"] };
 const short = (c) => c.label.replace("추적: ", "");
 const condName = (id) => S.conditions.find((c) => c.id === id)?.name || id;
@@ -55,7 +58,7 @@ function view(w) {
   return `<div class="wtop"><span class="ws" data-s="${w.symbol}">${base(w.symbol)}</span>
       <span class="wp">${fmtPrice(w.price)}</span><span class="wpnl">${pct(w.pnl_pct)}%</span>
       <span class="dim">최고가 대비 ${pct(w.from_peak_pct)}%</span>
-      <span class="wbtn"><button data-s="${w.symbol}">차트·기법</button><button data-edit="${w.symbol}">설정</button><button data-del="${w.symbol}">추적 해제</button></span></div>
+      <span class="wbtn"><button data-s="${w.symbol}">차트·기법</button><button class="primary" data-adv="${w.symbol}">논의</button><button data-edit="${w.symbol}">설정</button><button data-del="${w.symbol}">추적 해제</button></span></div>
     <div class="wmeta">매수가 ${fmtPrice(w.entry_price)} (${kstShort(w.entry_ms)}) · 진입 후 최고 ${fmtPrice(w.peak)} (${kstShort(w.peak_ms)})${
       w.trough != null ? ` · 그 뒤 저점 ${fmtPrice(w.trough)}` : ""}${w.stale ? ' · <span class="down">데이터 지연</span>' : ""}</div>
     <div class="wsec now ${alerts.length ? (down ? "bad" : "good") : ""}"><h5>지금 알림 중인 항목</h5>
@@ -141,6 +144,7 @@ export function init() {
     if (t.dataset.edit) { editing.add(t.dataset.edit); html.delete(t.dataset.edit); card.innerHTML = ""; return render(); }
     if (t.dataset.cancel) { editing.delete(t.dataset.cancel); return render(); }
     if (t.dataset.save) return save(t.dataset.save, card);
+    if (t.dataset.adv) return advisor.open(t.dataset.adv);
     const s = t.closest("[data-s]")?.dataset.s; if (s && !t.closest("details summary")) openSymbol(s);
   });
   $("wcards").addEventListener("change", (e) => {
@@ -152,11 +156,17 @@ export function init() {
   $("wcards").addEventListener("toggle", (e) => { const k = e.target.dataset?.k; if (!k) return;
     if (e.target.open) openDet.add(k); else openDet.delete(k); html.clear(); }, true);
   $("holdStrip").addEventListener("click", (e) => { const s = e.target.closest("[data-s]")?.dataset.s; if (s) openSymbol(s); });
+  // 종목을 고르면 매수가 칸으로 넘어가고, 지금 가격을 참고로 보여 준다(자동으로 채우지는 않는다)
+  wPick = attach($("wSym"), { keep: true, onPick: (sym) => { const r = S.rows.get(sym);
+    $("wPx").placeholder = r?.price != null ? `매수가 (지금 ${fmtPrice(r.price)})` : "매수가"; $("wPx").focus(); } });
   $("wAdd").addEventListener("click", async () => {
-    let sym = $("wSym").value.trim().toUpperCase(); const px = parseFloat($("wPx").value);
-    if (!sym || !(px > 0)) return alert("종목과 매수가를 입력하세요");
-    if (!sym.endsWith("USDT")) sym += "USDT";
-    try { await postJSON("/api/watch", { symbol: sym, entry_price: px, cond: $("wCond").value }); $("wSym").value = ""; $("wPx").value = ""; }
+    // 종목은 목록에서 고른 것만 받는다. 이름을 끝까지 정확히 적은 경우(감시 종목과 일치)만 고른 것으로 본다
+    const typed = $("wSym").value.trim().toUpperCase().replace(/USDT$/, "");
+    const sym = $("wSym").dataset.sym || (typed && matches(typed, 1)[0]?.symbol === typed + "USDT" ? typed + "USDT" : "");
+    const px = parseFloat($("wPx").value);
+    if (!sym) { $("wSym").focus(); return alert("종목을 검색해서 목록의 이름을 눌러 고르세요"); }
+    if (!(px > 0)) { $("wPx").focus(); return alert("매수가를 입력하세요"); }
+    try { await postJSON("/api/watch", { symbol: sym, entry_price: px, cond: $("wCond").value }); wPick.clear(); $("wPx").value = ""; $("wPx").placeholder = "매수가"; }
     catch (err) { alert(err.message); }
   });
   on("watch", () => { render(); loadAnalysis(); }); on("conditions", render);

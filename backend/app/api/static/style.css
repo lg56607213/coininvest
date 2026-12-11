@@ -243,3 +243,67 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 /* 홈 화면 아이콘으로 열었을 때: 노치·하단 막대 자리를 비운다 */
 @media (display-mode: standalone) { header { padding-top: env(safe-area-inset-top); height: calc(var(--head) + env(safe-area-inset-top)); }
   .page { padding-bottom: calc(16px + env(safe-area-inset-bottom)); } }
+/* ---- 돋보기 종목 선택기 (picker.js) ---- */
+.pick { position: relative; display: inline-flex; }
+.pick input { padding-left: 30px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238693a3' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: 9px center; background-size: 15px; }
+.pick input:focus { outline: none; border-color: var(--accent); }
+.pickList { position: absolute; top: calc(100% + 4px); left: 0; z-index: 40; min-width: max(100%, 320px); max-width: min(92vw, 440px); max-height: 340px;
+  overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }
+.pk { display: grid; grid-template-columns: 84px 1fr auto 62px; gap: 10px; padding: 10px 12px; cursor: pointer; align-items: center;
+  border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.pk:last-child { border-bottom: 0; }
+.pk:hover, .pk.on { background: var(--panel2); }
+.pk span:last-child { text-align: right; }
+.pk .dim { font-size: 12px; }
+.dhead .sp .pick input { width: 150px; }
+.wadd .pick input { width: 170px; }
+/* ---- 투자기법 메뉴 ---- */
+#view-ta .pagehead .pick { flex: 1 1 320px; max-width: 520px; }
+#taQ { width: 100%; font-size: 15px; padding-top: 9px; padding-bottom: 9px; border-radius: 9px; }
+.tahead { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.tahead:empty { display: none; }
+.tasym { font-size: 21px; font-weight: 700; }
+.tapx { font-size: 21px; font-weight: 700; }
+.tagrid2 { display: grid; grid-template-columns: minmax(300px, 5fr) minmax(360px, 7fr); gap: 12px; align-items: start; }
+.tagrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; align-items: start; }
+.tally { margin: 0 0 8px; font-size: 13px; }
+#view-ta .sumrow { grid-template-columns: 16px 110px 1fr; font-size: 13px; }
+table.frames { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.frames td, table.frames th { white-space: normal; font-family: inherit; line-height: 1.45; cursor: default; text-align: left; }
+#view-ta .tablewrap { scrollbar-color: var(--line) transparent; }
+table.frames th, table.frames td { padding: 7px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+table.frames th { color: var(--dim); font-weight: 500; white-space: nowrap; }
+table.frames td:first-child { color: var(--dim); white-space: nowrap; }
+table.frames tr:last-child td { border-bottom: 0; }
+.techHead { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
+.techHead b { font-weight: 600; margin-left: auto; text-align: right; }
+/* ---- 논의 창 (advisor.js) ---- */
+#adv { position: fixed; top: var(--head); right: 0; bottom: 0; width: min(440px, 100vw); z-index: 60; background: var(--panel);
+  border-left: 1px solid var(--line); box-shadow: -12px 0 32px rgba(0, 0, 0, .45); display: flex; flex-direction: column; padding: 10px 12px 12px; gap: 8px; }
+#adv[hidden] { display: none; }
+.advHead { display: flex; align-items: center; gap: 6px; font-size: 15px; }
+.advHead .sp { flex: 1; }
+.advNote { margin: 0; font-size: 11.5px; line-height: 1.45; }
+#advKey { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--warn); border-radius: 8px; font-size: 13px; }
+#advKey p { margin: 0; font-size: 11.5px; }
+.advRow { display: flex; gap: 6px; }
+.advRow input { flex: 1; min-width: 0; background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 6px 8px; }
+#advMsgs { flex: 1; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px; }
+.advMsg { max-width: 92%; padding: 9px 11px; border-radius: 10px; font-size: 13.5px; line-height: 1.6; border: 1px solid var(--line); }
+.advMsg .t { white-space: pre-wrap; overflow-wrap: anywhere; }
+.advMsg.user { align-self: flex-end; background: #16263a; border-color: #24456c; }
+.advMsg.assistant { align-self: flex-start; background: var(--panel2); }
+.advMsg.wait .t { color: var(--dim); }
+.advMsg.err .t { color: var(--warn); }
+.advMsg .n { margin-top: 6px; padding: 6px 8px; border-left: 2px solid var(--warn); color: var(--warn); font-size: 12px; background: #1d1a12; border-radius: 0 6px 6px 0; }
+.advMsg .ts { margin-top: 4px; font-size: 11px; }
+#advQuick { display: flex; gap: 5px; flex-wrap: wrap; }
+#advQuick button { border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+#advForm { display: flex; gap: 6px; align-items: flex-end; }
+#advIn { flex: 1; resize: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; color: var(--text); padding: 8px 10px;
+  font: inherit; font-size: 14px; line-height: 1.4; }
+#advIn:focus { outline: none; border-color: var(--accent); }
+@media (max-width: 900px) { .tagrid2 { grid-template-columns: 1fr; } .tagrid { grid-template-columns: 1fr; }
+  .pickList { max-width: 92vw; } table.frames { min-width: 520px; } #view-ta .tablewrap { overflow-x: auto; } }
+@media (display-mode: standalone) { #adv { top: calc(var(--head) + env(safe-area-inset-top)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); } }

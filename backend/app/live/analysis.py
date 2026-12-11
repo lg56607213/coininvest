@@ -320,7 +320,134 @@ def flow_section(o: dict[str, np.ndarray], times: list[int], oi: dict[int, float
                 combo or "가격과 미결제약정이 함께 늘면 통념상 새 포지션 유입, 가격만 오르고 미결제약정이 줄면 청산성 상승으로 봅니다.")
 
 
+def _roll(a: np.ndarray, n: int, fn) -> np.ndarray:
+    """길이 n 창의 최대·최소. 앞쪽 n-1개는 NaN(값을 지어내지 않는다)."""
+    out = np.full(len(a), np.nan)
+    if len(a) >= n:
+        out[n - 1:] = fn(np.lib.stride_tricks.sliding_window_view(a, n), axis=1)
+    return out
+
+
+def _sma(a: np.ndarray, n: int) -> np.ndarray:
+    out = np.full(len(a), np.nan)
+    if len(a) >= n:
+        out[n - 1:] = np.lib.stride_tricks.sliding_window_view(a, n).mean(axis=1)   # NaN이 낀 창은 NaN으로 남는다
+    return out
+
+
+def stoch_section(o: dict[str, np.ndarray], c: AnalysisCfg) -> dict:
+    n, m = c.stoch_len, c.stoch_smooth
+    title = f"스토캐스틱({n}, {m}, {m})"
+    if len(o["close"]) < n + 2 * m:
+        return _na("stoch", title, f"확정봉이 {n + 2 * m}개보다 적습니다")
+    hh, ll = _roll(o["high"], n, np.max), _roll(o["low"], n, np.min)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        raw = np.where(hh > ll, (o["close"] - ll) / (hh - ll) * 100, np.nan)
+    k = _sma(raw, m)
+    d = _sma(k, m)
+    if not (np.isfinite(k[-1]) and np.isfinite(d[-1])):
+        return _na("stoch", title, "최근 고가와 저가가 같아 계산할 수 없습니다")
+    kv, dv = float(k[-1]), float(d[-1])
+    facts = [f"%K {kv:.1f} · %D {dv:.1f} (기준 과매수 {c.stoch_high:g} / 과매도 {c.stoch_low:g})"]
+    x = _last_cross([None if not np.isfinite(v) else float(v) for v in k], [None if not np.isfinite(v) else float(v) for v in d],
+                    len(k) - 1, c.cross_lookback_bars)
+    if x:
+        facts.append(f"{x[0]}봉 전 %K가 %D를 {'위로' if x[1] == 'up' else '아래로'} 지났습니다")
+    side = "%K가 %D 위" if kv > dv else "%K가 %D 아래"
+    if kv >= c.stoch_high:
+        return _sec("stoch", title, f"과매수 구간 ({kv:.0f}) · {side}", "hot", facts,
+                    "통념상 단기 과열로 봅니다. 과매수 구간에서 %K가 %D 아래로 내려오면 힘이 꺾이는 것으로 읽습니다.")
+    if kv <= c.stoch_low:
+        return _sec("stoch", title, f"과매도 구간 ({kv:.0f}) · {side}", "cold", facts,
+                    "통념상 단기 과매도로 봅니다. 과매도 구간에서 %K가 %D 위로 올라오면 반등 시도로 읽습니다.")
+    return _sec("stoch", title, f"중립 ({kv:.0f}) · {side}", "up" if kv > dv else "down", facts,
+                f"통념상 %K가 %D {'위면 단기 힘이 위쪽' if kv > dv else '아래면 단기 힘이 아래쪽'}으로 봅니다.")
+
+
+def ichimoku_section(o: dict[str, np.ndarray], c: AnalysisCfg) -> dict:
+    t, kj, sp = c.ichimoku_tenkan, c.ichimoku_kijun, c.ichimoku_span
+    title = f"일목균형표({t}, {kj}, {sp})"
+    need = sp + kj
+    if len(o["close"]) < need:
+        return _na("ichimoku", title, f"확정봉이 {need}개보다 적습니다 (현재 {len(o['close'])}개)")
+    mid = lambda n: (_roll(o["high"], n, np.max) + _roll(o["low"], n, np.min)) / 2
+    tenkan, kijun, span_b = mid(t), mid(kj), mid(sp)
+    span_a = (tenkan + kijun) / 2
+    close = float(o["close"][-1])
+    a, b = float(span_a[-1 - kj]), float(span_b[-1 - kj])       # 지금 봉 위치의 구름 = kj봉 전에 계산된 값
+    top, bot = max(a, b), min(a, b)
+    tv, kv = float(tenkan[-1]), float(kijun[-1])
+    facts = [f"전환선 {_f(tv)} · 기준선 {_f(kv)} · 구름 {_f(bot)} ~ {_f(top)} · 종가 {_f(close)}",
+             f"전환선이 기준선 {'위' if tv > kv else '아래' if tv < kv else '와 같음'} · 지금 구름은 {'양운(선행1 > 선행2)' if a >= b else '음운(선행1 < 선행2)'}"]
+    back = float(o["close"][-1 - kj])
+    facts.append(f"후행스팬: 지금 종가가 {kj}봉 전 종가 {_f(back)}보다 {'높음' if close > back else '낮음'}")
+    if close > top:
+        return _sec("ichimoku", title, "종가가 구름 위" + (" · 전환선 > 기준선" if tv > kv else " · 전환선 < 기준선"), "up", facts,
+                    "통념상 구름 위는 상승 추세 구간이고 구름이 아래에서 지지 역할을 한다고 봅니다.")
+    if close < bot:
+        return _sec("ichimoku", title, "종가가 구름 아래" + (" · 전환선 > 기준선" if tv > kv else " · 전환선 < 기준선"), "down", facts,
+                    "통념상 구름 아래는 하락 추세 구간이고 구름이 위에서 저항 역할을 한다고 봅니다.")
+    return _sec("ichimoku", title, "종가가 구름 안", "neutral", facts, "통념상 구름 안은 방향이 정해지지 않은 구간으로 봅니다.")
+
+
+def fib_section(o: dict[str, np.ndarray], c: AnalysisCfg) -> dict:
+    """직전에 끝난 구간(확정 전환점 2개 사이)을 지금 가격이 얼마나 되돌렸는지."""
+    title = "피보나치 되돌림"
+    n = min(len(o["close"]), c.swing_bars)
+    done = [x for x in swings(o["high"][-n:], o["low"][-n:], c.swing_pct) if not x.get("provisional")]
+    if len(done) < 2:
+        return _na("fib", title, f"최근 {n}봉 안에 {c.swing_pct:g}% 이상 되돌린 확정 전환점이 2개 미만입니다")
+    p0, p1 = done[-2]["price"], done[-1]["price"]
+    close = float(o["close"][-1])
+    up = p1 > p0
+    leg = abs(p1 - p0)
+    ratio = (p1 - close) / (p1 - p0)
+    name = "상승" if up else "하락"
+    facts = [f"직전 {name} 구간 {_f(p0)} → {_f(p1)} ({_pct(p1, p0):+.1f}%) · 지금 {_f(close)} = 그 구간의 {ratio * 100:.0f}% 되돌림",
+             "되돌림 가격: " + " · ".join(f"{lv * 100:g}% {_f(p1 - (p1 - p0) * lv)}" for lv in c.fib_levels)]
+    if leg <= 0:
+        return _na("fib", title, "직전 구간의 시작과 끝 가격이 같습니다")
+    if ratio < 0:
+        return _sec("fib", title, f"직전 {name} 구간 끝을 넘어 진행 중", "up" if up else "down", facts,
+                    f"통념상 되돌림 없이 {name} 구간이 이어지는 상태로 봅니다.")
+    if ratio >= 1:
+        return _sec("fib", title, f"직전 {name} 구간을 전부 되돌림 ({ratio * 100:.0f}%)", "down" if up else "up", facts,
+                    f"통념상 직전 {name} 구간이 무효가 된 것으로 봅니다.")
+    if ratio < c.fib_shallow:
+        return _sec("fib", title, f"얕은 되돌림 ({ratio * 100:.0f}%)", "up" if up else "down", facts,
+                    f"통념상 {c.fib_shallow * 100:g}%보다 덜 되돌리면 직전 {name} 힘이 강하게 남아 있다고 봅니다.")
+    if ratio > c.fib_deep:
+        return _sec("fib", title, f"깊은 되돌림 ({ratio * 100:.0f}%)", "down" if up else "up", facts,
+                    f"통념상 {c.fib_deep * 100:g}%보다 깊게 되돌리면 직전 {name} 구간의 힘이 많이 약해진 것으로 봅니다.")
+    return _sec("fib", title, f"중간 되돌림 ({ratio * 100:.0f}%)", "neutral", facts,
+                f"통념상 {c.fib_shallow * 100:g}~{c.fib_deep * 100:g}% 구간은 되돌림이 멈추는지 지켜보는 자리로 봅니다.")
+
+
 # ---- 조립 --------------------------------------------------------------------------
+def _arrays(bars: list) -> dict[str, np.ndarray]:
+    return {name: np.array([b[j] for b in bars], dtype=float)
+            for j, name in ((1, "open"), (2, "high"), (3, "low"), (4, "close"), (5, "turnover"))}
+
+
+def frame(k: dict, ta: TaResearchCfg, c: AnalysisCfg) -> dict:
+    """한 주기(k = KlineService.get 응답)의 확정봉으로 지표 기법만 적용한 요약. 주기별 대조 표의 한 열."""
+    bars = k["bars"]
+    base = {"interval": k["interval"], "bars": len(bars), "gaps": k["gaps"], "notes": k["notes"],
+            "as_of_ms": bars[-1][0] + k["interval_ms"] if bars else None}
+    if k["stale"]:
+        return {**base, "cells": {}, "error": "데이터 지연 — 분석 불가"}
+    if len(bars) < 2:
+        return {**base, "cells": {}, "error": "확정봉이 없습니다"}
+    i = len(bars) - 1
+    ind = {key: v[:len(bars)] for key, v in k["ind"].items()}
+    o = _arrays(bars)
+    close = float(o["close"][-1])
+    secs = [ma_section(close, ind, i, ta, c), bb_section(close, ind, i, ta, c), rsi_section(ind, i, ta, c),
+            macd_section(ind, i, ta, c), stoch_section(o, c), ichimoku_section(o, c)]
+    return {**base, "close": close, "cells": {s["key"]: {"title": s["title"], "state": s["state"], "tone": s["tone"]} for s in secs},
+            "error": None}
+
+
 def analyze(k: dict, oi: dict[int, float], row: dict | None, ta: TaResearchCfg, c: AnalysisCfg) -> dict:
     """k = KlineService.get(symbol, '60', …) 응답. 진행 중 봉은 빼고 확정봉만 쓴다."""
     bars = k["bars"]
@@ -333,12 +460,12 @@ def analyze(k: dict, oi: dict[int, float], row: dict | None, ta: TaResearchCfg, 
         return {**base, "sections": [], "error": "확정 1시간봉이 없어 분석할 수 없습니다"}
     i = len(bars) - 1                                   # 지표 배열에서 마지막 확정봉 위치(진행 중 봉은 그 뒤)
     ind = {key: v[:len(bars)] for key, v in k["ind"].items()}
-    o = {name: np.array([b[j] for b in bars], dtype=float)
-         for j, name in ((1, "open"), (2, "high"), (3, "low"), (4, "close"), (5, "turnover"))}
+    o = _arrays(bars)
     times = [b[0] for b in bars]
     close = float(o["close"][-1])
     oi_at_open = {t: v for t, v in oi.items()}
     sections = [flow_section(o, [t + k["interval_ms"] for t in times], oi_at_open, row, c),
                 ma_section(close, ind, i, ta, c), bb_section(close, ind, i, ta, c), rsi_section(ind, i, ta, c),
-                macd_section(ind, i, ta, c), vp_section(o, ta), channel_section(o, ta), wave_section(o, times, c)]
+                macd_section(ind, i, ta, c), stoch_section(o, c), ichimoku_section(o, c), vp_section(o, ta), channel_section(o, ta),
+                wave_section(o, times, c), fib_section(o, c)]
     return {**base, "close": close, "price": row.get("price"), "sections": sections, "error": None}

@@ -65,7 +65,7 @@ def test_uptrend_reads_as_uptrend(cfg):
     oi = [(T0 - k * H1, 5000.0 - 10 * k) for k in range(0, 14)]                  # 매시간 늘어난 미결제약정
     res = run(cfg, lambda i: 100 * 1.004 ** i, oi=oi, row={"chg_1h": 0.4, "oi_chg_1h": 0.2, "rvol_1h": 1.3, "funding": 0.0001})
     s = by_key(res)
-    assert res["error"] is None and list(s) == ["flow", "ma", "bb", "rsi", "macd", "vp", "channel", "wave"]
+    assert res["error"] is None and list(s) == ["flow", "ma", "bb", "rsi", "macd", "stoch", "ichimoku", "vp", "channel", "wave", "fib"]
     assert s["ma"]["state"].startswith("정배열") and s["ma"]["tone"] == "up"
     assert s["rsi"]["state"].startswith("과매수") and s["channel"]["state"].endswith("최고가 돌파")
     assert "현재가 아래" in s["vp"]["facts"][1] and "100%가 현재가 아래" in s["vp"]["facts"][1]
@@ -109,7 +109,7 @@ def test_api_analysis_and_stale(cfg):
     a.store.upsert("kline", SYM, series(450, lambda i: 100 * 1.002 ** i))
     c = TestClient(create_app(a, start_agent=False))
     d = c.get(f"/api/symbol/{SYM}/analysis").json()
-    assert d["symbol"] == SYM and len(d["sections"]) == 8
+    assert d["symbol"] == SYM and len(d["sections"]) == 11
     assert c.get("/api/symbol/NOPEUSDT/analysis").status_code == 404
     a.rows[SYM] = {"symbol": SYM, "stale": True}
     d = c.get(f"/api/symbol/{SYM}/analysis").json()

@@ -3,6 +3,8 @@
 GET /                     화면 (static/index.html). 나머지 화면 파일은 GET /static/…
 GET /api/klines           캔들 차트: 확정봉 + 진행 중 봉 + 지표·OI·펀딩 (app.live.klines)
 GET /api/symbol/{symbol}/analysis  기법별 분석(이평·볼린저·RSI·MACD·매물대·채널·파동·매수세)과 통념상 해석
+GET /api/symbol/{symbol}/frames    같은 지표 기법을 봉 주기만 바꿔 적용한 표(투자기법 메뉴)
+GET/POST /api/advisor…             투자 건 논의(키 상태·등록, 종목별 대화, 질문 스트리밍) — app.live.advisor
 GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
 GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
 GET /api/conditions/fields  조건에 쓸 수 있는 항목·값 범위 / POST /api/conditions/preview 저장 전 찾아보기
@@ -20,6 +22,7 @@ GET|POST /login           자체 비밀번호 로그인(운영 서버에서만 �
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from collections.abc import AsyncIterable
 from contextlib import asynccontextmanager
@@ -27,12 +30,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.api.auth import Auth, AuthMiddleware, client_ip, login_page, parse_form
 from app.live import conditions as user_conditions
-from app.live.analysis import analyze
+from app.live.advisor import AdvisorService, build_context
+from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
 from app.live.klines import KlineService
 from app.live.push import PushService
@@ -79,12 +83,21 @@ class PushSub(BaseModel):
     label: str = Field(default="", max_length=60)
 
 
+class AdvisorKey(BaseModel):
+    key: str = Field(min_length=10, max_length=400)
+
+
+class AdvisorAsk(BaseModel):
+    question: str = Field(min_length=1, max_length=8000)
+
+
 class PushEndpoint(BaseModel):
     endpoint: str = Field(min_length=20, max_length=1000)
 
 
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
-               coin_info: CoinInfoService | None = None, push: PushService | None = None) -> FastAPI:
+               coin_info: CoinInfoService | None = None, push: PushService | None = None,
+               advisor: AdvisorService | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if start_agent:
@@ -102,6 +115,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     coin_info = coin_info or CoinInfoService(agent.live.coin_info, agent.cfg.resolve(agent.live.events_db))
     events_db = agent.cfg.resolve(agent.live.events_db)
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
+    advisor = advisor or AdvisorService(agent.live.advisor, events_db, events_db.parent / agent.live.advisor.key_file)
     labels = {**RULE_LABELS, **WATCH_LABELS}
     agent.news_fn = coin_info.news
 
@@ -190,6 +204,71 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if symbol not in agent.symbols:
             raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
         return await asyncio.to_thread(_analysis, symbol)
+
+    def _frames(symbol: str) -> list[dict]:
+        out = []
+        for iv in agent.live.analysis.frames:
+            try:
+                out.append(frame(klines.get(symbol, iv, agent.live.analysis.frame_bars), agent.cfg.research.ta, agent.live.analysis))
+            except Exception as e:                     # 한 주기가 실패해도 나머지는 보여 주고, 실패는 숨기지 않는다
+                out.append({"interval": iv, "bars": 0, "cells": {}, "error": f"불러오지 못했습니다({type(e).__name__})"})
+        return out
+
+    def known(symbol: str) -> str:
+        symbol = symbol.upper()
+        if symbol not in agent.symbols:
+            raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
+        return symbol
+
+    @app.get("/api/symbol/{symbol}/frames")
+    async def symbol_frames(symbol: str) -> dict:
+        """같은 지표 기법을 봉 주기만 바꿔 적용한 표(투자기법 메뉴)."""
+        return {"symbol": known(symbol), "frames": await asyncio.to_thread(_frames, known(symbol))}
+
+    def _advisor_context(symbol: str) -> str:
+        def safe(fn, what):
+            try:
+                return fn()
+            except Exception as e:
+                return {"error": f"{what}을(를) 불러오지 못했습니다({type(e).__name__})"}
+        return build_context(symbol, user_conditions.now_ms(), agent.rows.get(symbol), agent.watch_view.get(symbol),
+                             safe(lambda: _analysis(symbol), "기법 분석"), _frames(symbol),
+                             agent.events.recent(agent.live.advisor.events_recent, symbol), labels,
+                             safe(lambda: coin_info.get(symbol), "코인 소개"), agent.live.advisor.desc_chars)
+
+    @app.get("/api/advisor")
+    async def advisor_status() -> dict:
+        return advisor.status()
+
+    @app.post("/api/advisor/key")
+    async def advisor_key(body: AdvisorKey) -> dict:
+        try:
+            advisor.set_key(body.key)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return advisor.status()
+
+    @app.get("/api/advisor/{symbol}")
+    async def advisor_history(symbol: str) -> dict:
+        return {"symbol": known(symbol), "messages": advisor.history(known(symbol))}
+
+    @app.post("/api/advisor/{symbol}/reset")
+    async def advisor_reset(symbol: str) -> dict:
+        return {"symbol": known(symbol), "hidden": advisor.reset(known(symbol))}
+
+    @app.post("/api/advisor/{symbol}/ask")
+    async def advisor_ask(symbol: str, body: AdvisorAsk) -> StreamingResponse:
+        sym = known(symbol)
+
+        def gen():                                     # 동기 생성기: 문맥 조립·모델 호출이 실시간 루프를 막지 않게 스레드에서 돈다
+            sse = lambda ev, d: f"event: {ev}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n"
+            if not advisor.status()["ready"]:
+                yield sse("error", {"message": "Anthropic API 키가 없습니다. 논의 창의 [API 키 등록]에서 먼저 등록하세요"})
+                return
+            for ev, d in advisor.ask(sym, body.question, _advisor_context(sym)):
+                yield sse(ev, d)
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @app.get("/api/coin/{symbol}/info")
     async def api_coin_info(symbol: str) -> dict:

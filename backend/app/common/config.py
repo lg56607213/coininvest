@@ -172,6 +172,38 @@ class AnalysisCfg(BaseModel):
     swing_bars: int
     flow_bars: int
     refresh_sec: float
+    stoch_len: int
+    stoch_smooth: int
+    stoch_high: float
+    stoch_low: float
+    ichimoku_tenkan: int
+    ichimoku_kijun: int
+    ichimoku_span: int
+    fib_levels: list[float]
+    fib_shallow: float
+    fib_deep: float
+    frames: list[str]
+    frame_bars: int
+
+
+class AdvisorQuick(BaseModel):
+    label: str
+    text: str
+
+
+class AdvisorCfg(BaseModel):
+    enabled: bool
+    model: str
+    effort: str
+    max_tokens: int
+    fallback: bool
+    key_file: str
+    timeout_sec: float
+    history_turns: int
+    max_question_chars: int
+    events_recent: int
+    desc_chars: int
+    quick: list[AdvisorQuick]
 
 
 class CoinInfoCfg(BaseModel):
@@ -222,6 +254,7 @@ class LiveCfg(BaseModel):
     history_hours: int
     chart: ChartCfg
     analysis: AnalysisCfg
+    advisor: AdvisorCfg
     push: PushCfg
     coin_info: CoinInfoCfg
     watch: WatchCfg

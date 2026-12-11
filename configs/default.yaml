@@ -150,6 +150,36 @@ live:
     swing_bars: 240             # 파동 구조를 보는 기간(시간)
     flow_bars: 12               # 매수세 흐름을 보는 기간(시간)
     refresh_sec: 60             # 화면이 분석을 다시 받는 주기
+    stoch_len: 14               # 스토캐스틱 %K 기간
+    stoch_smooth: 3             # %K·%D 평활 기간
+    stoch_high: 80              # 과매수 기준
+    stoch_low: 20               # 과매도 기준
+    ichimoku_tenkan: 9          # 일목균형표 전환선
+    ichimoku_kijun: 26          # 기준선(구름을 앞으로 미는 봉 수도 같다)
+    ichimoku_span: 52           # 선행스팬2
+    fib_levels: [0.236, 0.382, 0.5, 0.618, 0.786]   # 피보나치 되돌림 표시 비율
+    fib_shallow: 0.382          # 이 비율보다 덜 되돌리면 "얕은 되돌림"
+    fib_deep: 0.618             # 이 비율보다 더 되돌리면 "깊은 되돌림"
+    frames: ["15", "60", "240", "D"]   # 투자기법 메뉴 '주기별 대조'에 쓰는 봉 주기(live.chart.intervals 안에서 고른다)
+    frame_bars: 260             # 주기별 대조에 쓰는 확정봉 수(장기 이평 200 포함)
+  advisor:                      # 투자 건 논의·조언 (/api/advisor). Anthropic API(유료) — 키는 저장소에 두지 않는다
+    enabled: true
+    model: "claude-opus-5-5"
+    effort: "medium"            # low | medium | high — 생각 깊이와 비용
+    max_tokens: 16000           # 생각 + 답변 합계 상한
+    fallback: true              # 안전 분류기가 답을 거절하면 API가 다른 모델로 다시 시도
+    key_file: "advisor_key"     # events_db 폴더 안, 권한 600. 환경변수 ANTHROPIC_API_KEY 가 있으면 그것을 쓴다
+    timeout_sec: 120
+    history_turns: 12           # 모델에 다시 보내는 직전 대화 수(질문·답 한 쌍 = 1)
+    max_question_chars: 2000
+    events_recent: 12           # 문맥에 넣는 이 종목 최근 신호 수
+    desc_chars: 600             # 문맥에 넣는 코인 소개 글자 수
+    quick:                      # 화면의 빠른 질문 버튼
+      - {label: "지금 상황 정리", text: "지금 이 종목 상황을 관측 자료 기준으로 짧게 정리해 줘. 서로 엇갈리는 신호가 있으면 그것부터."}
+      - {label: "내가 놓친 위험은?", text: "내 추적 설정과 지금 자료를 보고, 내가 놓치고 있을 만한 위험이나 빠뜨린 점을 짚어 줘."}
+      - {label: "반대 근거는?", text: "지금 흐름이 이어진다는 생각에 반대되는 근거를 관측 자료에서 찾아 줘."}
+      - {label: "무엇을 더 확인할까?", text: "판단하기 전에 이 화면 밖에서 더 확인해야 할 것을 알려 줘. 이 자료로는 알 수 없는 것도 구분해 줘."}
+      - {label: "내 생각이 틀리는 조건", text: "어떤 관측값이 나오면 내가 이 종목을 찾은 근거가 깨진 것으로 봐야 하는지 정리해 줘."}
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"
     coingecko_page: "https://www.coingecko.com/ko/coins"

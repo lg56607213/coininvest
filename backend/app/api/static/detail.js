@@ -2,6 +2,8 @@
 import { $, api, base, esc, fmtPrice, fmtUsd, kst, kstFull, kstShort, pct, postJSON } from "./util.js";
 import { S, on, evHtml, openSymbol } from "./state.js";
 import { SymbolChart, PANES } from "./chart.js";
+import { attach } from "./picker.js";
+import * as advisor from "./advisor.js";
 
 const LS = "cr.chart";
 const IV_LABEL = { "1": "1분", "5": "5분", "15": "15분", "30": "30분", "60": "1시간", "240": "4시간", "D": "1일" };
@@ -13,12 +15,8 @@ const save = () => localStorage.setItem(LS, JSON.stringify(pref));
 export function init() {
   D.chart = new SymbolChart($("chart"), $("legend"));
   $("dBack").addEventListener("click", () => { location.hash = D.from || "#/radar"; });
-  $("dSwitch").addEventListener("change", (e) => {
-    let s = e.target.value.trim().toUpperCase(); if (!s) return;
-    if (!s.endsWith("USDT")) s += "USDT";
-    e.target.value = "";
-    if (S.rows.has(s)) openSymbol(s); else alert(`감시 대상이 아닌 종목: ${s}`);
-  });
+  attach($("dSwitch"), { onPick: openSymbol });
+  $("dAdv").addEventListener("click", () => { if (D.sym) advisor.open(D.sym); });
   $("dIntervals").addEventListener("click", (e) => { const iv = e.target.dataset?.iv; if (!iv) return;
     pref.interval = iv; save(); D.limit = S.chart.default_limit; load(); });
   $("dToggles").addEventListener("change", (e) => { const k = e.target.dataset?.k; if (!k) return;
@@ -46,7 +44,6 @@ export function init() {
 export function show(sym, from) {
   D.sym = sym; D.from = from; D.info = null; D.data = null; D.limit = S.chart?.default_limit;
   $("dSym").textContent = base(sym); $("dBybit").href = `https://www.bybit.com/trade/usdt/${sym}`;
-  $("dSyms").innerHTML = [...S.rows.keys()].sort().map((s) => `<option value="${base(s)}">`).join("");
   D.coin = null; D.trackKey = null; D.evKey = null;
   skeleton(); head(S.rows.get(sym)); side(); load();
   api(`/api/coin/${sym}/info`).then((c) => { if (D.sym !== sym) return; D.coin = c; about(); })

@@ -3,403 +3,109 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Coin Radar — 실시간 감시</title>
-<style>
-  :root {
-    --bg: #0e1116; --panel: #151a21; --panel2: #1b222b; --line: #26303c; --text: #d7dee7; --dim: #8693a3;
-    --up: #2fbf71; --down: #ef5b5b; --warn: #e6b450; --hot: #ff8a3d; --accent: #5aa9ff;
-    --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-    font: 13px/1.4 "Pretendard", "Malgun Gothic", system-ui, sans-serif; }
-  header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line);
-    background: var(--panel); flex-wrap: wrap; }
-  header h1 { font-size: 20px; margin: 0; letter-spacing: .02em; }
-  header h1 b { color: var(--accent); }
-  .pills { display: flex; gap: 8px; flex-wrap: wrap; }
-  .pill { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel2);
-    font-family: var(--mono); font-size: 12px; color: var(--dim); white-space: nowrap; }
-  .pill.ok { color: var(--up); border-color: #24523a; }
-  .pill.bad { color: var(--down); border-color: #5a2a2a; }
-  .pill.warn { color: var(--warn); border-color: #5a4a22; }
-  .disclaimer { margin-left: auto; color: var(--dim); font-size: 12px; }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; height: calc(100% - 52px); }
-  .toolbar { display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-  .toolbar input[type=search] { background: var(--panel2); border: 1px solid var(--line); color: var(--text);
-    padding: 5px 9px; border-radius: 6px; width: 180px; }
-  .toolbar label { color: var(--dim); display: flex; gap: 5px; align-items: center; cursor: pointer; }
-  button { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
-    padding: 5px 10px; cursor: pointer; font: inherit; }
-  button:hover { border-color: var(--accent); }
-  main > section { display: flex; flex-direction: column; min-height: 0; }
-  .tablewrap { overflow: auto; flex: 1; min-height: 0; }
-  #watch { border-bottom: 1px solid var(--line); padding: 8px 12px; background: #12161c; }
-  .wadd { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .wadd h2 { font-size: 15px; margin: 0 6px 0 0; }
-  .wadd input { background: var(--panel2); border: 1px solid var(--line); color: var(--text); padding: 5px 9px;
-    border-radius: 6px; width: 130px; font: inherit; }
-  #wcards { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
-  #wcards:empty { display: none; }
-  .wcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 420px; }
-  .wcard.alert { border-color: var(--down); }
-  .wtop { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; font-family: var(--mono); }
-  .wtop .ws { font-size: 18px; font-weight: 700; cursor: pointer; }
-  .wtop .wp { font-size: 18px; }
-  .wtop button { margin-left: auto; padding: 2px 8px; }
-  .wmeta { color: var(--dim); font-family: var(--mono); font-size: 12px; margin: 4px 0 6px; }
-  .cond { display: grid; grid-template-columns: 16px 170px 1fr; gap: 6px; font-size: 12px; padding: 2px 0; }
-  .cond .d { color: var(--dim); font-family: var(--mono); }
-  .cond.on { color: var(--down); font-weight: 600; } .cond.on .d { color: var(--down); }
-  .cond.na { color: #59636f; }
-  table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; }
-  thead th { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-weight: 500; text-align: right;
-    padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; white-space: nowrap; user-select: none; }
-  thead th:first-child, tbody td:first-child { text-align: left; }
-  thead th.sorted { color: var(--text); }
-  tbody td { padding: 4px 8px; text-align: right; border-bottom: 1px solid #1a2029; white-space: nowrap; }
-  tbody tr { cursor: pointer; }
-  tbody tr:hover { background: #18202a; }
-  tbody tr.hit { background: #1d1a14; }
-  tbody tr.stale td { color: #59636f; }
-  .sym { font-weight: 600; color: var(--text); }
-  .up { color: var(--up); } .down { color: var(--down); } .dim { color: var(--dim); }
-  .r1 { color: var(--warn); } .r2 { color: var(--hot); font-weight: 600; }
-  .tag { display: inline-block; padding: 0 6px; margin-left: 3px; border-radius: 4px; font-size: 11px;
-    background: #3a2a14; color: var(--hot); font-family: inherit; }
-  .tag.moved { background: #1f2a3a; color: var(--accent); }
-  .tag.stale { background: #3a1f1f; color: var(--down); }
-  aside { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--panel); }
-  aside h2 { font-size: 15px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex;
-    justify-content: space-between; align-items: center; }
-  #timeline { overflow: auto; flex: 1; }
-  .ev { padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; }
-  .ev:hover { background: var(--panel2); }
-  .ev .t { color: var(--dim); font-family: var(--mono); font-size: 11px; }
-  .ev .s { font-weight: 600; margin: 0 6px; }
-  .ev .l { color: var(--hot); font-size: 12px; }
-  .ev .m { color: var(--text); margin-top: 2px; }
-  .ev.new { animation: flash 2s ease-out; }
-  @keyframes flash { from { background: #3a2a14; } to { background: transparent; } }
-  #detail { position: fixed; inset: 40px 60px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-    display: none; flex-direction: column; box-shadow: 0 20px 60px #000a; z-index: 10; }
-  #detail.open { display: flex; }
-  #detail .head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  #detail .head h3 { margin: 0; font-size: 20px; }
-  #detail .body { overflow: auto; padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  .card { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
-  .card h4 { margin: 0 0 6px; font-size: 12px; color: var(--dim); font-weight: 500; }
-  canvas { width: 100%; height: 180px; display: block; }
-  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-family: var(--mono); font-size: 12px; }
-  .kv span:nth-child(odd) { color: var(--dim); }
-  .full { grid-column: 1 / -1; }
-  #backdrop { position: fixed; inset: 0; background: #0008; display: none; z-index: 9; }
-  #backdrop.open { display: block; }
-  .empty { padding: 20px; color: var(--dim); text-align: center; }
-</style>
+<title>Coin Radar</title>
+<link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <header>
-  <h1><b>Coin Radar</b> 실시간 감시</h1>
-  <div class="pills" id="pills"><span class="pill">연결 중…</span></div>
-  <div class="disclaimer">표시값은 관측값과 평소 대비 배수입니다. 확률·매매 권유가 아닙니다.</div>
+  <h1>Coin Radar</h1>
+  <nav id="tabs">
+    <a href="#/home" data-tab="home">코인 검색</a>
+    <a href="#/radar" data-tab="radar">실시간 레이더</a>
+    <a href="#/ta" data-tab="ta">투자기법</a>
+    <a href="#/conditions" data-tab="conditions">검색조건</a>
+    <a href="#/trades" data-tab="trades">추적관리</a>
+  </nav>
+  <div id="holdStrip"></div>
+  <button id="conn" title="연결 상태 자세히"><i></i><span id="connText">연결 중…</span></button>
+  <div id="connPop" hidden>
+    <div class="pills" id="pills"></div>
+    <button id="notifyBtn">브라우저 알림 켜기</button>
+    <p class="dim" style="margin:10px 0 0">표시값은 관측값과 평소 대비 배수입니다. 확률·매매 권유가 아니며, 이 화면은 주문을 하지 않습니다.</p>
+  </div>
 </header>
 <main>
-  <section>
-    <div id="watch">
-      <div class="wadd">
-        <h2>보유 추적</h2>
-        <input id="wSym" placeholder="종목 (예: TRUST)" autocomplete="off">
-        <input id="wPx" placeholder="매수가" inputmode="decimal" autocomplete="off">
-        <button id="wAdd">추적 시작</button>
-        <span class="dim">조건이 새로 켜지면 알림. 조건은 config에서 정한 점검 기준이며 매매 지시가 아닙니다.</span>
-      </div>
-      <div id="wcards"></div>
-    </div>
-    <div class="toolbar">
-      <input type="search" id="q" placeholder="종목 검색 (예: BTC)">
-      <label><input type="checkbox" id="onlyHit"> 기준 넘은 종목만</label>
-      <label><input type="checkbox" id="hideStale" checked> 지연 종목 숨김</label>
-      <label><input type="checkbox" id="hideSmall" checked> 거래대금 하한 미만 숨김</label>
-      <span class="dim" id="count"></span>
-      <button id="notifyBtn" style="margin-left:auto">브라우저 알림 켜기</button>
-    </div>
-    <div class="tablewrap">
-      <table>
-        <thead><tr id="thead"></tr></thead>
-        <tbody id="tbody"><tr><td class="empty" colspan="14">데이터를 받는 중…</td></tr></tbody>
-      </table>
+  <section class="view page" id="view-home">
+    <div class="homebox">
+      <h2>어떤 코인을 볼까요?</h2>
+      <input type="search" id="hq" placeholder="코인 이름 입력 (예: BTC, CAP, PEPE)" autocomplete="off" autofocus>
+      <div id="hSuggest"></div>
+      <div id="hRecent"></div>
+      <div id="hHold"></div>
+      <p class="dim">코인을 고르면 캔들 차트, 이 코인이 하는 일, 유통량·거래소 공지 같은 주요 일정, 실시간 상태를 한 화면에서 봅니다.
+        알림 형태로 흘러가는 신호는 <a href="#/radar">실시간 레이더</a>에 모았습니다.</p>
     </div>
   </section>
-  <aside>
-    <h2>신호 타임라인 <span class="dim" id="evcount"></span></h2>
-    <div id="timeline"><div class="empty">아직 신호가 없습니다</div></div>
-  </aside>
-</main>
-<div id="backdrop"></div>
-<div id="detail">
-  <div class="head"><h3 id="dTitle"></h3><span class="dim" id="dSub"></span>
-    <button id="dClose" style="margin-left:auto">닫기 (Esc)</button></div>
-  <div class="body" id="dBody"></div>
-</div>
-<script>
-const COLS = [
-  ["symbol", "종목"], ["price", "가격"], ["chg_5m", "5분%"], ["chg_1h", "1시간%"], ["chg_24h", "24시간%"],
-  ["rvol_1h", "거래대금 1h 배수"], ["rvol_5m", "5m 배수"], ["oi_chg_1h", "OI 1h%"], ["funding", "펀딩"],
-  ["liq_5m", "5분 청산"], ["turnover_24h", "24h 거래대금"], ["score", "점수"], ["triggered", "넘은 기준"],
-];
-const RULE_OF = { chg_5m: "price_5m", chg_1h: "price_1h", rvol_1h: "rvol_1h", rvol_5m: "rvol_5m",
-  oi_chg_1h: "oi_1h", funding: "funding", liq_5m: "liq_5m" };
-const S = { rows: new Map(), events: [], labels: {}, status: null, sort: "score", desc: true, dirty: true, notify: false };
 
-const $ = (id) => document.getElementById(id);
-const kst = (ms) => ms ? new Date(ms).toLocaleTimeString("ko-KR", { hour12: false, timeZone: "Asia/Seoul" }) : "-";
-const kstFull = (ms) => ms ? new Date(ms).toLocaleString("ko-KR", { hour12: false, timeZone: "Asia/Seoul" }) : "-";
-function fmtPrice(v) { if (v == null) return "-"; const a = Math.abs(v);
-  return a >= 1000 ? v.toFixed(1) : a >= 1 ? v.toFixed(4) : a >= 0.01 ? v.toFixed(5) : v.toPrecision(4); }
-function fmtUsd(v) { if (v == null) return "-"; if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
-  if (v >= 1e6) return (v / 1e6).toFixed(1) + "M"; if (v >= 1e3) return (v / 1e3).toFixed(0) + "K"; return v.toFixed(0); }
-function pct(v) { return v == null ? '<span class="dim">…</span>' : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${v > 0 ? "+" : ""}${v.toFixed(2)}</span>`; }
-function ratioCls(r) { return r == null ? "" : r >= 1.5 ? "r2" : r >= 1 ? "r1" : ""; }
+  <section class="view" id="view-radar">
+    <div class="left">
+      <div class="toolbar">
+        <div class="chips" id="views"></div>
+        <input type="search" id="q" placeholder="종목 검색 (예: BTC)" style="width:160px">
+        <span class="dim" id="count"></span>
+        <label style="margin-left:auto"><input type="checkbox" id="colToggle"> 열 모두 보기</label>
+        <button id="tlToggle">신호 숨기기</button>
+      </div>
+      <div class="tablewrap"><table><thead><tr id="thead"></tr></thead>
+        <tbody id="tbody"><tr><td class="empty">데이터를 받는 중…</td></tr></tbody></table></div>
+    </div>
+    <aside id="timelineBox">
+      <h3>신호 타임라인 <span class="dim" id="evcount"></span></h3>
+      <div id="timeline"></div>
+    </aside>
+  </section>
 
-function cell(r, key) {
-  const ratio = r.ratios ? r.ratios[RULE_OF[key]] : null;
-  const c = ratioCls(ratio);
-  switch (key) {
-    case "symbol": return `<span class="sym">${r.symbol.replace(/USDT$/, "")}</span>`;
-    case "price": return fmtPrice(r.price);
-    case "chg_5m": case "chg_1h": case "chg_24h": case "oi_chg_1h": {
-      const v = r[key]; if (v == null) return '<span class="dim">…</span>';
-      return `<span class="${c}">${pct(v)}</span>`; }
-    case "rvol_1h": case "rvol_5m": { const rec = r[key + "_recent"];
-      return r[key] == null ? '<span class="dim">…</span>' : `<span class="${c}" title="최근 24시간 대비 ${rec != null ? rec.toFixed(1) + "×" : "-"}">${r[key].toFixed(1)}×</span>`; }
-    case "funding": return r.funding == null ? "-" : `<span class="${c}">${(r.funding * 100).toFixed(4)}%</span>`;
-    case "liq_5m": return r.liq_5m ? `<span class="${c}">${fmtUsd(r.liq_5m)}</span>` : '<span class="dim">0</span>';
-    case "turnover_24h": return fmtUsd(r.turnover_24h);
-    case "score": return r.score.toFixed(1);
-    case "triggered": {
-      let t = r.triggered.map((k) => `<span class="tag">${S.labels[k] || k}</span>`).join("");
-      if (r.moved) t += '<span class="tag moved">이미 움직임</span>';
-      if (r.stale) t += '<span class="tag stale">지연·분석 불가</span>';
-      return t; }
-  }
-  return "";
-}
+  <section class="view page" id="view-ta">
+    <h2>투자기법</h2>
+    <div class="card"><p style="margin:0 0 8px">볼린저밴드·이동평균·RSI·MACD·매물대·가격 채널·거래대금 기법 16개 신호별로
+      <b>지금 그 신호가 발생한 종목</b>과 <b>과거 2년 실측 빈도로 계산한 상승·하락 비율(표본 수 포함)</b>을 보여 줄 메뉴입니다.</p>
+      <p class="dim" style="margin:0">개발계획서 단계 B에서 만듭니다. 그때까지 숫자를 임의로 채워 두지 않습니다.
+        지금도 코인 화면의 캔들 차트에서 이동평균·볼린저·RSI·MACD를 직접 볼 수 있습니다.</p></div>
+  </section>
 
-function renderHead() {
-  $("thead").innerHTML = COLS.map(([k, l]) =>
-    `<th data-k="${k}" class="${S.sort === k ? "sorted" : ""}">${l}${S.sort === k ? (S.desc ? " ▼" : " ▲") : ""}</th>`).join("");
-}
-$("thead").addEventListener("click", (e) => {
-  const k = e.target.closest("th")?.dataset.k; if (!k || k === "triggered") return;
-  if (S.sort === k) S.desc = !S.desc; else { S.sort = k; S.desc = k !== "symbol"; }
-  renderHead(); S.dirty = true;
-});
+  <section class="view page" id="view-conditions">
+    <h2>검색조건</h2>
+    <p class="dim" style="margin:0">저장해 둔 조건으로 지금 시장에서 종목을 찾습니다. 결과는 기록에 남아 나중에 실제 등락과 대조합니다.
+      조건을 화면에서 새로 만들고 고치는 편집기는 단계 C에서 붙입니다.</p>
+    <div id="condList" style="display:flex;flex-direction:column;gap:12px"><div class="empty">불러오는 중…</div></div>
+  </section>
 
-function sortVal(r, k) {
-  if (k === "symbol") return r.symbol;
-  const v = r[k]; if (v == null) return -Infinity;
-  return ["chg_5m", "chg_1h", "chg_24h", "oi_chg_1h"].includes(k) ? Math.abs(v) : v;
-}
-
-function renderTable() {
-  if (!S.dirty) return; S.dirty = false;
-  const q = $("q").value.trim().toUpperCase();
-  const onlyHit = $("onlyHit").checked, hideStale = $("hideStale").checked, hideSmall = $("hideSmall").checked;
-  let rows = [...S.rows.values()].filter((r) =>
-    (!q || r.symbol.includes(q)) && (!onlyHit || r.triggered.length) && (!hideStale || !r.stale) &&
-    (!hideSmall || r.eligible || r.stale));
-  const k = S.sort, d = S.desc ? -1 : 1;
-  rows.sort((a, b) => { const x = sortVal(a, k), y = sortVal(b, k); return x < y ? -d : x > y ? d : 0; });
-  $("count").textContent = `${rows.length} / ${S.rows.size} 종목`;
-  if (!rows.length) { $("tbody").innerHTML = `<tr><td class="empty" colspan="14">조건에 맞는 종목이 없습니다</td></tr>`; return; }
-  $("tbody").innerHTML = rows.map((r) =>
-    `<tr data-s="${r.symbol}" class="${r.triggered.length ? "hit" : ""} ${r.stale ? "stale" : ""}">` +
-    COLS.map(([key]) => `<td>${cell(r, key)}</td>`).join("") + "</tr>").join("");
-}
-$("tbody").addEventListener("click", (e) => { const s = e.target.closest("tr")?.dataset.s; if (s) openDetail(s); });
-for (const id of ["q", "onlyHit", "hideStale", "hideSmall"]) $(id).addEventListener("input", () => { S.dirty = true; renderTable(); });
-
-function evHtml(ev, isNew) {
-  return `<div class="ev ${isNew ? "new" : ""}" data-s="${ev.symbol}"><span class="t">${kst(ev.ts)}</span>` +
-    `<span class="s">${ev.symbol.replace(/USDT$/, "")}</span><span class="l">${S.labels[ev.rule] || ev.rule}</span>` +
-    `<div class="m">${ev.message}</div></div>`;
-}
-function renderTimeline(newOnes = []) {
-  const tl = $("timeline");
-  if (!S.events.length) { tl.innerHTML = '<div class="empty">아직 신호가 없습니다</div>'; return; }
-  const ids = new Set(newOnes.map((e) => e.id));
-  tl.innerHTML = S.events.slice(0, 300).map((e) => evHtml(e, ids.has(e.id))).join("");
-  $("evcount").textContent = `${S.events.length}건`;
-}
-$("timeline").addEventListener("click", (e) => { const s = e.target.closest(".ev")?.dataset.s; if (s) openDetail(s); });
-
-function renderStatus(s) {
-  if (!s) return;
-  const conns = s.connections.length;
-  const pills = [];
-  pills.push(`<span class="pill ${s.connected === conns && conns ? "ok" : "bad"}">WS ${s.connected}/${conns}</span>`);
-  pills.push(`<span class="pill">${s.symbols}종목 · ${s.msgs_per_sec}건/초</span>`);
-  const lag = s.lag_ms; if (lag && lag.p50 != null)
-    pills.push(`<span class="pill ${lag.p95 > 2000 ? "warn" : "ok"}">지연 p50 ${(lag.p50 / 1000).toFixed(2)}s · p95 ${(lag.p95 / 1000).toFixed(2)}s</span>`);
-  pills.push(`<span class="pill ${s.stale ? "warn" : "ok"}">지연 종목 ${s.stale}</span>`);
-  pills.push(`<span class="pill ${s.triggered ? "warn" : ""}">기준 넘음 ${s.triggered}</span>`);
-  const sy = s.sync;
-  pills.push(`<span class="pill ${sy.last_error ? "bad" : sy.running ? "warn" : "ok"}" title="${sy.last_error || ""}">` +
-    (sy.running ? "REST 동기화 중…" : sy.last_end_ms ? `동기화 ${kst(sy.last_end_ms)}` : "동기화 대기") + "</span>");
-  if (s.oi_warm.total && s.oi_warm.done < s.oi_warm.total)
-    pills.push(`<span class="pill warn">OI 이력 준비 ${s.oi_warm.done}/${s.oi_warm.total}</span>`);
-  const c = s.ws_rest_check; if (c.checked)
-    pills.push(`<span class="pill ${c.mismatch ? "bad" : "ok"}" title="WS 확정 1시간봉 vs REST">WS/REST 일치 ${c.match}/${c.checked}</span>`);
-  if (s.clock_offset_ms != null && Math.abs(s.clock_offset_ms) >= 500)
-    pills.push(`<span class="pill warn" title="지연·시간창 계산은 보정됨. Windows 시간 동기화를 권장">PC 시계 ${s.clock_offset_ms > 0 ? "+" : ""}${(s.clock_offset_ms / 1000).toFixed(1)}s</span>`);
-  pills.push(`<span class="pill dim">기준선 ${kst(s.baseline_as_of)}</span>`);
-  $("pills").innerHTML = pills.join("");
-}
-
-// ---- 알림 ----
-function updateNotifyBtn() {
-  const ok = "Notification" in window && Notification.permission === "granted";
-  S.notify = ok; $("notifyBtn").textContent = ok ? "브라우저 알림 켜짐" : "브라우저 알림 켜기";
-}
-$("notifyBtn").addEventListener("click", async () => {
-  if (!("Notification" in window)) return alert("이 브라우저는 알림을 지원하지 않습니다");
-  await Notification.requestPermission(); updateNotifyBtn();
-});
-function notify(evs) {
-  if (!S.notify) return;
-  for (const ev of evs.filter((e) => e.notify)) {
-    new Notification(`${ev.symbol} · ${S.labels[ev.rule] || ev.rule}`, { body: ev.message + " (관측값, 매매 권유 아님)", tag: ev.symbol });
-  }
-}
-
-// ---- 보유 추적 ----
-function fmtTime(ms) { return new Date(ms).toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }); }
-function renderWatch(list) {
-  S.watch = list || [];
-  $("wcards").innerHTML = S.watch.map((w) => {
-    const conds = w.conditions.map((c) => {
-      const cls = c.on ? "on" : c.on === null ? "na" : "";
-      const mark = c.on ? "●" : c.on === null ? "?" : "○";
-      return `<div class="cond ${cls}"><span>${mark}</span><span>${c.label.replace("추적: ", "")}</span><span class="d">${c.detail}</span></div>`;
-    }).join("");
-    return `<div class="wcard ${w.on.length ? "alert" : ""}">
-      <div class="wtop"><span class="ws" data-s="${w.symbol}">${w.symbol.replace(/USDT$/, "")}</span>
-        <span class="wp">${fmtPrice(w.price)}</span><span>${pct(w.pnl_pct)}%</span>
-        <span class="dim">최고가 대비 ${pct(w.from_peak_pct)}%</span>
-        <button data-del="${w.symbol}">추적 해제</button></div>
-      <div class="wmeta">매수가 ${fmtPrice(w.entry_price)} (${fmtTime(w.entry_ms)}) · 진입 후 최고 ${fmtPrice(w.peak)} (${fmtTime(w.peak_ms)})
-        · 1h RSI ${w.indicators.rsi ?? "-"} · 켜진 조건 ${w.on.length}/${w.conditions.length}${w.stale ? " · 데이터 지연" : ""}</div>
-      ${conds}</div>`;
-  }).join("");
-}
-$("wcards").addEventListener("click", async (e) => {
-  const del = e.target.closest("[data-del]")?.dataset.del;
-  if (del) { if (confirm(`${del} 추적을 해제할까요?`)) await fetch(`/api/watch/${del}`, { method: "DELETE" }); return; }
-  const s = e.target.closest("[data-s]")?.dataset.s; if (s) openDetail(s);
-});
-$("wAdd").addEventListener("click", async () => {
-  let sym = $("wSym").value.trim().toUpperCase(); const px = parseFloat($("wPx").value);
-  if (!sym || !(px > 0)) return alert("종목과 매수가를 입력하세요");
-  if (!sym.endsWith("USDT")) sym += "USDT";
-  const r = await fetch("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ symbol: sym, entry_price: px }) });
-  if (!r.ok) return alert((await r.json()).detail || "등록 실패");
-  $("wSym").value = ""; $("wPx").value = "";
-});
-
-// ---- SSE ----
-let es;
-function connect() {
-  es = new EventSource("/api/stream");
-  es.addEventListener("snapshot", (e) => {
-    const d = JSON.parse(e.data);
-    S.labels = d.labels; S.rows = new Map(d.rows.map((r) => [r.symbol, r])); S.events = d.events;
-    renderStatus(d.status); S.dirty = true; renderTable(); renderTimeline(); renderWatch(d.watch);
-  });
-  es.addEventListener("watch", (e) => renderWatch(JSON.parse(e.data)));
-  es.addEventListener("rows", (e) => { for (const r of JSON.parse(e.data)) S.rows.set(r.symbol, r); S.dirty = true; });
-  es.addEventListener("signals", (e) => {
-    const evs = JSON.parse(e.data).reverse(); S.events = evs.concat(S.events).slice(0, 1000);
-    renderTimeline(evs); notify(evs);
-  });
-  es.addEventListener("status", (e) => { S.status = JSON.parse(e.data); renderStatus(S.status); });
-  es.onerror = () => { $("pills").innerHTML = '<span class="pill bad">에이전트 연결 끊김 — 재시도 중</span>'; };
-}
-setInterval(renderTable, 1000);
-
-// ---- 상세 ----
-function drawChart(canvas, series, opts = {}) {
-  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
-  canvas.width = W * dpr; canvas.height = H * dpr;
-  const g = canvas.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
-  const pts = series.filter((p) => p[1] != null);
-  if (pts.length < 2) { g.fillStyle = "#8693a3"; g.font = "12px sans-serif"; g.fillText("데이터 없음", 10, 20); return; }
-  const pad = { l: 8, r: 64, t: 8, b: 18 };
-  const xs = pts.map((p) => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs);
-  const vals = pts.map((p) => p[1]); let y0 = Math.min(...vals), y1 = Math.max(...vals);
-  if (opts.zero) { y0 = Math.min(0, y0); y1 = Math.max(0, y1); }
-  if (y0 === y1) { y0 -= 1; y1 += 1; }
-  const X = (x) => pad.l + (x - x0) / (x1 - x0 || 1) * (W - pad.l - pad.r);
-  const Y = (y) => pad.t + (1 - (y - y0) / (y1 - y0)) * (H - pad.t - pad.b);
-  g.strokeStyle = "#26303c"; g.fillStyle = "#8693a3"; g.font = "11px Consolas, monospace"; g.lineWidth = 1;
-  for (const v of [y0, (y0 + y1) / 2, y1]) { g.beginPath(); g.moveTo(pad.l, Y(v)); g.lineTo(W - pad.r, Y(v)); g.stroke();
-    g.fillText(opts.fmt ? opts.fmt(v) : v.toPrecision(5), W - pad.r + 4, Y(v) + 4); }
-  g.fillText(kst(x0).slice(0, 5), pad.l, H - 4); g.fillText(kst(x1).slice(0, 5), W - pad.r - 34, H - 4);
-  if (opts.bars) {
-    const bw = Math.max(1, (W - pad.l - pad.r) / pts.length - 1);
-    for (const [x, y, hi] of pts) { g.fillStyle = hi ? "#ff8a3d" : "#3b5574"; g.fillRect(X(x) - bw / 2, Y(Math.max(0, y)), bw, Math.abs(Y(0) - Y(y))); }
-    if (opts.ref != null) { g.strokeStyle = "#e6b450"; g.setLineDash([4, 3]); g.beginPath(); g.moveTo(pad.l, Y(opts.ref)); g.lineTo(W - pad.r, Y(opts.ref)); g.stroke(); g.setLineDash([]); }
-    return;
-  }
-  g.strokeStyle = opts.color || "#5aa9ff"; g.lineWidth = 1.5; g.beginPath();
-  pts.forEach(([x, y], i) => i ? g.lineTo(X(x), Y(y)) : g.moveTo(X(x), Y(y))); g.stroke();
-}
-
-async function openDetail(sym) {
-  $("detail").classList.add("open"); $("backdrop").classList.add("open");
-  $("dTitle").textContent = sym; $("dSub").textContent = "불러오는 중…"; $("dBody").innerHTML = "";
-  const d = await (await fetch(`/api/symbol/${sym}`)).json();
-  const r = d.row || S.rows.get(sym) || {};
-  $("dSub").textContent = d.data_kind;
-  const b = d.baseline || {};
-  const hourNow = new Date().getUTCHours();
-  $("dBody").innerHTML = `
-    <div class="card"><h4>현재 값 (실시간)</h4><div class="kv">
-      <span>가격</span><span>${fmtPrice(r.price)}</span>
-      <span>5분 / 1시간 / 24시간</span><span>${pct(r.chg_5m)} / ${pct(r.chg_1h)} / ${pct(r.chg_24h)} %</span>
-      <span>거래대금 배수 1h / 5m (평소 14일 대비)</span><span>${r.rvol_1h?.toFixed(2) ?? "…"}× / ${r.rvol_5m?.toFixed(2) ?? "…"}×</span>
-      <span>거래대금 배수 1h / 5m (최근 24시간 대비)</span><span>${r.rvol_1h_recent?.toFixed(2) ?? "…"}× / ${r.rvol_5m_recent?.toFixed(2) ?? "…"}×</span>
-      <span>미결제약정</span><span>${fmtUsd(r.oi_value)} (1시간 ${r.oi_chg_1h?.toFixed(2) ?? "…"}%)</span>
-      <span>펀딩비</span><span>${r.funding != null ? (r.funding * 100).toFixed(4) + "%" : "-"} · 다음 정산 ${kst(r.next_funding_ms)}</span>
-      <span>5분 청산</span><span>$${fmtUsd(r.liq_5m)} (평소 5분 거래대금의 ${r.liq_ratio?.toFixed(2) ?? "-"}배)</span>
-      <span>넘은 기준</span><span>${(r.triggered || []).map((k) => S.labels[k]).join(", ") || "없음"}</span>
-      <span>준비 중 지표</span><span>${(r.warming || []).join(", ") || "없음"}</span>
+  <section class="view page" id="view-trades">
+    <h2>추적관리</h2>
+    <div class="card"><div class="wadd">
+      <input id="wSym" placeholder="종목 (예: CAP)" autocomplete="off">
+      <input id="wPx" placeholder="매수가" inputmode="decimal" autocomplete="off">
+      <button id="wAdd" class="primary">추적 시작</button>
+      <span class="dim">조건이 새로 켜지면 알림. 조건은 설정에서 정한 점검 기준이며 매매 지시가 아닙니다.</span>
     </div></div>
-    <div class="card"><h4>평소 수준 (기준선, 기준 시각 ${kstFull(b.as_of)})</h4><div class="kv">
-      <span>이 시간대 평소 1h 거래대금</span><span>$${fmtUsd(b.turnover_by_hour?.[hourNow] ?? b.turnover_all)}</span>
-      <span>전체 시간대 중앙값 (14일)</span><span>$${fmtUsd(b.turnover_all)}</span>
-      <span>최근 24시간 1h 중앙값</span><span>$${fmtUsd(b.turnover_recent)}</span>
-      <span>펀딩비 90일 하위 1% / 상위 1%</span><span>${b.funding_low != null ? (b.funding_low * 100).toFixed(4) : "-"}% / ${b.funding_high != null ? (b.funding_high * 100).toFixed(4) : "-"}%</span>
-    </div><p class="dim" style="margin:8px 0 0">배수 = 관측값 ÷ 평소 수준. 확률이 아닙니다.</p></div>
-    <div class="card"><h4>최근 48시간 가격 (1시간봉 종가, REST 확정봉)</h4><canvas id="c1"></canvas></div>
-    <div class="card"><h4>최근 48시간 1시간 거래대금 (점선 = 평소 중앙값)</h4><canvas id="c2"></canvas></div>
-    <div class="card"><h4>최근 6시간 가격 (5분봉, WebSocket 확정봉)</h4><canvas id="c3"></canvas></div>
-    <div class="card"><h4>미결제약정 (1시간, REST)</h4><canvas id="c4"></canvas></div>
-    <div class="card full"><h4>이 종목 신호 기록</h4>${d.events.length ? d.events.map((e) => evHtml(e)).join("") : '<div class="empty">없음</div>'}</div>`;
-  const k1 = d.kline_1h.map((k) => [k[0], k[4]]);
-  if (d.live_bar_1h && !d.live_bar_1h[6]) k1.push([d.live_bar_1h[0], d.live_bar_1h[4]]);
-  drawChart($("c1"), k1, { fmt: fmtPrice });
-  const ref = b.turnover_all;
-  drawChart($("c2"), d.kline_1h.map((k) => [k[0], k[5], ref && k[5] >= ref * 5]), { bars: true, zero: true, ref, fmt: fmtUsd });
-  drawChart($("c3"), d.kline_5m.map((k) => [k[0], k[4]]), { fmt: fmtPrice, color: "#2fbf71" });
-  drawChart($("c4"), d.oi_1h.map((k) => [k[0], k[1]]), { fmt: fmtUsd, color: "#e6b450" });
-}
-function closeDetail() { $("detail").classList.remove("open"); $("backdrop").classList.remove("open"); }
-$("dClose").addEventListener("click", closeDetail); $("backdrop").addEventListener("click", closeDetail);
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDetail(); });
+    <div id="wcards"></div>
+    <p class="dim" style="margin:0">매도가·포지션금액·손익 기록과 이력·조건별 성적은 단계 D에서 붙입니다.</p>
+  </section>
 
-renderHead(); updateNotifyBtn(); connect();
-</script>
+  <section class="view" id="view-detail">
+    <div class="dhead">
+      <button id="dBack">← 뒤로</button>
+      <span class="dsym" id="dSym"></span>
+      <span class="dpx" id="dPx">-</span>
+      <div id="dStats" style="display:contents"></div>
+      <div class="sp">
+        <input id="dSwitch" list="dSyms" placeholder="다른 코인" autocomplete="off"><datalist id="dSyms"></datalist>
+        <a id="dBybit" target="_blank" rel="noopener noreferrer">Bybit에서 열기 ↗</a>
+      </div>
+    </div>
+    <div class="dbar">
+      <div id="dIntervals" style="display:flex;gap:4px"></div>
+      <span class="sep"></span>
+      <div id="dToggles" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"></div>
+      <button id="dMore" style="margin-left:auto">과거 더 보기</button>
+    </div>
+    <div class="dbody">
+      <div class="chartwrap"><div id="chart"></div><div id="legend"></div><div id="chartMsg"></div></div>
+      <div class="dside" id="dSide"></div>
+    </div>
+  </section>
+</main>
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

@@ -1,6 +1,9 @@
 """로컬 라이브 화면 서버. 127.0.0.1 에만 바인딩한다(agent.main 에서 강제).
 
-GET /                     화면 (static/index.html)
+GET /                     화면 (static/index.html). 나머지 화면 파일은 GET /static/…
+GET /api/klines           캔들 차트: 확정봉 + 진행 중 봉 + 지표·OI·펀딩 (app.live.klines)
+GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
+GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
 GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
 GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
@@ -21,6 +24,9 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.api.auth import Auth, AuthMiddleware, client_ip, login_page, parse_form
+from app.live import conditions as user_conditions
+from app.live.coininfo import CoinInfoService
+from app.live.klines import KlineService
 from app.live.signals import RULE_LABELS
 from app.live.watch import WATCH_LABELS
 
@@ -34,7 +40,8 @@ class WatchIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
-def create_app(agent, start_agent: bool = True, auth: Auth | None = None) -> FastAPI:
+def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
+               coin_info: CoinInfoService | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if start_agent:
@@ -47,6 +54,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None) -> Fas
 
     app = FastAPI(title="Coin Radar Lab — 실시간 감시", lifespan=lifespan, docs_url=None, redoc_url=None)
     auth = auth or Auth.from_env(agent.live.server.auth)
+    klines = KlineService(agent)
+    chart_cfg = agent.live.chart
+    coin_info = coin_info or CoinInfoService(agent.live.coin_info, agent.cfg.resolve(agent.live.events_db))
     app.add_middleware(AuthMiddleware, auth=auth)
 
     @app.get("/login", include_in_schema=False)
@@ -76,11 +86,57 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None) -> Fas
         return {"rows": list(agent.rows.values()), "status": agent.status(), "events": agent.events.recent(200),
                 "labels": {**RULE_LABELS, **WATCH_LABELS}, "rules": agent.live.rules.model_dump(),
                 "alerts": agent.live.alerts.model_dump(), "watch": list(agent.watch_view.values()),
-                "watch_cfg": agent.live.watch.model_dump()}
+                "watch_cfg": agent.live.watch.model_dump(),
+                "chart": {"intervals": sorted(chart_cfg.intervals, key=chart_cfg.intervals.get), "default_interval": chart_cfg.default_interval,
+                          "default_limit": chart_cfg.default_limit, "refresh_sec": chart_cfg.refresh_sec}}
 
     @app.get("/")
     async def index() -> FileResponse:
-        return FileResponse(STATIC / "index.html")
+        return FileResponse(STATIC / "index.html", headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/static/{path:path}", include_in_schema=False)
+    async def static_file(path: str) -> FileResponse:
+        f = (STATIC / path).resolve()
+        if not f.is_relative_to(STATIC.resolve()) or not f.is_file():
+            raise HTTPException(404, "없는 파일")
+        # private: 터널 앞단(Cloudflare)이 로그인 뒤의 파일을 공용 캐시에 두지 않게 한다
+        cache = "private, max-age=86400" if "vendor" in f.parts else "private, no-cache"
+        return FileResponse(f, headers={"Cache-Control": cache})
+
+    @app.get("/api/klines")
+    async def api_klines(symbol: str, interval: str = chart_cfg.default_interval, limit: int | None = None) -> dict:
+        symbol = symbol.upper()
+        if symbol not in agent.symbols:
+            raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
+        if interval not in chart_cfg.intervals:
+            raise HTTPException(422, f"지원하지 않는 주기: {interval} (가능: {', '.join(chart_cfg.intervals)})")
+        if limit is not None and limit < 1:
+            raise HTTPException(422, "limit 은 1 이상")
+        return await asyncio.to_thread(klines.get, symbol, interval, limit)
+
+    @app.get("/api/coin/{symbol}/info")
+    async def api_coin_info(symbol: str) -> dict:
+        symbol = symbol.upper()
+        if symbol not in agent.symbols:
+            raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
+        return await asyncio.to_thread(coin_info.get, symbol)
+
+    @app.get("/api/conditions")
+    async def conditions_list() -> list[dict]:
+        return [{"id": c.id, "name": c.name, "desc": c.desc, "kind": c.kind, "top": c.top}
+                for c in agent.cfg.user_conditions.items]
+
+    @app.post("/api/conditions/{cid}/run")
+    async def conditions_run(cid: str) -> dict:
+        try:
+            agent.cfg.user_conditions.get(cid)
+        except KeyError:
+            raise HTTPException(404, f"없는 조건: {cid}") from None
+        if agent.provider is None:
+            raise HTTPException(503, "거래소 연결 준비 전")
+        c, picks = await asyncio.to_thread(user_conditions.run, agent.cfg, cid, True,
+                                           list(agent.rows.values()), agent.provider)
+        return {"id": c.id, "name": c.name, "desc": c.desc, "ts": user_conditions.now_ms(), "picks": picks}
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon() -> Response:

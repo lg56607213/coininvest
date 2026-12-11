@@ -18,7 +18,8 @@
 ## 현재 상태
 - 완료: Phase 0~1 (상세 `docs/phase-reports/phase-0-1.md`)
 - 진행: Phase 2 **실시간 감시 에이전트 MVP** 구현 완료(2026-12-11 승인, R-20~R-31, 설계 `docs/architecture.md` §7). PC 상주 운행 중, 24시간 완료 기준 검증 대기
-- 다음: `docs/DEV_PLAN_v1.md` 단계 A(화면 뼈대와 캔들 차트)부터 시작. 단계가 끝날 때마다 이 줄을 갱신한다.
+- 완료: `docs/DEV_PLAN_v1.md` 단계 A(화면 뼈대·캔들 차트·코인 검색 첫 화면·코인 소개, 2026-12-12, `docs/phase-reports/dev-plan-A.md`)
+- 다음: 단계 B(투자기법 메뉴)와 C(검색조건 편집기). 서로 독립이다. 단계가 끝날 때마다 이 줄을 갱신한다.
 - 미완료·보류 목록: `docs/requirements.md` §6. 작업이 끝날 때마다 갱신한다.
 
 ## 코드 규칙

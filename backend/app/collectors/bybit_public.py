@@ -174,6 +174,17 @@ class BybitPublicProvider:
                                           int(body.get("time", now_ms())), now_ms()))
         return _concat(frames, KLINE_SCHEMA)
 
+    def kline_forming(self, symbol: str, interval: str, interval_ms: int) -> dict | None:
+        """아직 끝나지 않은 최신 봉(차트의 진행 중 봉 표시용). 확정봉만 있으면 None."""
+        body = self.http.get("/v5/market/kline", {
+            "category": self.category, "symbol": symbol, "interval": interval, "limit": 1})
+        rows = body["result"].get("list", [])
+        if not rows or int(rows[0][0]) + interval_ms <= int(body.get("time", now_ms())):
+            return None
+        r = rows[0]
+        return {"open_time": int(r[0]), "open": float(r[1]), "high": float(r[2]), "low": float(r[3]),
+                "close": float(r[4]), "turnover": float(r[6])}
+
     def server_time(self) -> tuple[int, int, int]:
         """(서버 시각, 요청 왕복 중간의 로컬 시각, 왕복 ms). 로컬 시계 오차 = local_mid - server."""
         t0 = now_ms()

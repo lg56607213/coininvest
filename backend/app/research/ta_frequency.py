@@ -20,6 +20,7 @@ import numpy as np
 import polars as pl
 
 from app.common.config import AppConfig, TaResearchCfg, load_config
+from app.common.indicators import add_indicators
 from app.storage.parquet_store import ParquetStore
 
 H_MS = 3_600_000
@@ -88,20 +89,8 @@ def compute_symbol(df: pl.DataFrame, c: TaResearchCfg) -> pl.DataFrame:
     """한 종목의 지표·신호·결과 열. 지표는 후행 창만 쓴다."""
     df = df.sort("open_time")
     cl = pl.col("close")
-    delta = cl.diff()
-    gain = delta.clip(lower_bound=0)
-    loss = (-delta).clip(lower_bound=0)
-    a = 1.0 / c.rsi_len
-    macd = cl.ewm_mean(span=c.macd_fast, adjust=False) - cl.ewm_mean(span=c.macd_slow, adjust=False)
     lookback = max(c.ma_long, c.vp_window_h, c.donchian_h + 1, c.rvol_window_h + 1, c.macd_slow * 4)
-    d = df.with_columns(
-        ma_f=cl.rolling_mean(c.ma_fast),
-        ma_s=cl.rolling_mean(c.ma_slow),
-        ma_l=cl.rolling_mean(c.ma_long),
-        bb_mid=cl.rolling_mean(c.bb_len),
-        bb_sd=cl.rolling_std(c.bb_len, ddof=0),
-        rsi=100 - 100 / (1 + gain.ewm_mean(alpha=a, adjust=False) / loss.ewm_mean(alpha=a, adjust=False)),
-        macd=macd,
+    d = add_indicators(df, c).with_columns(
         don_hi=pl.col("high").rolling_max(c.donchian_h).shift(1),
         don_lo=pl.col("low").rolling_min(c.donchian_h).shift(1),
         rvol=pl.col("turnover") / pl.col("turnover").rolling_median(c.rvol_window_h).shift(1),
@@ -109,10 +98,6 @@ def compute_symbol(df: pl.DataFrame, c: TaResearchCfg) -> pl.DataFrame:
         hist_ok=(pl.col("open_time") - pl.col("open_time").shift(lookback)) == lookback * H_MS,
         fwd=(cl.shift(-c.horizon_h) / cl - 1) * 100,
         fwd_ok=(pl.col("open_time").shift(-c.horizon_h) - pl.col("open_time")) == c.horizon_h * H_MS,
-    ).with_columns(
-        bb_up=pl.col("bb_mid") + c.bb_k * pl.col("bb_sd"),
-        bb_lo=pl.col("bb_mid") - c.bb_k * pl.col("bb_sd"),
-        macd_sig=pl.col("macd").ewm_mean(span=c.macd_signal, adjust=False),
     )
     poc = volume_profile_poc(d["high"].to_numpy(), d["low"].to_numpy(), d["close"].to_numpy(),
                              d["turnover"].to_numpy(), c.vp_window_h, c.vp_bin_pct)

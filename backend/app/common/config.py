@@ -148,6 +148,31 @@ class WatchCfg(BaseModel):
     history_bars: int
 
 
+class CoinInfoCfg(BaseModel):
+    coingecko_url: str
+    coingecko_page: str
+    profile_ttl_hours: float
+    timeout_sec: float
+    user_agent: str
+    announce_url: str
+    announce_locale: str
+    announce_limit: int
+    announce_pages: int
+    announce_ttl_min: float
+    announce_show: int
+    unlock_links: list[dict[str, str]]
+
+
+class ChartCfg(BaseModel):
+    intervals: dict[str, int]
+    default_interval: str
+    default_limit: int
+    max_limit: int
+    refresh_sec: float
+    live_ttl_sec: float
+    cache_symbols: int
+
+
 class LiveCfg(BaseModel):
     ws_url: str
     topics: list[str]
@@ -169,6 +194,8 @@ class LiveCfg(BaseModel):
     alerts: AlertsCfg
     events_db: str
     history_hours: int
+    chart: ChartCfg
+    coin_info: CoinInfoCfg
     watch: WatchCfg
 
 

@@ -129,6 +129,34 @@ live:
     browser_min_rules: 2        # 동시에 이 개수 이상 규칙을 넘으면 브라우저 알림
   events_db: data/state/events.sqlite
   history_hours: 48             # 종목 상세 화면 차트 기간
+  coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
+    coingecko_url: "https://api.coingecko.com/api/v3"
+    coingecko_page: "https://www.coingecko.com/ko/coins"
+    profile_ttl_hours: 24       # 소개·유통량을 다시 받는 주기
+    timeout_sec: 12
+    user_agent: "coin-radar-lab"
+    announce_url: "https://api.bybit.com/v5/announcements/index"
+    announce_locale: "en-US"    # 2026-12-12 실측: ko-KR 은 지원하지 않음(10001)
+    announce_limit: 100
+    announce_pages: 3           # 최근 공지 300건에서 종목을 찾는다
+    announce_ttl_min: 30
+    announce_show: 8
+    unlock_links:               # 언락 일정은 무료 API가 없어 확인할 곳만 안내
+      - {name: "Tokenomist", url: "https://tokenomist.ai"}
+      - {name: "DefiLlama Unlocks", url: "https://defillama.com/unlocks"}
+  chart:                        # 코인 상세 화면 캔들 차트 (/api/klines). 지표 기준값은 research.ta 를 쓴다
+    intervals:                  # 주기 → 봉 길이(ms). "60"·"5"는 저장분+실시간, 나머지는 Bybit 공개 REST
+      "5": 300000
+      "15": 900000
+      "60": 3600000
+      "240": 14400000
+      "D": 86400000
+    default_interval: "60"
+    default_limit: 300          # 처음 불러오는 봉 수
+    max_limit: 1000
+    refresh_sec: 4              # 화면이 최신 봉을 다시 받는 주기
+    live_ttl_sec: 3             # REST 전용 주기의 진행 중 봉을 다시 묻지 않는 시간
+    cache_symbols: 60           # 메모리에 캔들을 보관할 (종목·주기) 수
   # 보유 종목 추적: 흐름 약화 조건(매매 지시가 아니라 사용자가 정한 점검 기준). 조건이 새로 켜지면 알림
   watch:
     trail_pct: 10               # 진입 후 최고가 대비 이만큼 되밀리면

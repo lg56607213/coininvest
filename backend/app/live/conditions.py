@@ -197,13 +197,15 @@ def _bars(df) -> list[dict]:
     return df.sort("open_time").select("open_time", "close_time", "open", "high", "low", "close", "turnover").to_dicts()
 
 
-def run(cfg: AppConfig, cid: str, log: bool = True) -> tuple[UserCondition, list[dict]]:
+def run(cfg: AppConfig, cid: str, log: bool = True, rows: list[dict] | None = None,
+        provider=None) -> tuple[UserCondition, list[dict]]:
+    """rows·provider 를 주면(서버 안에서 실행) 그것을 쓰고, 없으면(CLI) 로컬 API와 새 연결을 쓴다."""
     c = cfg.user_conditions.get(cid)
-    rows = _snapshot_rows(cfg)
+    rows = _snapshot_rows(cfg) if rows is None else rows
     if c.kind == "surge":
         found = surge_scan(rows, c)
     else:
-        p = _provider(cfg)
+        p = provider or _provider(cfg)
         now = now_ms()
 
         def fetch(sym: str):

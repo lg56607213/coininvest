@@ -1,0 +1,20 @@
+# 실시간 감시 에이전트 상주 서비스 (AWS Lightsail Ubuntu 24.04)
+# 설치: sudo cp deploy/coin-radar.service /etc/systemd/system/ && sudo systemctl enable --now coin-radar
+[Unit]
+Description=coin-radar-lab 실시간 감시 에이전트 (127.0.0.1:8765)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/coin-radar-lab
+Environment=PYTHONIOENCODING=utf-8
+Environment=TZ=UTC
+ExecStart=/home/ubuntu/coin-radar-lab/.venv/bin/python -m app.live.agent
+Restart=always
+RestartSec=10
+# 메모리 2GB 서버: 폭주 시 다른 프로세스를 지키도록 상한
+MemoryMax=1500M
+
+[Install]
+WantedBy=multi-user.target

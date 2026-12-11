@@ -1,0 +1,468 @@
+"""실시간 감시 에이전트 진입점.
+
+  python -m app.live.agent            # 127.0.0.1:8765 에서 화면 제공 + 전 종목 실시간 감시
+
+구성: WS 연결 N개 → MarketState → (1초마다) 규칙 평가 → 신호 로그·화면(SSE) 전송
+      매시 sync_minute 분: REST 증분 동기화(1h봉·OI·펀딩 저장) → 5분봉 저장·보충 → WS/REST 대조 → 기준선 갱신
+주문·인증 기능은 없다. 과거 저장 데이터의 단일 writer 는 이 프로세스다(수집 스크립트와 동시 실행 금지).
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import logging
+import math
+import os
+import sys
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
+from typing import Any, Callable
+
+import polars as pl
+from websockets.asyncio.client import connect
+
+from app.collectors.bybit_public import KLINE_SCHEMA, BybitPublicProvider, Instrument
+from app.collectors.http import PublicHttpClient, RateLimitBanned
+from app.common.config import PROJECT_ROOT, AppConfig, load_config
+from app.common.timeutil import floor_to, now_ms
+from app.jobs.backfill import Backfill
+from app.jobs.state import JobState
+from app.live.baseline import SymbolBaseline, compute_baselines
+from app.live.events import EventLog
+from app.live.signals import Metrics, describe, evaluate
+from app.live.state import H1, M5, Bar, MarketState
+from app.live.stream import StreamConnection, build_topics, chunk_topics
+from app.storage.parquet_store import ParquetStore
+
+log = logging.getLogger("live.agent")
+ROW_ROUND = {"chg_5m": 2, "chg_1h": 2, "chg_24h": 2, "rvol_1h": 2, "rvol_5m": 2, "oi_chg_1h": 2,
+             "rvol_1h_recent": 2, "rvol_5m_recent": 2,
+             "liq_ratio": 2, "score": 2}
+
+
+def row_of(m: Metrics) -> dict:
+    """화면 표 한 줄. 매 메시지마다 바뀌는 시각 값은 빼서 변경분 전송량을 줄인다."""
+    d = m.to_dict()
+    d.pop("last_recv_ms", None)
+    d.pop("last_exch_ts", None)
+    for k, nd in ROW_ROUND.items():
+        if d.get(k) is not None:
+            d[k] = round(d[k], nd)
+    if d.get("liq_5m") is not None:
+        d["liq_5m"] = round(d["liq_5m"])
+    return d
+
+
+def _pctl(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    s = sorted(values)
+    return s[min(len(s) - 1, max(0, math.ceil(q * len(s)) - 1))]
+
+
+class Agent:
+    def __init__(self, cfg: AppConfig, provider: Any = None, store: ParquetStore | None = None,
+                 connect_fn: Callable[..., Any] = connect):
+        self.cfg = cfg
+        self.live = cfg.live
+        self.store = store or ParquetStore(cfg)
+        self.provider = provider
+        self._http: PublicHttpClient | None = None
+        self._connect_fn = connect_fn
+        self.state = MarketState(cfg.live)
+        self.baselines: dict[str, SymbolBaseline] = {}
+        self.baseline_as_of: int | None = None
+        self.events = EventLog(cfg.resolve(cfg.live.events_db), cfg.live.alerts.cooldown_min * 60_000)
+        self.universe: list[Instrument] = []
+        self.symbols: list[str] = []
+        self.conns: list[StreamConnection] = []
+        self._conn_tasks: list[asyncio.Task] = []
+        self._tasks: list[asyncio.Task] = []
+        self.rows: dict[str, dict] = {}
+        self.subscribers: set[asyncio.Queue] = set()
+        self.lags: deque = deque(maxlen=20_000)       # 거래소 시각 → 화면 전송 지연(ms)
+        self.msg_count = 0
+        self._last_msg_count = 0
+        self._last_tick_ms = 0
+        self.msgs_per_sec = 0.0
+        self._dirty: set[str] = set()
+        self.started_ms = 0
+        self.sync_info: dict[str, Any] = {"running": False, "last_start_ms": None, "last_end_ms": None,
+                                          "last_error": None, "last_job_id": None, "fills_5m": 0,
+                                          "stored_5m": 0, "universe_changes": 0}
+        self.oi_warm = {"done": 0, "total": 0}
+        self.clock_offset_ms = 0          # 로컬 시계 - 거래소 시계 (지연·시간창 계산 보정)
+        self.clock_rtt_ms: int | None = None
+
+    # ---- 수명 주기 --------------------------------------------------------
+    async def start(self) -> None:
+        self.started_ms = now_ms()
+        self.events.load_cooldowns(self.started_ms)
+        if self.provider is None:
+            self._http = PublicHttpClient(self.cfg.api)
+            self.provider = BybitPublicProvider(self.cfg, self._http)
+        self.universe = await asyncio.to_thread(self.provider.universe)
+        self.symbols = [i.symbol for i in self.universe]
+        log.info("universe %d symbols", len(self.symbols))
+        await asyncio.to_thread(self.measure_clock)
+        await self.refresh_baselines()
+        self._start_streams()
+        self._tasks += [asyncio.create_task(self._pusher(), name="pusher"),
+                        asyncio.create_task(self._scheduler(), name="scheduler"),
+                        asyncio.create_task(self._warm_oi(), name="warm_oi")]
+
+    async def stop(self) -> None:
+        for c in self.conns:
+            c.stop()
+        for t in self._tasks + self._conn_tasks:
+            t.cancel()
+        await asyncio.gather(*self._tasks, *self._conn_tasks, return_exceptions=True)
+        if self._http:
+            self._http.close()
+        self.events.close()
+
+    def _start_streams(self) -> None:
+        topics = build_topics(self.symbols, self.live.topics)
+        chunks = chunk_topics(topics, self.live.max_args_chars_per_conn)
+        self.conns = [StreamConnection(i, ch, self.live, self._on_msg, self._on_connect, self._connect_fn)
+                      for i, ch in enumerate(chunks)]
+        self._conn_tasks = [asyncio.create_task(c.run(), name=f"conn{c.conn_no}") for c in self.conns]
+        log.info("streams: %d topics on %d connections", len(topics), len(chunks))
+
+    async def _restart_streams(self) -> None:
+        for c in self.conns:
+            c.stop()
+        for t in self._conn_tasks:
+            t.cancel()
+        await asyncio.gather(*self._conn_tasks, return_exceptions=True)
+        self._start_streams()
+
+    def _on_msg(self, msg: dict, recv_ms: int) -> None:
+        self.msg_count += 1
+        sym = self.state.apply(msg, recv_ms)
+        if sym:
+            self._dirty.add(sym)
+
+    def _on_connect(self, conn_no: int, topics: list[str]) -> None:
+        self.state.reset_snapshots(topics)
+
+    # ---- 평가·전송 ---------------------------------------------------------
+    async def _pusher(self) -> None:
+        while True:
+            await asyncio.sleep(self.live.push_interval_sec)
+            try:
+                self.tick()
+            except Exception:
+                log.exception("tick failed")
+
+    def tick(self, now: int | None = None) -> tuple[list[dict], list[dict]]:
+        now = now or now_ms()
+        changed: list[dict] = []
+        new_events: list[dict] = []
+        for sym in self.symbols:
+            st = self.state.get(sym)
+            m = evaluate(st, self.baselines.get(sym), self.live, now, self.clock_offset_ms)
+            row = row_of(m)
+            if row != self.rows.get(sym):
+                self.rows[sym] = row
+                changed.append(row)
+            for rule in m.triggered:
+                if self.events.should_fire(sym, rule, now):
+                    ev = self.events.record(now, sym, rule, m.ratios[rule], describe(rule, m), m.price,
+                                            m.triggered, m.last_exch_ts or now)
+                    ev["notify"] = len(m.triggered) >= self.live.alerts.browser_min_rules
+                    new_events.append(ev)
+        for sym in self._dirty:
+            ts = self.state.symbols[sym].last_exch_ts
+            if ts:
+                self.lags.append(now - self.clock_offset_ms - ts)
+        self._dirty.clear()
+        if self._last_tick_ms:
+            dt = (now - self._last_tick_ms) / 1000
+            if dt > 0:
+                self.msgs_per_sec = round((self.msg_count - self._last_msg_count) / dt, 1)
+        self._last_tick_ms, self._last_msg_count = now, self.msg_count
+        if changed:
+            self._broadcast("rows", changed)
+        if new_events:
+            self._broadcast("signals", new_events)
+        self._broadcast("status", self.status(now))
+        return changed, new_events
+
+    def subscribe(self) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue(maxsize=50)
+        self.subscribers.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue) -> None:
+        self.subscribers.discard(q)
+
+    def _broadcast(self, event: str, data: Any) -> None:
+        for q in list(self.subscribers):
+            try:
+                q.put_nowait((event, data))
+            except asyncio.QueueFull:   # 느린 화면은 이번 묶음을 건너뛴다(다음 스냅샷에서 회복)
+                pass
+
+    def status(self, now: int | None = None) -> dict:
+        now = now or now_ms()
+        rows = self.rows.values()
+        lags = list(self.lags)[-5000:]
+        return {
+            "now_ms": now, "started_ms": self.started_ms, "symbols": len(self.symbols),
+            "connections": [c.stats.to_dict() for c in self.conns],
+            "connected": sum(c.stats.connected for c in self.conns),
+            "msgs_per_sec": self.msgs_per_sec, "msgs_total": self.msg_count,
+            "stale": sum(1 for r in rows if r["stale"]), "triggered": sum(1 for r in rows if r["triggered"]),
+            "eligible": sum(1 for r in rows if r["eligible"]),
+            "lag_ms": {"p50": _pctl(lags, 0.5), "p95": _pctl(lags, 0.95), "n": len(lags)},
+            "clock_offset_ms": self.clock_offset_ms, "clock_rtt_ms": self.clock_rtt_ms,
+            "baseline_as_of": self.baseline_as_of, "baseline_symbols": len(self.baselines),
+            "sync": self.sync_info, "oi_warm": self.oi_warm,
+            "ws_rest_check": self.events.check_summary(),
+            "dropped_deltas": self.state.dropped_deltas,
+            "data_kind": "실제 데이터 (Bybit 공개 WebSocket·REST)",
+        }
+
+    # ---- 기준선·동기화 ------------------------------------------------------
+    def measure_clock(self) -> None:
+        """거래소 서버 시각과 로컬 시계 차이를 잰다(왕복이 가장 짧은 표본 사용)."""
+        fn = getattr(self.provider, "server_time", None)
+        if fn is None:
+            return
+        try:
+            srv, mid, rtt = min((fn() for _ in range(3)), key=lambda x: x[2])
+        except Exception as e:
+            log.warning("clock check failed: %s", e)
+            return
+        self.clock_offset_ms, self.clock_rtt_ms = mid - srv, rtt
+        log.info("clock offset local-exchange=%dms (rtt %dms)", self.clock_offset_ms, rtt)
+
+    async def refresh_baselines(self) -> None:
+        as_of = now_ms()
+        self.baselines = await asyncio.to_thread(compute_baselines, self.cfg, self.store, as_of)
+        self.baseline_as_of = as_of
+        log.info("baselines for %d symbols (as_of=%d)", len(self.baselines), as_of)
+
+    async def _warm_oi(self) -> None:
+        self.oi_warm["total"] = len(self.symbols)
+        for sym in list(self.symbols):
+            try:
+                pts = await asyncio.to_thread(self.provider.open_interest_recent, sym, "5min",
+                                              self.live.oi_warmup_points)
+                self.state.warm_oi(sym, pts)
+            except RateLimitBanned:
+                log.error("OI warmup stopped: IP rate limit")
+                return
+            except Exception as e:
+                log.warning("OI warmup %s: %s", sym, e)
+            self.oi_warm["done"] += 1
+
+    def next_sync_ms(self, now: int) -> int:
+        t = floor_to(now, H1) + self.live.sync_minute * 60_000
+        return t if t > now else t + H1
+
+    async def _scheduler(self) -> None:
+        await self.run_sync()          # 시작 직후 한 번: 꺼져 있던 동안 빠진 1h봉·OI·펀딩을 채운다
+        while True:
+            now = now_ms()
+            await asyncio.sleep(max(1.0, (self.next_sync_ms(now) - now) / 1000))
+            await self.run_sync()
+
+    async def run_sync(self) -> None:
+        if self.sync_info["running"]:
+            return
+        self.sync_info.update(running=True, last_start_ms=now_ms(), last_error=None)
+        pending = self.state.take_pending_5m()
+        c60 = {s: dict(st.confirmed_60) for s, st in self.state.symbols.items() if st.confirmed_60}
+        try:
+            result = await asyncio.to_thread(self._sync_blocking, pending, c60)
+            for sym, starts in result["checked"].items():
+                st = self.state.symbols.get(sym)
+                for s in starts:
+                    if st:
+                        st.confirmed_60.pop(s, None)
+            new_syms = result["universe"]
+            if new_syms and set(new_syms) != set(self.symbols):
+                log.info("universe changed: +%s -%s", sorted(set(new_syms) - set(self.symbols))[:20],
+                         sorted(set(self.symbols) - set(new_syms))[:20])
+                self.universe = result["universe_inst"]
+                self.symbols = new_syms
+                self.sync_info["universe_changes"] += 1
+                await self._restart_streams()
+            await self.refresh_baselines()
+        except RateLimitBanned as e:
+            self.sync_info["last_error"] = f"IP 호출 한도 초과(403): {e}. {self.cfg.api.ban_wait_sec}초 후 다음 동기화"
+            log.error(self.sync_info["last_error"])
+            for sym, bars in pending.items():      # 저장 못 한 5분봉은 다음 동기화로 넘긴다
+                for b in bars:
+                    self.state.pending_5m[(sym, b.start)] = b
+        except Exception as e:
+            self.sync_info["last_error"] = f"{type(e).__name__}: {e}"[:500]
+            log.exception("sync failed")
+        finally:
+            self.sync_info.update(running=False, last_end_ms=now_ms())
+
+    def _sync_blocking(self, pending: dict[str, list[Bar]], c60: dict[str, dict[int, Bar]]) -> dict:
+        self.measure_clock()
+        now = now_ms()
+        universe = self.provider.universe()
+        syms = [i.symbol for i in universe]
+        job_id = f"sync-{datetime.now(timezone.utc):%Y%m%dT%H%M}"
+        state = JobState(self.cfg.resolve(self.cfg.storage.state_db))
+        state.start_job(job_id, "live-sync", {"days": self.live.sync_days}, self.cfg.config_hash())
+        self.sync_info["last_job_id"] = job_id
+        bf = Backfill(self.cfg, self.provider, self.store, state, job_id)
+        status = "done"
+        try:
+            with ThreadPoolExecutor(max_workers=self.cfg.api.max_workers) as ex:
+                for fut in [ex.submit(bf.run_symbol, inst, self.live.sync_days, now) for inst in universe]:
+                    fut.result()
+        except RateLimitBanned:
+            status = "banned"
+            raise
+        finally:
+            state.finish_job(job_id, status, {"symbols": len(universe)})
+            state.close()
+        self.sync_info["stored_5m"] += self._store_5m(pending)
+        self.sync_info["fills_5m"] += self._fill_5m(syms, now)
+        checked = self._check_ws_rest(c60, now)
+        return {"universe": syms, "universe_inst": universe, "checked": checked}
+
+    def _store_5m(self, pending: dict[str, list[Bar]]) -> int:
+        n = 0
+        ing = now_ms()
+        for sym, bars in pending.items():
+            df = pl.DataFrame([b.to_row(sym, ing) for b in bars], schema=KLINE_SCHEMA)
+            self.store.upsert("kline_5m", sym, df)
+            n += df.height
+        return n
+
+    def _fill_5m(self, syms: list[str], now: int) -> int:
+        """에이전트 가동 이후 구간에서 빠진 5분 확정봉을 REST로 보충한다(재연결 등으로 놓친 봉)."""
+        start = floor_to(self.started_ms, M5) + 2 * M5          # 가동 직후 첫 봉은 일부만 받았을 수 있음
+        end = floor_to(now, M5) - M5                              # 마지막 확정봉 시작
+        start = max(start, end - 3 * H1)
+        if end < start:
+            return 0
+        want = set(range(start, end + 1, M5))
+        filled = 0
+        for sym in syms:
+            df = self.store.read("kline_5m", sym)
+            have = set(df.filter(pl.col("open_time") >= start)["open_time"].to_list()) if df is not None else set()
+            missing = sorted(want - have)
+            if not missing:
+                continue
+            got = self.provider.kline_interval(sym, missing[0], missing[-1], "5", M5)
+            if got.height:
+                got = got.filter(pl.col("open_time").is_in(missing))
+                self.store.upsert("kline_5m", sym, got)
+                filled += got.height
+        return filled
+
+    def _check_ws_rest(self, c60: dict[str, dict[int, Bar]], now: int) -> dict[str, list[int]]:
+        rows: list[tuple[int, str, int, str, int]] = []
+        checked: dict[str, list[int]] = {}
+        for sym, bars in c60.items():
+            df = self.store.read("kline", sym)
+            for start, b in bars.items():
+                if start + H1 > now - 60_000:
+                    continue
+                rest = df.filter(pl.col("open_time") == start) if df is not None else None
+                if rest is None or rest.height == 0:
+                    rows.append((start, sym, -1, "REST에 없음", now))
+                else:
+                    r = rest.row(0, named=True)
+                    diffs = [k for k in ("open", "high", "low", "close", "volume", "turnover")
+                             if not math.isclose(r[k], getattr(b, k), rel_tol=1e-9, abs_tol=1e-12)]
+                    rows.append((start, sym, 0 if diffs else 1,
+                                 ",".join(f"{k}:ws={getattr(b, k)} rest={r[k]}" for k in diffs)[:500], now))
+                checked.setdefault(sym, []).append(start)
+        self.events.record_checks(rows)
+        return checked
+
+    # ---- 화면용 조회 --------------------------------------------------------
+    def detail(self, symbol: str) -> dict:
+        now = now_ms()
+        lo = now - self.live.history_hours * H1
+
+        def series(ds: str, ts_col: str, cols: list[str], since: int) -> list[list]:
+            df = self.store.read(ds, symbol)
+            if df is None:
+                return []
+            df = df.filter(pl.col(ts_col) >= since).sort(ts_col)
+            return df.select([ts_col, *cols]).rows()
+
+        st = self.state.symbols.get(symbol)
+        base = self.baselines.get(symbol)
+        live_bar = None
+        if st and st.bar60:
+            b = st.bar60
+            live_bar = [b.start, b.open, b.high, b.low, b.close, b.turnover, b.confirm]
+        return {
+            "symbol": symbol,
+            "row": self.rows.get(symbol),
+            "kline_1h": series("kline", "open_time", ["open", "high", "low", "close", "turnover"], lo),
+            "kline_5m": series("kline_5m", "open_time", ["open", "high", "low", "close", "turnover"], now - 6 * H1),
+            "oi_1h": series("open_interest", "ts", ["open_interest"], lo),
+            "funding": series("funding", "ts", ["funding_rate"], now - 7 * 24 * H1),
+            "live_bar_1h": live_bar,
+            "oi_live": list(st.oi_hist)[-90:] if st else [],
+            "baseline": None if base is None else {
+                "as_of": base.as_of, "turnover_by_hour": base.turnover_by_hour, "turnover_all": base.turnover_all,
+                "turnover_recent": base.turnover_recent,
+                "funding_low": base.funding_low, "funding_high": base.funding_high},
+            "events": self.events.recent(50, symbol),
+            "data_kind": "실제 데이터 (Bybit 공개 API). 1h봉·OI·펀딩은 REST 동기화본, 5분봉은 WebSocket 확정봉+REST 보충",
+        }
+
+
+def setup_logging() -> None:
+    d = PROJECT_ROOT / "logs"
+    d.mkdir(exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s")
+    fh = RotatingFileHandler(d / "agent.log", maxBytes=5_000_000, backupCount=5, encoding="utf-8")
+    fh.setFormatter(fmt)
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(fh)
+    sh = logging.StreamHandler(sys.stdout)
+    sh.setFormatter(fmt)
+    root.addHandler(sh)
+    for noisy in ("httpx", "websockets", "uvicorn.access"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def main(argv: list[str] | None = None) -> int:
+    import uvicorn
+
+    from app.api.server import create_app
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config")
+    args = ap.parse_args(argv)
+    cfg = load_config(args.config)
+    host = cfg.live.server.host
+    if host not in ("127.0.0.1", "localhost"):
+        print(f"server.host={host}: 외부 노출 금지. 127.0.0.1 만 허용", file=sys.stderr)
+        return 2
+    setup_logging()
+    pid_file = PROJECT_ROOT / "data" / "state" / "agent.pid"
+    pid_file.parent.mkdir(parents=True, exist_ok=True)
+    pid_file.write_text(str(os.getpid()))
+    log.info("agent start pid=%d http://%s:%d config_hash=%s", os.getpid(), host, cfg.live.server.port,
+             cfg.config_hash())
+    try:
+        agent = Agent(cfg)
+        uvicorn.Server(uvicorn.Config(create_app(agent), host=host, port=cfg.live.server.port,
+                                      log_level="warning")).run()
+    finally:
+        pid_file.unlink(missing_ok=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    raise SystemExit(main())

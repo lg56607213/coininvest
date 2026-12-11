@@ -75,7 +75,7 @@ SPEC §11의 `api, features, labels, similarity, models, risk, events, assistant
 - 상장 2년 이상 경과(USDT 무기한 848 중): 270
 - Closed USDT 무기한: 319 (이력 조회 불가)
 
-## 7. 실시간 감시 계층 설계 (Phase 2, 승인 대기)
+## 7. 실시간 감시 계층 설계 (Phase 2, 구현됨)
 ```
 Bybit 공개 WS (linear) ──► live/stream      연결 N개로 토픽 분할, 20초 ping, 백오프 재연결
   tickers / kline.5 / kline.60 / allLiquidation      │  재연결 시 끊긴 구간 → REST 보충(기존 collectors 재사용)
@@ -105,9 +105,18 @@ Bybit 공개 WS (linear) ──► live/stream      연결 N개로 토픽 분할
 7. **화면 전송**: 상태 전체를 매번 보내지 않고 1초 단위로 바뀐 종목만 묶어 SSE로 보낸다. 외부 접속 차단을 위해 127.0.0.1에만 바인딩.
 8. **인터페이스**: `MarketStream` 프로토콜(subscribe, 메시지 콜백)로 WS 제공자를 격리해 테스트에서는 녹화된 메시지 재생기로 바꿔 끼운다.
 
-### 추가 모듈 (착수 시 생성)
+### 구현 시 달라진 점 (2026-12-11)
+- 구독 실패 처리: 실측상 잘못된 토픽 하나가 subscribe 요청 전체를 실패시킨다(`handler not found`). 실패한 묶음은 반으로 나눠 다시 보내 문제 토픽만 골라낸다.
+- 시계 보정: 이 PC 시계가 Bybit보다 약 3.0~3.2초 빠르다(실측). `/v5/market/time` 으로 오차를 재서 지연·거래소 시각 창 계산에 보정한다. 신선도는 로컬 수신 시각으로 판정한다.
+- 보충: 매 정시 3분에 기존 `Backfill.run_symbol` 로 1h봉·OI·펀딩을 증분 동기화(job kind `live-sync`)하고, WS 확정 5분봉은 `kline_5m` 데이터셋에 저장하며 에이전트 시작 이후 빈 5분봉만 REST로 채운다. 같은 시각 REST 1h봉과 WS 1h 확정봉을 비교해 `ws_rest_check` 테이블에 일치 여부를 남긴다.
+- OI 1시간 변화: 시작 직후에는 REST `open-interest`(5min) 최근 13점으로 예열한다.
+- 알림 모듈은 따로 두지 않고 `events.py`(신호 로그·쿨다운) + 화면의 브라우저 Notification 으로 구현했다.
+- 테스트 대역은 프로토콜 대신 `StreamConnection` 에 가짜 WS 객체를 넣는 방식으로 했다.
+
+### 모듈
 ```
-backend/app/live/    stream.py, state.py, baseline.py, signals.py, alerts.py, agent.py(진입점)
-backend/app/api/     server.py(FastAPI, SSE), static/(HTML·JS)
-data/state/events.sqlite   신호 로그
+backend/app/live/    stream.py, state.py, baseline.py, signals.py, events.py, agent.py(진입점)
+backend/app/api/     server.py(FastAPI, SSE), static/index.html
+data/state/events.sqlite   신호 로그·WS/REST 대조
+data/state/agent.pid, logs/agent.log
 ```

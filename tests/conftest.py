@@ -15,6 +15,7 @@ def cfg(tmp_path):
     c.storage.data_dir = str(tmp_path / "data")
     c.storage.state_db = str(tmp_path / "data" / "state" / "jobs.sqlite")
     c.storage.reports_dir = str(tmp_path / "data" / "reports")
+    c.live.events_db = str(tmp_path / "data" / "state" / "events.sqlite")
     return c
 
 

@@ -17,6 +17,11 @@ if (Test-Path $pidFile) {
   $old = Get-Content $pidFile
   if (Get-Process -Id $old -ErrorAction SilentlyContinue) { Write-Host "이미 실행 중 (PID $old). 먼저 .\scripts\stop.ps1"; exit 1 }
 }
+$agentPid = Join-Path $root "data\state\agent.pid"
+if (Test-Path $agentPid) {
+  $a = Get-Content $agentPid
+  if (Get-Process -Id $a -ErrorAction SilentlyContinue) { Write-Host "실시간 에이전트(PID $a)가 실행 중이며 매시 자동으로 데이터를 동기화합니다. 수집을 따로 돌리려면 먼저 .\scripts\agent-stop.ps1"; exit 1 }
+}
 $argList = @("-m", "app.jobs.backfill", "--mode", $Mode)
 if ($JobId) { $argList += @("--job-id", $JobId) }
 if ($Days -gt 0) { $argList += @("--days", "$Days") }

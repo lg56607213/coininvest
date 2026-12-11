@@ -14,8 +14,9 @@ import polars as pl
 
 from app.common.config import AppConfig
 
-KEYS = {"kline": ["symbol", "open_time"], "open_interest": ["symbol", "ts"], "funding": ["symbol", "ts"]}
-TS_COL = {"kline": "open_time", "open_interest": "ts", "funding": "ts"}
+KEYS = {"kline": ["symbol", "open_time"], "open_interest": ["symbol", "ts"], "funding": ["symbol", "ts"],
+        "kline_5m": ["symbol", "open_time"]}  # kline_5m: 실시간 에이전트가 쌓는 5분 확정봉(kline과 같은 열)
+TS_COL = {"kline": "open_time", "open_interest": "ts", "funding": "ts", "kline_5m": "open_time"}
 
 
 class ParquetStore:

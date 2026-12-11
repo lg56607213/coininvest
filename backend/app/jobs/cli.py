@@ -22,8 +22,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     con = sqlite3.connect(db)
     if cmd == "last-incomplete":
+        # live-sync(실시간 에이전트의 매시 동기화)는 에이전트가 스스로 다시 돌리므로 재개 대상에서 뺀다
         r = con.execute("SELECT job_id, kind FROM jobs WHERE status IN ('running','banned','failed') "
-                        "ORDER BY started_at DESC LIMIT 1").fetchone()
+                        "AND kind LIKE 'backfill-%' ORDER BY started_at DESC LIMIT 1").fetchone()
         print(f"{r[0]} {r[1].split('-')[-1]}" if r else "")
     elif cmd == "status":
         for job_id, status, st, fin in con.execute(

@@ -5,7 +5,7 @@
 수집해 둔 2년치 과거 데이터는 "평소 수준" 기준선과 "과거에 같은 조건 뒤 어떻게 됐나" 대조에 씁니다.
 **주문·출금 기능은 없고 개인 API 키도 쓰지 않습니다.** 신호는 매매 권유가 아닙니다.
 
-> 현재: 과거 데이터 수집(Phase 0~1) 완료. 실시간 감시 에이전트(Phase 2)는 설계를 마쳤고 승인 대기 중입니다 → [docs/roadmap.md](docs/roadmap.md)
+> 현재: 과거 데이터 수집(Phase 0~1) 완료. 실시간 감시 에이전트(Phase 2) 구현 완료, 24시간 연속 운행 검증 중 → [docs/roadmap.md](docs/roadmap.md)
 
 - 명세: [docs/SPEC.md](docs/SPEC.md) · 요구사항: [docs/requirements.md](docs/requirements.md) · 아키텍처: [docs/architecture.md](docs/architecture.md)
 - 데이터 사전: [docs/data-dictionary.md](docs/data-dictionary.md) · 로드맵: [docs/roadmap.md](docs/roadmap.md) · 테스트: [docs/test-plan.md](docs/test-plan.md)
@@ -24,7 +24,17 @@ py -3.12 -m venv .venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
-## 실행
+## 실시간 감시 에이전트
+```powershell
+.\scripts\agent-start.ps1        # 백그라운드 상주 시작 (첫 동기화 약 2~3분)
+.\scripts\agent-status.ps1       # 실행 여부, 연결·지연·신호 수, 로그 끝부분
+.\scripts\agent-stop.ps1         # 중지
+```
+브라우저에서 http://127.0.0.1:8765 를 엽니다(이 PC에서만 접속 가능). 레이더 표·신호 타임라인·종목 상세·연결 상태가 1초마다 갱신됩니다.
+신호는 관측값과 평소 대비 배수만 보여 주며 확률이나 매매 권유가 아닙니다. 기준값은 `configs/default.yaml` 의 `live:` 에서 바꿉니다.
+에이전트와 과거 수집(`collect.ps1`)은 같은 파일을 쓰므로 동시에 실행되지 않게 막혀 있습니다.
+
+## 과거 데이터 수집
 ```powershell
 .\scripts\collect.ps1 -Mode sample            # 10종목 × 7일 샘플 (수 초)
 .\scripts\collect.ps1 -Mode full              # 전 종목(약 516개) × 2년, 백그라운드 (약 1~1.5시간)

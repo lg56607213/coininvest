@@ -45,6 +45,8 @@ WS 메시지는 실제 연결 대신 **녹화된 메시지 재생기**(`MarketSt
 | api | 127.0.0.1 바인딩, SSE가 바뀐 종목만 전송 | R-27 |
 | 실데이터 live | 24시간 연속 운행: 무중단, 확정봉 결측 0, REST/WS 확정봉 일치율 100%, 수신→화면 지연 분포 | Phase 2 완료 기준 |
 
+구현된 오프라인 테스트: `tests/test_live_agent.py` 18개(모의 데이터). 2026-12-11 전체 58 passed.
+
 ## 이후 Phase에서 추가할 테스트
 - Phase 3: 라벨 fixture(UP30/DOWN30/BOTH/NONE/UNKNOWN_ORDER, 시간 경계), 과거 사례 대조 빈도가 as-of로만 계산되는지, 유사도 검색 fixture
 - Phase 4: 시간 분할 경계 purge, 스케일러·이웃 인덱스 학습 구간 한정, 기준 모델 대비 결과 재현성, 게이트 전 모델 점수 비노출 검사

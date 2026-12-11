@@ -88,6 +88,65 @@ class StorageCfg(BaseModel):
     parquet_compression: str
 
 
+class ServerCfg(BaseModel):
+    host: str
+    port: int
+
+
+class BaselineCfg(BaseModel):
+    turnover_days: int
+    turnover_min_samples: int
+    recent_hours: int
+    funding_days: int
+    funding_low_q: float
+    funding_high_q: float
+
+
+class RulesCfg(BaseModel):
+    rvol_1h: float
+    rvol_1h_min_elapsed_frac: float
+    rvol_5m: float
+    rvol_5m_min_elapsed_frac: float
+    rvol_recent_min: float
+    price_5m_pct: float
+    price_1h_pct: float
+    oi_1h_pct: float
+    funding_abs_min: float
+    liq_5m_ratio: float
+    liq_5m_min_usdt: float
+    moved_24h_pct: float
+    min_turnover_24h_usdt: float
+    score_clip: float
+
+
+class AlertsCfg(BaseModel):
+    cooldown_min: int
+    browser_min_rules: int
+
+
+class LiveCfg(BaseModel):
+    ws_url: str
+    topics: list[str]
+    max_args_chars_per_conn: int
+    subscribe_batch: int
+    ping_interval_sec: float
+    recv_timeout_sec: float
+    reconnect_max_delay_sec: float
+    stale_after_sec: float
+    price_sample_sec: float
+    universe_refresh_min: int
+    sync_minute: int
+    sync_days: int
+    push_interval_sec: float
+    oi_warmup_points: int
+    server: ServerCfg
+    baseline: BaselineCfg
+    rules: RulesCfg
+    alerts: AlertsCfg
+    events_db: str
+    history_hours: int
+
+
 class AppConfig(BaseModel):
     exchange: str
     category: str
@@ -98,6 +157,7 @@ class AppConfig(BaseModel):
     datasets: DatasetsCfg
     quality: QualityCfg
     storage: StorageCfg
+    live: LiveCfg
 
     def resolve(self, rel: str) -> Path:
         p = Path(rel)

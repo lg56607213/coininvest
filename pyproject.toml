@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "coin-radar-lab"
 version = "0.1.0"
-description = "개인용 코인 시장 연구 도구 (Bybit 공개 데이터, 주문 기능 없음)"
+description = "개인용 코인 실시간 감시 에이전트 (Bybit 공개 데이터, 주문 기능 없음)"
 requires-python = ">=3.12,<3.13"
 # 직접 의존성은 정확한 버전으로 고정. 전이 의존성 포함 전체 잠금은 requirements.lock
 dependencies = [
@@ -15,6 +15,9 @@ dependencies = [
   "duckdb==2.0.1",
   "pyyaml==6.0.4",
   "pydantic==2.14.4",
+  "websockets==17.4",
+  "fastapi==0.167.0",
+  "uvicorn==0.56.0",
 ]
 
 [project.optional-dependencies]

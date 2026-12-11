@@ -16,7 +16,7 @@
 
 ## 현재 상태
 - 완료: Phase 0~1 (상세 `docs/phase-reports/phase-0-1.md`)
-- 다음: Phase 2 **실시간 감시 에이전트 MVP**(요구사항 R-20~R-31, 설계 `docs/architecture.md` §7)는 **사용자 승인 대기**. 진입 조건은 `docs/roadmap.md`
+- 진행: Phase 2 **실시간 감시 에이전트 MVP** 구현 완료(2026-12-11 승인, R-20~R-31, 설계 `docs/architecture.md` §7). PC 상주 운행 중, 24시간 완료 기준 검증 대기
 - 미완료·보류 목록: `docs/requirements.md` §6. 작업이 끝날 때마다 갱신한다.
 
 ## 코드 규칙
@@ -34,6 +34,7 @@
 .\.venv\Scripts\python -m pytest -q -m live    # 실데이터 API 테스트
 .\scripts\collect.ps1 -Mode sample|full        # 수집 시작(백그라운드)
 .\scripts\status.ps1 / stop.ps1 / restart.ps1 / backup.ps1
+.\scripts\agent-start.ps1 / agent-status.ps1 / agent-stop.ps1   # 실시간 에이전트, http://127.0.0.1:8765
 ```
 
 ## 보고 형식 (Phase마다)

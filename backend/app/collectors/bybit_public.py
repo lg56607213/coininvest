@@ -161,6 +161,33 @@ class BybitPublicProvider:
                                           int(body.get("time", now_ms())), now_ms()))
         return _concat(frames, KLINE_SCHEMA)
 
+    def kline_interval(self, symbol: str, start: int, end: int, interval: str, interval_ms: int) -> pl.DataFrame:
+        """임의 주기 확정봉(실시간 에이전트의 5분봉 보충용). 페이지 크기는 kline 설정을 따른다."""
+        limit = self.cfg.datasets.kline.page_limit
+        frames = []
+        for ws, we in windows(start, end, interval_ms, limit):
+            body = self.http.get("/v5/market/kline", {
+                "category": self.category, "symbol": symbol, "interval": interval,
+                "start": ws, "end": we, "limit": limit})
+            rows = body["result"].get("list", [])
+            frames.append(normalize_kline(symbol, rows, interval_ms,
+                                          int(body.get("time", now_ms())), now_ms()))
+        return _concat(frames, KLINE_SCHEMA)
+
+    def server_time(self) -> tuple[int, int, int]:
+        """(서버 시각, 요청 왕복 중간의 로컬 시각, 왕복 ms). 로컬 시계 오차 = local_mid - server."""
+        t0 = now_ms()
+        body = self.http.get("/v5/market/time", {})
+        t1 = now_ms()
+        return int(body.get("time") or int(body["result"]["timeSecond"]) * 1000), (t0 + t1) // 2, t1 - t0
+
+    def open_interest_recent(self, symbol: str, interval_time: str, limit: int) -> list[tuple[int, float]]:
+        """최근 OI 표본 (ts 오름차순). 실시간 OI 1시간 변화 계산의 시작 이력으로만 쓴다."""
+        body = self.http.get("/v5/market/open-interest", {
+            "category": self.category, "symbol": symbol, "intervalTime": interval_time, "limit": limit})
+        rows = body["result"].get("list", [])
+        return sorted((int(r["timestamp"]), float(r["openInterest"])) for r in rows)
+
     def open_interest(self, symbol: str, start: int, end: int) -> pl.DataFrame:
         o = self.cfg.datasets.open_interest
         frames = []

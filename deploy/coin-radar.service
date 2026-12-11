@@ -10,6 +10,8 @@ User=ubuntu
 WorkingDirectory=/home/ubuntu/coin-radar-lab
 Environment=PYTHONIOENCODING=utf-8
 Environment=TZ=UTC
+# 비밀번호 해시·세션 비밀값 (서버에만, 권한 600). 없으면 잠금 꺼짐
+EnvironmentFile=-/etc/coin-radar.env
 ExecStart=/home/ubuntu/coin-radar-lab/.venv/bin/python -m app.live.agent
 Restart=always
 RestartSec=10

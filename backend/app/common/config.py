@@ -90,9 +90,18 @@ class StorageCfg(BaseModel):
     parquet_compression: str
 
 
+class AuthCfg(BaseModel):
+    cookie_name: str
+    session_days: int
+    max_failures: int
+    lockout_min: int
+    global_max_failures_per_hour: int
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
+    auth: AuthCfg
 
 
 class BaselineCfg(BaseModel):

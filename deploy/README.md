@@ -7,7 +7,7 @@
 | 방화벽 | SSH(22)만 허용. HTTP/HTTPS 포트는 열지 않음 |
 | 접속 주소 | https://www.coininvest.co.kr (맨주소 coininvest.co.kr 동일) |
 | 외부 연결 | Cloudflare Tunnel `coin-radar` → 서버 127.0.0.1:8765 |
-| 접근 제한 | Cloudflare Access 앱 `coin-radar`, 정책 `owner-email-only` (허용 이메일 1개, 일회용 코드 로그인) |
+| 접근 제한 | 자체 비밀번호 화면(`app/api/auth.py`). 해시·세션 비밀값은 서버 `/etc/coin-radar.env`(600)에만. 로그인 1년 유지, IP당 5회 실패 시 15분·전체 1시간 30회 실패 시 차단 |
 | DNS | coininvest.co.kr 네임서버 = Cloudflare (가비아에서 변경) |
 
 ## 서비스
@@ -31,4 +31,4 @@ cd ~/coin-radar-lab/backend && ../.venv/bin/python -m app.live.conditions run u2
 3. PC 의 `data/raw`, `data/reports`, `data/state/*.sqlite` 복사 (PC 에이전트는 먼저 중지)
 4. `sudo systemctl enable --now coin-radar`
 5. cloudflared 설치 → 터널 생성·DNS 연결 → `cloudflared service install`
-6. Cloudflare Access 앱으로 접속 제한
+6. 비밀번호 설정: `echo -n '<비밀번호>' | .venv/bin/python -m app.api.auth hash` 결과를 `/etc/coin-radar.env` 의 `COIN_RADAR_PASSWORD_HASH=` 에, `COIN_RADAR_SESSION_SECRET=` 에는 임의 긴 문자열 → `sudo systemctl restart coin-radar`

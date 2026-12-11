@@ -6,6 +6,7 @@ GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 �
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
+GET|POST /login           자체 비밀번호 로그인(운영 서버에서만 켜짐, app.api.auth)
 """
 from __future__ import annotations
 
@@ -14,11 +15,12 @@ from collections.abc import AsyncIterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
+from app.api.auth import Auth, AuthMiddleware, client_ip, login_page, parse_form
 from app.live.signals import RULE_LABELS
 from app.live.watch import WATCH_LABELS
 
@@ -32,7 +34,7 @@ class WatchIn(BaseModel):
     note: str = Field(default="", max_length=200)
 
 
-def create_app(agent, start_agent: bool = True) -> FastAPI:
+def create_app(agent, start_agent: bool = True, auth: Auth | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if start_agent:
@@ -44,6 +46,31 @@ def create_app(agent, start_agent: bool = True) -> FastAPI:
                 await agent.stop()
 
     app = FastAPI(title="Coin Radar Lab — 실시간 감시", lifespan=lifespan, docs_url=None, redoc_url=None)
+    auth = auth or Auth.from_env(agent.live.server.auth)
+    app.add_middleware(AuthMiddleware, auth=auth)
+
+    @app.get("/login", include_in_schema=False)
+    async def login_form() -> Response:
+        if not auth.enabled:
+            return RedirectResponse("/", status_code=303)
+        return HTMLResponse(login_page())
+
+    @app.post("/login", include_in_schema=False)
+    async def login_submit(request: Request) -> Response:
+        if not auth.enabled:
+            return RedirectResponse("/", status_code=303)
+        ip = client_ip(request.headers, request.client.host if request.client else "")
+        if auth.locked(ip):
+            return HTMLResponse(login_page("잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"), status_code=429)
+        pw = parse_form(await request.body()).get("password", "")
+        if not auth.attempt(ip, pw):
+            await asyncio.sleep(1)
+            return HTMLResponse(login_page("비밀번호가 맞지 않습니다"), status_code=401)
+        resp = RedirectResponse("/", status_code=303)
+        secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+        resp.set_cookie(auth.cfg.cookie_name, auth.issue(), max_age=auth.cfg.session_days * 86400,
+                        httponly=True, secure=secure, samesite="lax")
+        return resp
 
     def snapshot() -> dict:
         return {"rows": list(agent.rows.values()), "status": agent.status(), "events": agent.events.recent(200),

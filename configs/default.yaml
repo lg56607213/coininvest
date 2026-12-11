@@ -92,6 +92,12 @@ live:
   server:
     host: "127.0.0.1"           # 외부 접속 차단. 바꾸지 말 것
     port: 8765
+    auth:                       # 자체 비밀번호 잠금. 해시·비밀값은 서버 환경변수에만(COIN_RADAR_PASSWORD_HASH/SESSION_SECRET), 없으면 꺼짐
+      cookie_name: cr_session
+      session_days: 365         # 한 번 로그인하면 이 기간 유지
+      max_failures: 5           # 같은 IP 연속 실패 → lockout_min 분 차단
+      lockout_min: 15
+      global_max_failures_per_hour: 30   # 전체 실패가 1시간에 이만큼이면 모두 차단(IP 바꿔 가며 대입 방지)
   baseline:
     turnover_days: 14           # 같은 UTC 시간대 1h 거래대금 중앙값 기준 기간
     turnover_min_samples: 5     # 부족하면 전체 시간대 중앙값으로 대체

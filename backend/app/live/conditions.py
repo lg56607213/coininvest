@@ -222,6 +222,11 @@ def field_value(x: dict, key: str, ta: dict | None = None) -> float | None:
     return x.get(key)
 
 
+def _num(v: float) -> str:
+    """화면용 숫자: 큰 값은 천 단위 쉼표, 작은 값은 유효숫자 4자리."""
+    return f"{v:,.0f}" if abs(v) >= 100_000 else format(v, ".4g")
+
+
 def _cmp(v: float, op: str, value: float) -> bool:
     return v >= value if op == ">=" else v <= value
 
@@ -323,8 +328,9 @@ def check(c: UserCondition, row: dict | None, fetch: Fetch | None = None, ta: Ta
     def rule(key: str, op: str, value: float, label: str | None = None) -> None:
         v, (name, unit, _, _) = num(key), FIELDS[key]
         sym = "≥" if op == ">=" else "≤"
+        u = f" {unit}" if len(unit) > 1 else unit
         it(label or name, None if v is None else _cmp(v, op, value),
-           f"{'-' if v is None else format(v, '.4g')}{unit} (기준 {sym} {value:g}{unit})")
+           f"{'-' if v is None else _num(v)}{u} (기준 {sym} {_num(value)}{u})")
 
     rule("turnover_24h", ">=", c.min_turnover_24h_usdt, "24시간 거래대금 하한")
     f, fh = row.get("funding"), row.get("funding_high")

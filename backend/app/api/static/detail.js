@@ -145,12 +145,12 @@ function sched() {
   const c = D.coin; if (!c) return;
   const r = S.rows.get(D.sym) || {}, sp = c.supply || {}, items = [];
   if (r.next_funding_ms) items.push(`<div class="sched"><b>다음 펀딩 정산</b> ${kstShort(r.next_funding_ms)} · 현재 펀딩비 ${r.funding != null ? (r.funding * 100).toFixed(4) + "%" : "없음"}</div>`);
-  let unlock = `<div class="sched"><b>언락(물량 해제)</b> `;
+  let unlock = `<div class="sched"><b>유통 물량</b> `;
   if (c.found && sp.locked_pct != null) unlock += `아직 유통되지 않은 물량 <b class="${sp.locked_pct >= 50 ? "r2" : sp.locked_pct >= 20 ? "r1" : ""}">${sp.locked_pct}%</b>
       <div class="bar" title="유통 ${num(sp.circulating)} / 최대 ${num(sp.max ?? sp.total)}"><i style="width:${100 - sp.locked_pct}%"></i></div>
-      <span class="dim">유통 ${num(sp.circulating)} · 총 발행 ${num(sp.total)} · 최대 ${num(sp.max)}${c.fdv_usd && c.market_cap_usd ? ` · 시가총액 $${fmtUsd(c.market_cap_usd)} / 완전희석 $${fmtUsd(c.fdv_usd)}` : ""}</span><br>`;
-  else unlock += `<span class="dim">유통량 자료 없음</span><br>`;
-  unlock += `<span class="dim">${esc(c.unlock.note)}</span> ${c.unlock.links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.name)} ↗</a>`).join(" · ")}</div>`;
+      <span class="dim">유통 ${num(sp.circulating)} · 총 발행 ${num(sp.total)} · 최대 ${num(sp.max)}${c.fdv_usd && c.market_cap_usd ? ` · 시가총액 $${fmtUsd(c.market_cap_usd)} / 완전희석 $${fmtUsd(c.fdv_usd)}` : ""}</span>`;
+  else unlock += `<span class="dim">유통량 자료 없음</span>`;
+  unlock += "</div>";
   items.push(unlock);
   if (c.notice) items.push(`<div class="sched"><b>출처 공지</b> ${esc(c.notice)}</div>`);
   for (const a of c.announcements) items.push(`<div class="sched"><span class="tag" style="margin:0 4px 0 0">${esc(a.type)}</span>

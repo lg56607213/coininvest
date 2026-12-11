@@ -1,7 +1,11 @@
 # Coin Radar Lab
 
-개인용 코인 시장 연구 도구입니다. Bybit V5 **공개** 시장 데이터(USDT 무기한 선물)로 급등·급락 전조를 연구합니다.
-**주문·출금 기능은 없고 개인 API 키도 쓰지 않습니다.** 투자 권유가 아닙니다.
+내 PC에 상주하며 Bybit USDT 무기한 전 종목을 **실시간으로 감시하는 개인용 에이전트**입니다.
+보고서를 만드는 도구가 아니라, 켜 두면 지금 거래대금·가격·미결제약정·펀딩·청산이 비정상적으로 움직이는 종목을 라이브 화면과 알림으로 바로 보여줍니다.
+수집해 둔 2년치 과거 데이터는 "평소 수준" 기준선과 "과거에 같은 조건 뒤 어떻게 됐나" 대조에 씁니다.
+**주문·출금 기능은 없고 개인 API 키도 쓰지 않습니다.** 신호는 매매 권유가 아닙니다.
+
+> 현재: 과거 데이터 수집(Phase 0~1) 완료. 실시간 감시 에이전트(Phase 2)는 설계를 마쳤고 승인 대기 중입니다 → [docs/roadmap.md](docs/roadmap.md)
 
 - 명세: [docs/SPEC.md](docs/SPEC.md) · 요구사항: [docs/requirements.md](docs/requirements.md) · 아키텍처: [docs/architecture.md](docs/architecture.md)
 - 데이터 사전: [docs/data-dictionary.md](docs/data-dictionary.md) · 로드맵: [docs/roadmap.md](docs/roadmap.md) · 테스트: [docs/test-plan.md](docs/test-plan.md)

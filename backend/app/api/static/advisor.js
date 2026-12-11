@@ -3,7 +3,7 @@
 import { api, base, esc, kstShort, postJSON } from "./util.js";
 import { on } from "./state.js";
 
-export const KIND = { alert: "알림 때 자동", add: "추적 등록 때 자동", review: "직접 요청" };
+export const KIND = { alert: "알림 때 자동", add: "추적 등록 때 자동", review: "직접 요청", ta: "투자기법 분석 의견" };
 
 const A = { sym: null, status: null, busy: false, el: null };
 const q = (sel) => A.el.querySelector(sel);

@@ -443,4 +443,6 @@ CREATE TABLE trade_edits (
 - **구현**: `app.live.advisor.AutoAdvisor` — 에이전트의 새 신호 훅에서 대기열에 넣고 스레드 하나가 차례로 모델을 부른다(실시간 루프를 막지 않음).
   끝나면 SSE `advisor` 이벤트로 화면에 알린다. 실패는 숨기지 않고 카드에 사유를 보여 준다. `advisor_msgs.kind`: alert | add | review | ''(직접 물음).
 - **API**: `GET /api/advisor/latest`, `POST /api/advisor/auto`, `POST /api/advisor/{symbol}/review` (모두 비밀번호 잠금 뒤).
+- **투자기법 메뉴 분석 의견**(2026-12-12 지시: "종목 검색하면 … 투자기법 여러 개가 나오고 분석 의견이 나오게"): 코인을 고르면 기법 11개·주기별 대조를 종합한 의견을 받아 기법 위에 보여 준다(kind `ta`).
+  `auto.ta_ttl_min` 안에 받은 것이 있으면 다시 부르지 않고, 메뉴를 다시 열 때는 저장된 것만 보여 준다. [새로 받기]로 강제. `GET|POST /api/advisor/{symbol}/opinion`. 직접 고른 것이라 자동 상한에는 세지 않는다.
 - 규칙은 §9.7과 같다: 관측 자료만 인용, 매매 지시·확률·목표가 없음(섞이면 경고 표시), 키 없으면 아무것도 부르지 않는다.

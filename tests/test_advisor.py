@@ -298,3 +298,34 @@ def test_advisor_auto_api_push_and_lock(cfg, tmp_path):
     locked = TestClient(create_app(_agent(cfg), start_agent=False, auth=_auth(cfg), advisor=_svc(cfg, tmp_path / "y", fc)))
     assert locked.get("/api/advisor/latest").status_code == 401 and locked.post("/api/advisor/auto", json={}).status_code == 401
     assert locked.post(f"/api/advisor/{SYM}/review").status_code == 401
+
+
+def test_ta_opinion_api_reuses_fresh_and_forces(cfg, tmp_path):
+    a = _agent(cfg)
+    a.store.upsert("kline", SYM, series(450, lambda i: 100 * 1.002 ** i))
+    fc = FakeClient([FakeStream(["정배열이지만 ", "RSI는 과매수입니다."]), FakeStream(["다시 본 의견"])])
+    svc = _svc(cfg, tmp_path, fc)
+    app = create_app(a, start_agent=False, advisor=svc)
+    c, auto = TestClient(app), app.state.advisor_auto
+    d = c.get(f"/api/advisor/{SYM}/opinion").json()
+    assert d["latest"] is None and d["ready"] is False and d["fresh"] is False
+    assert c.post(f"/api/advisor/{SYM}/opinion", json={}).json()["queued"] is False and fc.calls == []     # 키 없음 → 부르지 않는다
+    svc.set_key(KEY)
+    svc.set_auto(enabled=False)                                          # 자동 의견을 꺼도 직접 고른 분석 의견은 받는다
+    r = c.post(f"/api/advisor/{SYM}/opinion", json={}).json()
+    assert r["queued"] is True and r["pending"] is True
+    auto.drain()
+    sent = fc.calls[0]["messages"][-1]["content"]
+    assert "[기법 분석 — 확정 1시간봉" in sent and "[주기별 대조" in sent and "분석 의견" in sent
+    d = c.get(f"/api/advisor/{SYM}/opinion").json()
+    assert d["latest"]["text"] == "정배열이지만 RSI는 과매수입니다." and d["latest"]["kind"] == "ta" and d["fresh"] and not d["pending"]
+    r = c.post(f"/api/advisor/{SYM}/opinion", json={}).json()            # 방금 받은 것이 있으면 다시 부르지 않는다
+    assert r["queued"] is False and r["fresh"] and len(fc.calls) == 1
+    assert c.post(f"/api/advisor/{SYM}/opinion", json={"force": True}).json()["queued"] is True
+    auto.drain()
+    assert c.get(f"/api/advisor/{SYM}/opinion").json()["latest"]["text"] == "다시 본 의견"
+    assert svc.auto_status()["used_24h"] == 0                            # 직접 부른 것은 자동 의견 상한에 세지 않는다
+    assert c.get("/api/advisor/NOPEUSDT/opinion").status_code == 404
+    auto.close()
+    locked = TestClient(create_app(_agent(cfg), start_agent=False, auth=_auth(cfg), advisor=_svc(cfg, tmp_path / "z", fc)))
+    assert locked.get(f"/api/advisor/{SYM}/opinion").status_code == 401 and locked.post(f"/api/advisor/{SYM}/opinion", json={}).status_code == 401

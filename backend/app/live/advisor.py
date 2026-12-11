@@ -159,7 +159,7 @@ class AdvisorService:
             id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
             ts INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', hidden_ms INTEGER)""")
         if "kind" not in {r[1] for r in self._con.execute("PRAGMA table_info(advisor_msgs)")}:
-            # kind: '' 직접 물음 | alert 알림 때 자동 | add 추적 등록 때 자동 | review 추적 카드의 [의견 받기]
+            # kind: '' 직접 물음 | alert 알림 때 자동 | add 추적 등록 때 자동 | review 추적 카드의 [의견 받기] | ta 투자기법 메뉴 분석 의견
             self._con.execute("ALTER TABLE advisor_msgs ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
         self._con.execute("CREATE TABLE IF NOT EXISTS advisor_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self._con.execute("CREATE INDEX IF NOT EXISTS advisor_msgs_sym ON advisor_msgs(symbol, id)")
@@ -232,13 +232,14 @@ class AdvisorService:
         return {**self.auto_settings(), "cooldown_min": a.cooldown_min, "daily_max": a.daily_max, "push": a.push,
                 "used_24h": self.auto_used((now or now_ms()) - DAY_MS)[0]}
 
-    def latest(self, symbols: list[str]) -> dict[str, dict]:
-        """종목별 가장 최근 에이전트 답(숨기지 않은 것, 빈 답 제외) — 추적 카드에 보여 준다."""
+    def latest(self, symbols: list[str], kind: str | None = None) -> dict[str, dict]:
+        """종목별 가장 최근 에이전트 답(숨기지 않은 것, 빈 답 제외) — 추적 카드에 보여 준다. kind 를 주면 그 종류만."""
         out: dict[str, dict] = {}
         with self._lock:
             for s in symbols:
                 r = self._con.execute("SELECT id, text, ts, note, kind FROM advisor_msgs WHERE symbol = ? AND role = 'assistant' "
-                                      "AND hidden_ms IS NULL AND text != '' ORDER BY id DESC LIMIT 1", (s,)).fetchone()
+                                      "AND hidden_ms IS NULL AND text != '' AND (? IS NULL OR kind = ?) ORDER BY id DESC LIMIT 1",
+                                      (s, kind, kind)).fetchone()
                 if r:
                     out[s] = dict(zip(("id", "text", "ts", "note", "kind"), r))
         return out
@@ -394,7 +395,7 @@ class AutoAdvisor:
         a = self.svc.c.auto
         if not self.svc.status()["ready"]:
             return {"queued": False, "reason": "Anthropic API 키가 없거나 논의 기능이 꺼져 있습니다"}
-        if kind != "review":
+        if kind in ("alert", "add"):               # 사용자가 직접 부른 것(review·ta)은 간격·상한 밖
             if not self.svc.auto_settings()["enabled"]:
                 return {"queued": False, "reason": "자동 의견이 꺼져 있습니다"}
             if kind == "add" and not a.on_watch_add:
@@ -412,7 +413,7 @@ class AutoAdvisor:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._run, name="advisor-auto", daemon=True)
                 self._thread.start()
-        question = {"alert": a.alert_question, "add": a.add_question, "review": a.review_question}[kind].replace("{alerts}", alerts)
+        question = {"alert": a.alert_question, "add": a.add_question, "review": a.review_question, "ta": a.ta_question}[kind].replace("{alerts}", alerts)
         self._q.put((symbol, kind, question, now))
         return {"queued": True, "reason": ""}
 

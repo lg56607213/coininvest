@@ -2,14 +2,15 @@
 //  - 한눈에: 기법별 지금 상태와 통념상 읽히는 방향
 //  - 주기별 대조: 같은 지표 기법을 15분·1시간·4시간·일봉에 적용
 //  - 기법 카드: 관측 수치와 통념상 해석
+//  - 분석 의견: 위 기법들을 종합한 에이전트 의견(코인을 고르면 받는다. 최근에 받은 것이 있으면 그것을 보여 준다)
 // 수치는 모두 서버가 확정봉으로 계산한 관측값이다. 신호별 과거 실측 비율(표본 수 포함)은 단계 B에서 붙인다.
-import { $, api, base, esc, fmtPrice, kstShort, pct } from "./util.js";
+import { $, api, base, esc, fmtPrice, kstShort, pct, postJSON } from "./util.js";
 import { S, on, openSymbol } from "./state.js";
 import { attach, recent, remember } from "./picker.js";
 import * as advisor from "./advisor.js";
 
 const LS = "cr.ta.sym";
-const T = { sym: localStorage.getItem(LS), a: null, f: null, timer: null, seq: 0 };
+const T = { sym: localStorage.getItem(LS), a: null, f: null, timer: null, seq: 0, op: null, opErr: "" };
 const TONE = { up: ["up", "▲"], down: ["down", "▼"], hot: ["r2", "●"], cold: ["accent", "●"], neutral: ["dim", "■"], na: ["dim", "?"] };
 const TONE_NAME = { up: "위쪽으로 읽힘", down: "아래쪽으로 읽힘", hot: "과열", cold: "과매도", neutral: "중립", na: "판단 불가" };
 const IV = { "5": "5분봉", "15": "15분봉", "60": "1시간봉", "240": "4시간봉", "D": "일봉" };
@@ -27,6 +28,35 @@ function head() {
   $("taHead").innerHTML = `<span class="tasym">${base(T.sym)}</span>
     <span class="mono tapx">${r ? fmtPrice(r.price) : "-"}</span><span class="mono">24시간 ${pct(r?.chg_24h)}%</span><span class="mono">1시간 ${pct(r?.chg_1h)}%</span>
     <span class="wbtn"><button data-open="${T.sym}">차트 보기</button><button class="primary" data-adv="${T.sym}">이 코인 논의</button></span>`;
+}
+
+// 분석 의견. op = { latest, pending, ready, fresh, ttl_min } (서버 응답 그대로)
+function opinion() {
+  const box = $("taOpinion"), o = T.op;
+  if (!T.sym) { box.innerHTML = ""; return; }
+  const m = o?.latest;
+  let text;
+  if (!o) text = '<span class="dim">불러오는 중…</span>';
+  else if (!o.ready && !m) text = '<span class="dim">Anthropic API 키를 등록하면 코인을 고를 때마다 기법들을 종합한 분석 의견이 여기에 나옵니다. [이 코인 논의]를 눌러 등록하세요.</span>';
+  else if (m) text = `<div class="wopText">${esc(m.text)}</div>${m.note ? `<div class="wopNote">${esc(m.note)}</div>` : ""}`;
+  else text = o.pending ? '<span class="dim">기법들을 종합해 의견을 쓰는 중…</span>' : '<span class="dim">아직 분석 의견이 없습니다. [분석 의견 받기]를 누르세요.</span>';
+  const h = `<div class="card wop taop"><div class="wopHead"><h4>분석 의견 · ${base(T.sym)}</h4>${
+      m ? `<span class="dim">${kstShort(m.ts)} 기준</span>` : ""}${o?.pending && m ? '<span class="info">새 의견을 받는 중…</span>' : ""}
+      <span class="wbtn"><button data-taop="${T.sym}" ${!o?.ready || o.pending ? "disabled" : ""}>${m ? "새로 받기" : "분석 의견 받기"}</button>${
+      m ? `<button data-adv="${T.sym}">이어서 논의</button>` : ""}</span></div>${text}${
+      T.opErr ? `<div class="wopNote">${esc(T.opErr)}</div>` : ""}
+    <div class="dim wopFoot">아래 기법 관측값을 종합한 의견이며 예측·매매 권유가 아닙니다. 받을 때마다 사용료가 붙습니다${o ? ` (${o.ttl_min}분 안에 받은 것이 있으면 다시 부르지 않습니다)` : ""}.</div></div>`;
+  if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
+}
+// request: 코인을 직접 골랐을 때만 true — 최근 의견이 없으면 새로 받는다. force: [새로 받기]
+async function loadOpinion(request = false, force = false) {
+  const sym = T.sym; if (!sym) return opinion();
+  try {
+    const o = request ? await postJSON(`/api/advisor/${sym}/opinion`, { force }) : await api(`/api/advisor/${sym}/opinion`);
+    if (sym !== T.sym) return;
+    T.op = o; T.opErr = request && !o.queued && o.reason ? o.reason : "";
+  } catch (e) { if (sym !== T.sym) return; T.op = T.op || { ready: false, ttl_min: "-" }; T.opErr = `분석 의견을 불러오지 못했습니다: ${e.message}`; }
+  opinion();
 }
 
 function body() {
@@ -67,22 +97,24 @@ async function load() {
 }
 
 function choose(sym) {
-  T.sym = sym; T.a = null; T.f = null; localStorage.setItem(LS, sym); remember(sym);
-  chips(); head(); body(); load();
+  T.sym = sym; T.a = null; T.f = null; T.op = null; T.opErr = ""; localStorage.setItem(LS, sym); remember(sym);
+  chips(); head(); opinion(); body(); load(); loadOpinion(true);
 }
 
 export function init() {
   attach($("taQ"), { onPick: choose });
   $("view-ta").addEventListener("click", (e) => {
-    const t = e.target.closest("[data-ta], [data-open], [data-adv]"); if (!t) return;
-    if (t.dataset.ta) choose(t.dataset.ta); else if (t.dataset.open) openSymbol(t.dataset.open); else advisor.open(t.dataset.adv);
+    const t = e.target.closest("[data-ta], [data-open], [data-adv], [data-taop]"); if (!t) return;
+    if (t.dataset.taop) loadOpinion(true, true); else if (t.dataset.ta) choose(t.dataset.ta); else if (t.dataset.open) openSymbol(t.dataset.open); else advisor.open(t.dataset.adv);
   });
   on("rows", () => { if ($("view-ta").classList.contains("on")) head(); });
   on("watch", () => { if ($("view-ta").classList.contains("on")) chips(); });
+  on("advisor", (m) => { if (m.symbol !== T.sym || m.kind !== "ta") return;
+    T.opErr = m.error ? `분석 의견을 받지 못했습니다: ${m.error}` : ""; loadOpinion().then(() => { if (m.error) { T.opErr = `분석 의견을 받지 못했습니다: ${m.error}`; opinion(); } }); });
 }
 export function show() {
   if (T.sym && S.rows.size && !S.rows.has(T.sym)) T.sym = null;       // 종목 목록을 받기 전에는 판단하지 않는다
-  chips(); head(); body(); load();
+  chips(); head(); opinion(); body(); load(); loadOpinion();        // 메뉴를 다시 열 때는 저장된 의견만 보여 준다(새로 부르지 않음)
   clearInterval(T.timer);
   T.timer = setInterval(load, (S.chart?.analysis_refresh_sec || 60) * 1000);
 }

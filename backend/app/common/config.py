@@ -202,6 +202,8 @@ class AdvisorAuto(BaseModel):
     alert_question: str
     add_question: str
     review_question: str
+    ta_question: str
+    ta_ttl_min: float
 
 
 class AdvisorCfg(BaseModel):

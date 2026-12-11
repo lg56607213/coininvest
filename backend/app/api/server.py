@@ -93,6 +93,10 @@ class AdvisorAutoIn(BaseModel):
     scope: str | None = Field(default=None, max_length=10)
 
 
+class AdvisorOpinionIn(BaseModel):
+    force: bool = False
+
+
 class AdvisorAsk(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
 
@@ -251,7 +255,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         else:
             agent._broadcast("advisor", msg)
         sym, a = msg["symbol"], agent.live.advisor.auto
-        if msg["error"] or not msg["text"] or msg["kind"] == "review" or not (a.push and push.ready):
+        if msg["error"] or not msg["text"] or msg["kind"] not in ("alert", "add") or not (a.push and push.ready):
             return
         text = msg["text"] if len(msg["text"]) <= a.push_chars else msg["text"][:a.push_chars].rstrip() + "…"
         push.send({"title": f"{sym.removesuffix('USDT')} · 에이전트 의견",
@@ -278,6 +282,25 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             return advisor.set_auto(body.enabled, body.scope)
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
+
+    def _ta_opinion(sym: str) -> dict:
+        m = advisor.latest([sym], "ta").get(sym)
+        ttl = agent.live.advisor.auto.ta_ttl_min
+        return {"symbol": sym, "latest": m, "pending": sym in auto.pending(), "ready": advisor.status()["ready"],
+                "fresh": bool(m and user_conditions.now_ms() - m["ts"] < ttl * 60_000), "ttl_min": ttl}
+
+    @app.get("/api/advisor/{symbol}/opinion")
+    async def advisor_opinion(symbol: str) -> dict:
+        """투자기법 메뉴의 분석 의견: 이 종목의 가장 최근 것."""
+        return _ta_opinion(known(symbol))
+
+    @app.post("/api/advisor/{symbol}/opinion")
+    async def advisor_opinion_request(symbol: str, body: AdvisorOpinionIn) -> dict:
+        """분석 의견 요청. 최근(ta_ttl_min 안)에 받은 것이 있으면 force 가 아닌 한 새로 부르지 않는다. 답은 SSE advisor 로 온다."""
+        sym = known(symbol)
+        cur = _ta_opinion(sym)
+        res = {"queued": False, "reason": ""} if cur["fresh"] and not body.force else auto.request(sym, "ta")
+        return cur | res | {"pending": cur["pending"] or res["queued"]}
 
     @app.post("/api/advisor/{symbol}/review")
     async def advisor_review(symbol: str) -> dict:

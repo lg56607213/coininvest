@@ -39,6 +39,19 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 가격·OI 동반 감소, 펀딩비 과열, 청산 동반 하락)을 실시간으로 점검하고, 조건이 새로 켜지면 알림을 보냅니다.
 기준값은 `configs/default.yaml` 의 `live.watch`. 조건은 사용자가 정한 점검 기준이며 매매 지시가 아닙니다.
 
+**사용자조건**: 사용자가 이름 붙여 저장한 종목 찾기 기준(`configs/default.yaml` `user_conditions`).
+결과는 지금 관측값 순위이며 확률이 아니다. 뽑힌 종목과 실제 진입은 `events.sqlite` `picks` 표에 남고,
+`review` 는 그 뒤 4·24시간 실제 등락으로 조건별 성적(과거 실측)을 보여 준다.
+
+| id | 이름 | 설명 |
+|---|---|---|
+| u1 | 사용자조건1 | 급등 매수세 — 5분·1시간 동시 상승 + OI 증가 + 거래대금 폭증 (TRUST를 찾은 기준) |
+| u2 | 사용자조건2 | 점진 매수세 — 12시간 계단식 상승 + OI 꾸준히 증가, 한 방 급등 없음 (CAP을 찾은 기준) |
+
+```powershell
+cd backend; ..\.venv\Scripts\python -m app.live.conditions list | run u1 | run u2 | entry u2 CAPUSDT 0.107 | review
+```
+
 ## 과거 데이터 수집
 ```powershell
 .\scripts\collect.ps1 -Mode sample            # 10종목 × 7일 샘플 (수 초)

@@ -35,6 +35,7 @@
 .\scripts\collect.ps1 -Mode sample|full        # 수집 시작(백그라운드)
 .\scripts\status.ps1 / stop.ps1 / restart.ps1 / backup.ps1
 .\scripts\agent-start.ps1 / agent-status.ps1 / agent-stop.ps1   # 실시간 에이전트, http://127.0.0.1:8765
+cd backend; ..\.venv\Scripts\python -m app.live.conditions list|run u1|run u2|entry <id> <SYM> <px>|review   # 사용자조건
 ```
 
 ## 보고 형식 (Phase마다)

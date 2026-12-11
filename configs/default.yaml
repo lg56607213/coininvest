@@ -159,3 +159,31 @@ research:
     rvol_mult: 5.0
     min_turnover_24h_usdt: 300000   # 이보다 작은 시점의 신호는 제외(실시간 화면과 같은 하한)
     split_ms: 1765000000000     # 기간 안정성 비교용 경계(2025-12-06 UTC 부근): 앞/뒤 1년
+
+# 사용자조건: 사용자가 이름 붙여 저장한 종목 찾기 기준. 결과는 관측값 순위이며 확률이 아니다.
+# 실행: python -m app.live.conditions run u1 / run u2 / list / review
+user_conditions:
+  horizons_h: [4, 24]           # review: 뽑힌 뒤 N시간 실제 등락을 본다
+  items:
+    - id: u1
+      name: 사용자조건1
+      desc: 급등 매수세 — 5분·1시간 동시 상승 + OI 증가 + 거래대금 폭증 (TRUST를 찾은 기준)
+      kind: surge
+      top: 3
+      min_turnover_24h_usdt: 300000
+    - id: u2
+      name: 사용자조건2
+      desc: 점진 매수세 — 12시간 계단식 상승 + OI 꾸준히 증가, 한 방 급등 없음 (CAP을 찾은 기준)
+      kind: gradual
+      top: 5
+      min_turnover_24h_usdt: 1000000
+      chg_24h_min: 1
+      chg_24h_max: 40
+      chg_1h_min: -1.5
+      rvol_recent_max: 8          # 최근 24시간 대비 1시간 거래대금 배수가 이 이상이면 '폭발'로 보고 제외
+      bars: 12                    # 확정 1시간봉 수
+      rise_min_pct: 3
+      rise_max_pct: 25
+      max_bar_pct: 6              # 한 봉 상승이 이 이상이면 제외
+      min_up_bars: 7
+      min_oi_up_hours: 7

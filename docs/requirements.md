@@ -81,6 +81,7 @@ Coin Radar Lab은 **내 PC에 상주하면서 Bybit USDT 무기한 전 종목을
 | 항목 | 사유 / 진입 조건 |
 |---|---|
 | 보유 추적(흐름 약화 조건) | 2026-12-11 구현(`live/watch.py`, `/api/watch`, 화면 '보유 추적'). 조건별 과거 실측 빈도 연결은 다음 단계 |
+| 사용자조건(u1 급등·u2 점진 매수세) | 2026-12-11 구현(`live/conditions.py`, CLI, `picks` 기록·`review` 사후 대조). 화면 버튼·새 조건 추가는 사용자 요청 시 |
 | 기술적 분석 기법별 과거 실측 빈도 | 2026-12-11 1차 집계 완료(`python -m app.research.ta_frequency`, 결과 `data/reports/ta_frequency_latest.md`). 화면 반영(종목별 현재 상태 + 실측 빈도)은 사용자 확인 후 |
 | Phase 2 24시간 연속 운행 검증 | 2026-12-11 상주 시작. 무중단·확정봉 결측 0·REST/WS 일치율 100%·지연 분포를 24시간 뒤 확인 |
 | Windows 알림(R-29 일부) | 브라우저 알림만 구현. Windows 토스트는 필요하면 추가 |

@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 
 import yaml
+from typing import Literal
+
 from pydantic import BaseModel
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -188,6 +190,36 @@ class ResearchCfg(BaseModel):
     ta: TaResearchCfg
 
 
+class UserCondition(BaseModel):
+    id: str
+    name: str
+    desc: str
+    kind: Literal["surge", "gradual"]
+    top: int
+    min_turnover_24h_usdt: float
+    chg_24h_min: float | None = None
+    chg_24h_max: float | None = None
+    chg_1h_min: float | None = None
+    rvol_recent_max: float | None = None
+    bars: int | None = None
+    rise_min_pct: float | None = None
+    rise_max_pct: float | None = None
+    max_bar_pct: float | None = None
+    min_up_bars: int | None = None
+    min_oi_up_hours: int | None = None
+
+
+class UserConditionsCfg(BaseModel):
+    horizons_h: list[int]
+    items: list[UserCondition]
+
+    def get(self, cid: str) -> UserCondition:
+        for c in self.items:
+            if c.id == cid:
+                return c
+        raise KeyError(cid)
+
+
 class AppConfig(BaseModel):
     exchange: str
     category: str
@@ -200,6 +232,7 @@ class AppConfig(BaseModel):
     storage: StorageCfg
     live: LiveCfg
     research: ResearchCfg
+    user_conditions: UserConditionsCfg
 
     def resolve(self, rel: str) -> Path:
         p = Path(rel)

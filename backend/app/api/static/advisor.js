@@ -1,6 +1,9 @@
 // 투자 건 논의: 종목 하나를 놓고 에이전트와 주고받는 창. 수치는 서버의 감시 엔진이 계산해 문맥으로 붙이고,
 // 모델은 설명·빠진 점·반대 근거·확인할 것을 말한다(매매 지시·확률·예측 아님). 답은 글자 그대로 보여 준다(HTML로 해석하지 않음).
 import { api, base, esc, kstShort, postJSON } from "./util.js";
+import { on } from "./state.js";
+
+export const KIND = { alert: "알림 때 자동", add: "추적 등록 때 자동", review: "직접 요청" };
 
 const A = { sym: null, status: null, busy: false, el: null };
 const q = (sel) => A.el.querySelector(sel);
@@ -38,9 +41,9 @@ function header() {
   for (const b of A.el.querySelectorAll("#advQuick button, #advSend")) b.disabled = !s.ready || A.busy;
   q("#advIn").disabled = !s.ready;
 }
-function bubble(role, text, ts, note) {
+function bubble(role, text, ts, note, kind) {
   const d = document.createElement("div"); d.className = `advMsg ${role}`;
-  d.innerHTML = `<div class="t"></div>${note ? `<div class="n">${esc(note)}</div>` : ""}<div class="ts dim">${role === "user" ? "나" : "에이전트"} · ${kstShort(ts)}</div>`;
+  d.innerHTML = `<div class="t"></div>${note ? `<div class="n">${esc(note)}</div>` : ""}<div class="ts dim">${role === "user" ? (KIND[kind] ? "자동 질문" : "나") : "에이전트"}${KIND[kind] ? ` · ${KIND[kind]}` : ""} · ${kstShort(ts)}</div>`;
   d.querySelector(".t").textContent = text;
   q("#advMsgs").appendChild(d); d.scrollIntoView({ block: "end" });
   return d;
@@ -91,9 +94,11 @@ export async function open(sym) {
     const [st, h] = await Promise.all([api("/api/advisor"), api(`/api/advisor/${sym}`)]);
     if (A.sym !== sym) return;
     A.status = st; header(); q("#advMsgs").innerHTML = "";
-    for (const m of h.messages) bubble(m.role, m.text || "(답 없음)", m.ts, m.note);
+    for (const m of h.messages) bubble(m.role, m.text || "(답 없음)", m.ts, m.note, m.kind);
     hint();
     if (st.ready) q("#advIn").focus();
   } catch (e) { q("#advMsgs").innerHTML = `<div class="empty">불러오지 못했습니다: ${esc(e.message)}</div>`; }
 }
+// 자동 의견(알림·추적 등록·[의견 받기])이 도착했을 때 이 종목 창이 열려 있으면 대화를 다시 불러온다
+on("advisor", (m) => { if (A.el && !A.el.hidden && A.sym === m.symbol && !A.busy) open(m.symbol); });
 export function close() { if (A.el) A.el.hidden = true; document.body.classList.remove("advOpen"); }

@@ -196,3 +196,105 @@ def test_uptrend_sections_and_frames_api(cfg):
     for f in d["frames"]:                                               # 다른 주기는 모의 거래소 응답에 따라 값 또는 사유가 온다(빈칸 없음)
         assert f["error"] or f["cells"]
     assert c.get("/api/symbol/NOPEUSDT/frames").status_code == 404
+
+
+# ---- 자동 의견(알림·추적 등록·[의견 받기]) -------------------------------------------------
+def _auto(cfg, tmp_path, replies, watched=(SYM,)):
+    from app.live.advisor import AutoAdvisor
+    fc = FakeClient(replies)
+    s = _svc(cfg, tmp_path, fc)
+    done: list[dict] = []
+    return s, fc, done, AutoAdvisor(s, lambda sym: f"[관측 자료] {sym}", done.append, lambda: set(watched), {"vol_spike": "거래대금 급증"})
+
+
+def _ev(sym=SYM, notify=True, rule="vol_spike", msg="평소의 5.2배"):
+    return {"symbol": sym, "rule": rule, "message": msg, "notify": notify}
+
+
+def test_auto_opinion_on_alert_respects_scope_cooldown_and_cap(cfg, tmp_path):
+    s, fc, done, auto = _auto(cfg, tmp_path, [FakeStream(["거래대금이 늘었지만 ", "OI는 그대로입니다."]), FakeStream(["둘째"])])
+    auto.on_events([_ev()], now=T0)
+    auto.drain()
+    assert fc.calls == [] and done == []                                  # 키가 없으면 부르지 않는다
+    s.set_key(KEY)
+    auto.on_events([_ev(notify=False)], now=T0)                           # 알림 대상이 아닌 신호
+    auto.on_events([_ev(sym="OTHERUSDT")], now=T0)                        # 기본 범위(watch): 추적 중이 아닌 종목
+    auto.drain()
+    assert fc.calls == []
+    auto.on_events([_ev(), _ev(rule="watch_stop", msg="매수가 대비 -5%")], now=T0)   # 같은 종목 알림 둘 → 한 번만 묻는다
+    auto.drain()
+    assert len(fc.calls) == 1 and len(done) == 1
+    q = fc.calls[0]["messages"][-1]["content"]
+    assert "거래대금 급증: 평소의 5.2배" in q and "매수가 대비 -5%" in q and "[관측 자료]" in q
+    assert done[0] | {"ts": 0, "id": 0} == {"symbol": SYM, "kind": "alert", "id": 0, "text": "거래대금이 늘었지만 OI는 그대로입니다.",
+                                            "note": "", "error": None, "ts": 0}
+    assert [m["kind"] for m in s.history(SYM)] == ["alert", "alert"] and s.latest([SYM, "X"])[SYM]["kind"] == "alert"
+    cool = int(cfg.live.advisor.auto.cooldown_min * 60_000)
+    assert "간격" in auto.request(SYM, "alert", now=T0 + cool - 1)["reason"]          # 같은 종목 최소 간격
+    assert auto.request(SYM, "review", now=T0 + 1)["queued"] is True                   # 직접 누른 것은 간격·상한 밖
+    auto.drain()
+    assert done[-1]["kind"] == "review" and s.auto_status(T0 + 2)["used_24h"] == 1     # review 는 사용량에 세지 않는다
+    for i in range(cfg.live.advisor.auto.daily_max):                                  # 24시간 상한
+        s._save(f"S{i}USDT", "user", "q", T0 + 10, kind="alert")
+    assert "상한" in auto.request(SYM, "alert", now=T0 + cool + 10)["reason"]
+    assert s.set_auto(enabled=False)["enabled"] is False
+    auto.on_events([_ev()], now=T0 + 10 * cool)
+    auto.drain()
+    assert len(fc.calls) == 2                                                          # 꺼 두면 알림이 와도 부르지 않는다
+    with pytest.raises(ValueError):
+        s.set_auto(scope="everything")
+    assert s.set_auto(enabled=True, scope="all")["scope"] == "all" and _svc(cfg, tmp_path, fc).auto_settings()["scope"] == "all"
+    auto.close()
+
+
+def test_auto_opinion_reports_errors_and_scope_all(cfg, tmp_path):
+    import anthropic, httpx2
+    resp = httpx2.Response(401, request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+    bad = anthropic.AuthenticationError("bad", response=resp, body=None)
+    s, fc, done, auto = _auto(cfg, tmp_path, [FakeStream([], fail=bad), FakeStream(["레이더 의견"])], watched=())
+    s.set_key(KEY)
+    s.set_auto(scope="all")
+    auto.on_events([_ev()], now=T0)                                       # 범위 all: 추적 중이 아니어도 묻는다
+    auto.drain()
+    assert done[0]["error"] and "키" in done[0]["error"] and done[0]["text"] == ""      # 실패는 숨기지 않고 알린다
+    auto.on_events([_ev(sym="BBBUSDT")], now=T0)
+    auto.drain()
+    assert done[1]["text"] == "레이더 의견" and done[1]["error"] is None
+    auto.close()
+
+
+def test_advisor_auto_api_push_and_lock(cfg, tmp_path):
+    a = _agent(cfg)
+    a.store.upsert("kline", SYM, series(450, lambda i: 100 * 1.002 ** i))
+    fc = FakeClient([FakeStream(["등록 의견"]), FakeStream(["점검 의견"])])
+    svc = _svc(cfg, tmp_path, fc)
+    sent: list[dict] = []
+    push = SimpleNamespace(ready=True, send=lambda payload, radar_only=False: sent.append(payload | {"radar_only": radar_only}),
+                           send_events=lambda evs, labels: None, status=lambda e=None: {})
+    app = create_app(a, start_agent=False, advisor=svc, push=push)
+    c, auto = TestClient(app), app.state.advisor_auto
+    got: list = []
+    a._broadcast = lambda ev, data: got.append((ev, data))
+    d = c.get("/api/advisor/latest").json()
+    assert d == {"latest": {}, "pending": [], "ready": False, "auto": d["auto"]} and d["auto"]["scope"] == "watch"
+    assert c.post(f"/api/advisor/{SYM}/review").status_code == 404                      # 추적 중이 아님
+    svc.set_key(KEY)
+    assert c.post("/api/watch", json={"symbol": SYM, "entry_price": 100}).status_code == 200
+    auto.drain()                                                                       # 등록 → 첫 의견
+    adv = [d for e, d in got if e == "advisor"]
+    assert len(adv) == 1 and adv[0]["kind"] in ("add", "alert") and adv[0]["text"] == "등록 의견"
+    assert "[사용자의 추적] 매수가 100" in fc.calls[0]["messages"][-1]["content"]
+    assert len(sent) == 1 and sent[0]["title"].endswith("에이전트 의견") and "매매 권유 아님" in sent[0]["body"] and sent[0]["radar_only"] is False
+    assert c.post(f"/api/advisor/{SYM}/review").json() == {"queued": True, "reason": ""}
+    auto.drain()
+    assert len(sent) == 1                                                              # 직접 누른 의견은 휴대폰으로 보내지 않는다
+    d = c.get("/api/advisor/latest").json()
+    assert d["latest"][SYM]["text"] == "점검 의견" and d["latest"][SYM]["kind"] == "review" and d["ready"] and d["auto"]["used_24h"] == 1
+    assert c.post("/api/advisor/auto", json={"scope": "nope"}).status_code == 422
+    assert c.post("/api/advisor/auto", json={"enabled": False}).json()["enabled"] is False
+    assert c.get("/api/advisor").json()["auto"]["enabled"] is False
+    auto.close()
+
+    locked = TestClient(create_app(_agent(cfg), start_agent=False, auth=_auth(cfg), advisor=_svc(cfg, tmp_path / "y", fc)))
+    assert locked.get("/api/advisor/latest").status_code == 401 and locked.post("/api/advisor/auto", json={}).status_code == 401
+    assert locked.post(f"/api/advisor/{SYM}/review").status_code == 401

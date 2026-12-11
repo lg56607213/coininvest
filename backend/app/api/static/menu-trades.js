@@ -7,6 +7,9 @@ import { attach, matches } from "./picker.js";
 import * as advisor from "./advisor.js";
 
 const editing = new Set(), openDet = new Set(), html = new Map(), A = new Map();
+// 에이전트 의견: 종목별 가장 최근 답(latest), 받는 중(pending), 실패 사유(err), 자동 의견 설정·사용량(auto)
+const OP = { latest: {}, pending: new Set(), err: new Map(), auto: null, ready: false, loaded: false };
+const SCOPES = [["off", "끔"], ["watch", "추적 종목 알림만"], ["all", "모든 알림"]];
 let wPick = null;
 const TONE = { up: ["up", "▲"], down: ["down", "▼"], neutral: ["dim", "●"], warn: ["r1", "●"] };
 const short = (c) => c.label.replace("추적: ", "");
@@ -46,6 +49,41 @@ function condCheck(w) {
       <span>${esc(i.label)}</span><span class="d">${esc(i.detail)}</span></div>`).join("") || `<span class="dim">${esc(c?.detail || "")}</span>`}</details>`;
 }
 
+function opinion(w) {
+  const s = w.symbol, m = OP.latest[s], wait = OP.pending.has(s), err = OP.err.get(s);
+  const btn = `<span class="wbtn"><button data-review="${s}" ${wait || !OP.ready ? "disabled" : ""}>${m ? "의견 새로 받기" : "의견 받기"}</button>${
+    m ? `<button data-adv="${s}">논의 이어가기</button>` : ""}</span>`;
+  let body;
+  if (!OP.loaded) body = '<span class="dim">불러오는 중…</span>';
+  else if (!OP.ready) body = '<span class="dim">Anthropic API 키를 등록하면 알림이 울릴 때와 추적을 등록할 때 의견이 여기에 붙습니다. [논의]를 눌러 등록하세요.</span>';
+  else if (m) body = `<div class="wopText">${esc(m.text)}</div>${m.note ? `<div class="wopNote">${esc(m.note)}</div>` : ""}`;
+  else body = '<span class="dim">아직 의견이 없습니다. 알림이 울리면 자동으로 붙고, [의견 받기]로 바로 받을 수도 있습니다.</span>';
+  return `<div class="wsec wop"><div class="wopHead"><h5>에이전트 의견</h5>${
+      m ? `<span class="dim">${advisor.KIND[m.kind] || "논의 중 답"} · ${kstShort(m.ts)}</span>` : ""}${
+      wait ? '<span class="info">새 의견을 받는 중…</span>' : ""}${btn}</div>${body}${
+      err ? `<div class="wopNote">${esc(err)}</div>` : ""}
+    <div class="dim wopFoot">관측값에 대한 의견이며 예측·매매 권유가 아닙니다.</div></div>`;
+}
+
+function autoBar() {
+  const box = $("advAuto"); if (!box) return;
+  const a = OP.auto; if (!a) { box.innerHTML = ""; return; }
+  const cur = a.enabled ? a.scope : "off";
+  const h = `<div class="advAuto"><b>에이전트 자동 의견</b>
+    <span class="seg">${SCOPES.map(([k, n]) => `<button data-auto="${k}" class="${k === cur ? "on" : ""}" aria-pressed="${k === cur}">${n}</button>`).join("")}</span>
+    <span class="dim">${OP.ready ? `최근 24시간 ${a.used_24h}/${a.daily_max}건 · 같은 종목은 ${a.cooldown_min}분 간격 · 부를 때마다 사용료가 붙습니다${a.push ? " · 휴대폰 알림으로도 옵니다" : ""}`
+      : "API 키가 없어 아직 작동하지 않습니다 — 추적 카드의 [논의]에서 등록하세요"}</span></div>`;
+  if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
+}
+
+async function loadOpinions() {
+  try {
+    const d = await api("/api/advisor/latest");
+    OP.latest = d.latest; OP.pending = new Set(d.pending); OP.auto = d.auto; OP.ready = d.ready; OP.loaded = true;
+  } catch { OP.loaded = true; }
+  autoBar(); render();
+}
+
 function view(w) {
   const alerts = w.conditions.filter((c) => c.on && c.focus), others = w.conditions.filter((c) => c.on && !c.focus);
   const news = w.conditions.find((c) => c.key === "watch_news")?.news || [];
@@ -64,6 +102,7 @@ function view(w) {
     <div class="wsec now ${alerts.length ? (down ? "bad" : "good") : ""}"><h5>지금 알림 중인 항목</h5>
       ${alerts.length ? alerts.map(condRow).join("") : '<span class="dim">고른 중점 항목 중 켜진 것이 없습니다.</span>'}
       ${others.length ? `<div class="dim" style="margin-top:4px">알림 꺼 둔 항목 중 켜진 것: ${others.map(short).join(", ")}</div>` : ""}</div>
+    ${opinion(w)}
     <div class="wsec"><h5>지금 흐름</h5><div class="fchips">${flow(w)}</div></div>
     <div class="wsec"><h5>기법별 상태 <a href="#/s/${w.symbol}" class="dim">자세히 ›</a></h5><div class="fchips">${techniques(w.symbol)}</div></div>
     ${condCheck(w)}${groups}
@@ -145,6 +184,10 @@ export function init() {
     if (t.dataset.cancel) { editing.delete(t.dataset.cancel); return render(); }
     if (t.dataset.save) return save(t.dataset.save, card);
     if (t.dataset.adv) return advisor.open(t.dataset.adv);
+    if (t.dataset.review) { const s = t.dataset.review; OP.err.delete(s);
+      try { const r = await postJSON(`/api/advisor/${s}/review`, {});
+        if (r.queued) OP.pending.add(s); else OP.err.set(s, r.reason); } catch (err) { OP.err.set(s, err.message); }
+      return render(); }
     const s = t.closest("[data-s]")?.dataset.s; if (s && !t.closest("details summary")) openSymbol(s);
   });
   $("wcards").addEventListener("change", (e) => {
@@ -171,6 +214,14 @@ export function init() {
   });
   on("watch", () => { render(); loadAnalysis(); }); on("conditions", render);
   on("signals", () => { html.clear(); render(); });
+  on("advisor", (m) => { OP.pending.delete(m.symbol);
+    if (m.error) OP.err.set(m.symbol, `의견을 받지 못했습니다: ${m.error}`); else OP.err.delete(m.symbol);
+    loadOpinions(); });
+  $("advAuto").addEventListener("click", async (e) => { const k = e.target.dataset?.auto; if (!k) return;
+    try { OP.auto = await postJSON("/api/advisor/auto", k === "off" ? { enabled: false } : { enabled: true, scope: k }); autoBar(); }
+    catch (err) { alert(err.message); } });
+  let seen = "";                                    // 추적 종목이 바뀌면(등록 직후 포함) 의견 목록을 다시 받는다
+  on("watch", () => { const k = S.watch.map((w) => w.symbol).join(); if (k !== seen) { seen = k; loadOpinions(); } });
   setInterval(loadAnalysis, 15000);
 }
-export function show() { render(); loadAnalysis(); }
+export function show() { render(); loadAnalysis(); loadOpinions(); }

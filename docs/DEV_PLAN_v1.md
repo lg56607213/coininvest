@@ -434,3 +434,13 @@ CREATE TABLE trade_edits (
 - 경로: `GET /api/advisor`, `POST /api/advisor/key`, `GET /api/advisor/{symbol}`, `POST /api/advisor/{symbol}/ask`(스트리밍), `POST /api/advisor/{symbol}/reset`. 모두 비밀번호 잠금 뒤.
 - 아직 없는 것: 알림이 울릴 때 에이전트가 먼저 말을 거는 기능(질문 없이도 비용이 나가므로 따로 승인받는다).
 
+### 9.8 자동 의견 · 추적관리 의견 (2026-12-12 승인: "추가해줘, 그리고 추적관리 의견도")
+
+- **언제 붙는가**: ① 알림이 울릴 때(같은 종목 알림은 묶어 한 번) ② 추적을 등록할 때 ③ 추적 카드의 [의견 받기]를 누를 때.
+- **어디에 보이는가**: 추적 카드의 "에이전트 의견" 칸(가장 최근 답, 언제·왜 붙었는지), 논의 창의 대화 기록(자동 질문 표시), 휴대폰 알림(`auto.push`).
+- **비용 제한**(`live.advisor.auto`): 같은 종목 최소 간격 `cooldown_min`, 최근 24시간 상한 `daily_max`. 직접 누른 [의견 받기]는 세지 않는다.
+  범위 `scope`: watch(추적 중인 종목의 알림만, 기본) | all(레이더 알림 포함). 추적관리 화면에서 끔/추적 종목만/모든 알림을 바꾸며, 바꾼 값은 `advisor_settings` 표에 남아 설정 파일보다 우선한다.
+- **구현**: `app.live.advisor.AutoAdvisor` — 에이전트의 새 신호 훅에서 대기열에 넣고 스레드 하나가 차례로 모델을 부른다(실시간 루프를 막지 않음).
+  끝나면 SSE `advisor` 이벤트로 화면에 알린다. 실패는 숨기지 않고 카드에 사유를 보여 준다. `advisor_msgs.kind`: alert | add | review | ''(직접 물음).
+- **API**: `GET /api/advisor/latest`, `POST /api/advisor/auto`, `POST /api/advisor/{symbol}/review` (모두 비밀번호 잠금 뒤).
+- 규칙은 §9.7과 같다: 관측 자료만 인용, 매매 지시·확률·목표가 없음(섞이면 경고 표시), 키 없으면 아무것도 부르지 않는다.

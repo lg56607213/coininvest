@@ -307,3 +307,16 @@ table.frames tr:last-child td { border-bottom: 0; }
 @media (max-width: 900px) { .tagrid2 { grid-template-columns: 1fr; } .tagrid { grid-template-columns: 1fr; }
   .pickList { max-width: 92vw; } table.frames { min-width: 520px; } #view-ta .tablewrap { overflow-x: auto; } }
 @media (display-mode: standalone) { #adv { top: calc(var(--head) + env(safe-area-inset-top)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); } }
+
+/* ---- 에이전트 의견 (추적 카드) · 자동 의견 설정 ---- */
+.wop { background: #131b26; border: 1px solid #24456c; border-radius: 6px; padding: 8px 10px; }
+.wopHead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 4px; }
+.wopHead h5 { display: inline; margin: 0; }
+.wopText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13.5px; line-height: 1.6; max-height: 15em; overflow: auto; scrollbar-color: var(--line) transparent; }
+.wopNote { margin-top: 6px; padding: 5px 8px; border-left: 2px solid var(--warn); color: var(--warn); font-size: 12px; background: #1d1a12; border-radius: 0 6px 6px 0; }
+.wopFoot { margin-top: 5px; font-size: 11px; }
+.advAuto { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; padding: 5px 11px; background: transparent; color: var(--dim); }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: #16263a; color: var(--accent); }

@@ -67,6 +67,7 @@ function connect() {
   es.addEventListener("watch", (e) => { S.watch = JSON.parse(e.data) || []; emit("watch", S.watch); });
   es.addEventListener("rows", (e) => { const rows = JSON.parse(e.data); for (const r of rows) S.rows.set(r.symbol, r); emit("rows", rows); });
   es.addEventListener("signals", (e) => { const evs = JSON.parse(e.data).reverse(); S.events = evs.concat(S.events).slice(0, 1000); emit("signals", evs); notify(evs); });
+  es.addEventListener("advisor", (e) => emit("advisor", JSON.parse(e.data)));
   es.addEventListener("status", (e) => { S.status = JSON.parse(e.data); renderStatus(S.status); });
   es.onerror = () => { $("conn").className = "bad"; $("connText").textContent = "연결 끊김 — 재시도 중";
     fetch("/api/health").then((r) => { if (r.status === 401) location.href = "/login"; }).catch(() => {}); };

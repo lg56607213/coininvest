@@ -191,6 +191,19 @@ class AdvisorQuick(BaseModel):
     text: str
 
 
+class AdvisorAuto(BaseModel):
+    enabled: bool
+    scope: str                 # watch | all
+    on_watch_add: bool
+    cooldown_min: float
+    daily_max: int
+    push: bool
+    push_chars: int
+    alert_question: str
+    add_question: str
+    review_question: str
+
+
 class AdvisorCfg(BaseModel):
     enabled: bool
     model: str
@@ -204,6 +217,7 @@ class AdvisorCfg(BaseModel):
     events_recent: int
     desc_chars: int
     quick: list[AdvisorQuick]
+    auto: AdvisorAuto
 
 
 class CoinInfoCfg(BaseModel):

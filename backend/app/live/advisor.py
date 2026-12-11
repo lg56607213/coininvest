@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import queue
 import re
 import sqlite3
 import threading
@@ -50,6 +51,10 @@ SYSTEM = """당신은 한 개인 투자자가 쓰는 코인 실시간 감시 화
 # 답에 섞이면 안 되는 표현(규칙: 실측 근거 없는 확률·예측 수치, 매매 지시). 걸리면 화면에 경고를 붙인다.
 GUARD = re.compile(r"(상승|하락|성공)\s*확률|확률\s*(은|이|는)?\s*\d|\d+\s*%\s*(의\s*)?확률|목표가\s*(는|은|:)?\s*[\d$]|매수하세요|매도하세요|사세요|파세요")
 GUARD_NOTE = "이 답에 확률·목표가 또는 매매 지시처럼 읽히는 표현이 섞였습니다. 검증된 실측 근거가 없는 말이니 판단 근거로 쓰지 마세요."
+
+
+AUTO_SCOPES = ("watch", "all")
+DAY_MS = 86_400_000
 
 
 LIMIT_NAMES = {"trail_pct": "최고가 대비 되밀림", "stop_pct": "매수가 대비 손실", "rebound_pct": "저점 대비 반등"}
@@ -153,6 +158,10 @@ class AdvisorService:
         self._con.execute("""CREATE TABLE IF NOT EXISTS advisor_msgs (
             id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL,
             ts INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', hidden_ms INTEGER)""")
+        if "kind" not in {r[1] for r in self._con.execute("PRAGMA table_info(advisor_msgs)")}:
+            # kind: '' 직접 물음 | alert 알림 때 자동 | add 추적 등록 때 자동 | review 추적 카드의 [의견 받기]
+            self._con.execute("ALTER TABLE advisor_msgs ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+        self._con.execute("CREATE TABLE IF NOT EXISTS advisor_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self._con.execute("CREATE INDEX IF NOT EXISTS advisor_msgs_sym ON advisor_msgs(symbol, id)")
         self._con.commit()
 
@@ -185,8 +194,54 @@ class AdvisorService:
         return {"enabled": self.c.enabled, "ready": bool(self.c.enabled and k), "key_source": src or None,
                 "key_hint": f"…{k[-4:]}" if k else None, "model": self.c.model,
                 "quick": [q.model_dump() for q in self.c.quick], "max_question_chars": self.c.max_question_chars,
+                "auto": self.auto_status(),
                 "notice": "이 종목의 관측 수치와 내 추적 설정·메모·질문이 Anthropic API로 전송되고, 질문마다 사용료가 붙습니다. "
                           "답은 관측값에 대한 의견이며 예측·매매 권유가 아닙니다."}
+
+    # ---- 자동 의견 설정·사용량 ---------------------------------------------------------
+    def auto_settings(self) -> dict:
+        """설정 파일 값 위에 화면에서 바꾼 값을 얹는다."""
+        with self._lock:
+            saved = dict(self._con.execute("SELECT key, value FROM advisor_settings").fetchall())
+        scope = saved.get("auto_scope", self.c.auto.scope)
+        return {"enabled": saved["auto_enabled"] == "1" if "auto_enabled" in saved else self.c.auto.enabled,
+                "scope": scope if scope in AUTO_SCOPES else self.c.auto.scope}
+
+    def set_auto(self, enabled: bool | None = None, scope: str | None = None) -> dict:
+        if scope is not None and scope not in AUTO_SCOPES:
+            raise ValueError(f"scope 는 {' | '.join(AUTO_SCOPES)} 중 하나")
+        with self._lock:
+            for k, v in (("auto_enabled", None if enabled is None else "1" if enabled else "0"), ("auto_scope", scope)):
+                if v is not None:
+                    self._con.execute("INSERT INTO advisor_settings(key, value) VALUES (?,?) "
+                                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+            self._con.commit()
+        return self.auto_status()
+
+    def auto_used(self, since: int, symbol: str | None = None) -> tuple[int, int | None]:
+        """since 이후 자동 의견 요청 수와 가장 최근 시각(숨긴 대화도 센다 — 이미 쓴 사용료이므로)."""
+        sql, args = "SELECT COUNT(*), MAX(ts) FROM advisor_msgs WHERE role = 'user' AND kind IN ('alert','add') AND ts >= ?", [since]
+        if symbol:
+            sql, args = sql + " AND symbol = ?", args + [symbol]
+        with self._lock:
+            n, last = self._con.execute(sql, args).fetchone()
+        return int(n), last
+
+    def auto_status(self, now: int | None = None) -> dict:
+        a = self.c.auto
+        return {**self.auto_settings(), "cooldown_min": a.cooldown_min, "daily_max": a.daily_max, "push": a.push,
+                "used_24h": self.auto_used((now or now_ms()) - DAY_MS)[0]}
+
+    def latest(self, symbols: list[str]) -> dict[str, dict]:
+        """종목별 가장 최근 에이전트 답(숨기지 않은 것, 빈 답 제외) — 추적 카드에 보여 준다."""
+        out: dict[str, dict] = {}
+        with self._lock:
+            for s in symbols:
+                r = self._con.execute("SELECT id, text, ts, note, kind FROM advisor_msgs WHERE symbol = ? AND role = 'assistant' "
+                                      "AND hidden_ms IS NULL AND text != '' ORDER BY id DESC LIMIT 1", (s,)).fetchone()
+                if r:
+                    out[s] = dict(zip(("id", "text", "ts", "note", "kind"), r))
+        return out
 
     def _get_client(self):
         k, _ = self._key()
@@ -202,14 +257,14 @@ class AdvisorService:
     # ---- 대화 기록 -------------------------------------------------------------------
     def history(self, symbol: str, limit: int = 200) -> list[dict]:
         with self._lock:
-            rows = self._con.execute("SELECT id, role, text, ts, note FROM advisor_msgs WHERE symbol = ? AND hidden_ms IS NULL "
+            rows = self._con.execute("SELECT id, role, text, ts, note, kind FROM advisor_msgs WHERE symbol = ? AND hidden_ms IS NULL "
                                      "ORDER BY id DESC LIMIT ?", (symbol, limit)).fetchall()
-        return [dict(zip(("id", "role", "text", "ts", "note"), r)) for r in reversed(rows)]
+        return [dict(zip(("id", "role", "text", "ts", "note", "kind"), r)) for r in reversed(rows)]
 
-    def _save(self, symbol: str, role: str, text: str, ts: int, note: str = "") -> int:
+    def _save(self, symbol: str, role: str, text: str, ts: int, note: str = "", kind: str = "") -> int:
         with self._lock:
-            cur = self._con.execute("INSERT INTO advisor_msgs(symbol, role, text, ts, note) VALUES (?,?,?,?,?)",
-                                    (symbol, role, text, ts, note))
+            cur = self._con.execute("INSERT INTO advisor_msgs(symbol, role, text, ts, note, kind) VALUES (?,?,?,?,?,?)",
+                                    (symbol, role, text, ts, note, kind))
             self._con.commit()
             return int(cur.lastrowid)
 
@@ -229,7 +284,7 @@ class AdvisorService:
         msgs = [{"role": m["role"], "content": m["text"]} for m in past]
         return msgs + [{"role": "user", "content": f"{context}\n\n[질문]\n{question}"}]
 
-    def ask(self, symbol: str, question: str, context: str, now: int | None = None) -> Iterator[tuple[str, dict]]:
+    def ask(self, symbol: str, question: str, context: str, now: int | None = None, kind: str = "") -> Iterator[tuple[str, dict]]:
         """(event, data)를 차례로 낸다: delta{text}… → done{id, note, usage} 또는 error{message}."""
         question = question.strip()
         if not question:
@@ -244,7 +299,7 @@ class AdvisorService:
             yield "error", {"message": str(e)}
             return
         messages = self._messages(symbol, context, question)      # 이번 질문을 저장하기 전의 기록으로 만든다
-        self._save(symbol, "user", question, now or now_ms())
+        self._save(symbol, "user", question, now or now_ms(), kind=kind)
         kw: dict = {"model": self.c.model, "max_tokens": self.c.max_tokens, "messages": messages,
                     "system": [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
                     "output_config": {"effort": self.c.effort}}
@@ -286,10 +341,120 @@ class AdvisorService:
         u = final.usage
         usage = {"input": getattr(u, "input_tokens", None), "output": getattr(u, "output_tokens", None),
                  "cache_read": getattr(u, "cache_read_input_tokens", None), "model": getattr(final, "model", self.c.model)}
-        mid = self._save(symbol, "assistant", text, now_ms(), note)
+        mid = self._save(symbol, "assistant", text, now_ms(), note, kind)
         log.info("advisor %s in=%s out=%s stop=%s", symbol, usage["input"], usage["output"], final.stop_reason)
         yield "done", {"id": mid, "note": note, "usage": usage}
 
     def close(self) -> None:
         with self._lock:
             self._con.close()
+
+
+class AutoAdvisor:
+    """묻지 않아도 붙이는 의견(2026-12-12 승인): 알림이 울릴 때, 추적을 등록할 때, 추적 카드에서 [의견 받기]를 누를 때.
+    모델 호출은 대기열 하나를 도는 스레드에서 차례로 한다(실시간 루프를 막지 않는다).
+    자동 호출(alert·add)은 같은 종목 최소 간격과 24시간 상한을 지킨다. 직접 누른 review 는 세지 않는다."""
+
+    def __init__(self, svc: AdvisorService, context_fn: Callable[[str], str], on_done: Callable[[dict], None],
+                 watched_fn: Callable[[], object], labels: dict | None = None):
+        self.svc, self.context_fn, self.on_done, self.watched_fn = svc, context_fn, on_done, watched_fn
+        self.labels = labels or {}
+        self._q: queue.Queue = queue.Queue()
+        self._pending: set[str] = set()
+        self._plock = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def pending(self) -> list[str]:
+        with self._plock:
+            return sorted(self._pending)
+
+    def on_events(self, events: list[dict], now: int | None = None) -> None:
+        """에이전트의 새 신호 훅. 알림 대상(notify)만, 종목별로 묶어 한 번 묻는다."""
+        by_sym: dict[str, list[dict]] = {}
+        for e in events:
+            if e.get("notify"):
+                by_sym.setdefault(e["symbol"], []).append(e)
+        if not by_sym:
+            return
+        st = self.svc.auto_settings()
+        if not st["enabled"]:
+            return
+        for sym, evs in by_sym.items():
+            if st["scope"] == "watch" and sym not in self.watched_fn():
+                continue
+            lines = []
+            for e in evs:
+                name, text = str(self.labels.get(e["rule"], e["rule"])).removeprefix("추적: "), str(e.get("message") or "")
+                lines.append("- " + (text if text.startswith(name) else f"{name}: {text}"))
+            self.request(sym, "alert", alerts="\n".join(lines), now=now)
+
+    def request(self, symbol: str, kind: str, alerts: str = "", now: int | None = None) -> dict:
+        """대기열에 넣는다. 넣지 않았으면 이유를 돌려준다."""
+        now = now or now_ms()
+        a = self.svc.c.auto
+        if not self.svc.status()["ready"]:
+            return {"queued": False, "reason": "Anthropic API 키가 없거나 논의 기능이 꺼져 있습니다"}
+        if kind != "review":
+            if not self.svc.auto_settings()["enabled"]:
+                return {"queued": False, "reason": "자동 의견이 꺼져 있습니다"}
+            if kind == "add" and not a.on_watch_add:
+                return {"queued": False, "reason": "등록 때 의견은 설정에서 꺼져 있습니다"}
+            _, last = self.svc.auto_used(now - int(a.cooldown_min * 60_000), symbol)
+            if last is not None:
+                return {"queued": False, "reason": f"같은 종목 자동 의견은 {a.cooldown_min:g}분 간격을 둡니다"}
+            if self.svc.auto_used(now - DAY_MS)[0] >= a.daily_max:
+                log.warning("advisor auto: daily cap %d reached, skip %s", a.daily_max, symbol)
+                return {"queued": False, "reason": f"최근 24시간 자동 의견 상한({a.daily_max}건)에 닿았습니다"}
+        with self._plock:
+            if symbol in self._pending:
+                return {"queued": False, "reason": "이 종목 의견을 이미 받는 중입니다"}
+            self._pending.add(symbol)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="advisor-auto", daemon=True)
+                self._thread.start()
+        question = {"alert": a.alert_question, "add": a.add_question, "review": a.review_question}[kind].replace("{alerts}", alerts)
+        self._q.put((symbol, kind, question, now))
+        return {"queued": True, "reason": ""}
+
+    def _run(self) -> None:
+        while True:
+            item = self._q.get()
+            try:
+                if item is None:
+                    return
+                self._do(*item)
+            except Exception:
+                log.exception("advisor auto failed")
+            finally:
+                if item:
+                    with self._plock:
+                        self._pending.discard(item[0])
+                self._q.task_done()
+
+    def _do(self, symbol: str, kind: str, question: str, now: int) -> None:
+        out = {"symbol": symbol, "kind": kind, "id": None, "text": "", "note": "", "error": None}
+        try:
+            parts: list[str] = []
+            for ev, d in self.svc.ask(symbol, question, self.context_fn(symbol), now=now, kind=kind):
+                if ev == "delta":
+                    parts.append(d["text"])
+                elif ev == "done":
+                    out |= {"id": d["id"], "note": d["note"]}
+                elif ev == "error":
+                    out["error"] = d["message"]
+            out["text"] = "".join(parts).strip()
+        except Exception as e:                     # 문맥 조립 실패 등 — 숨기지 않고 화면에 알린다
+            log.exception("advisor auto %s", symbol)
+            out["error"] = f"의견을 만들지 못했습니다({type(e).__name__})"
+        out["ts"] = now_ms()
+        with self._plock:
+            self._pending.discard(symbol)          # 화면이 완료 소식을 받았을 때 '받는 중'이 남아 있지 않게
+        self.on_done(out)
+
+    def drain(self) -> None:
+        """대기열이 빌 때까지 기다린다(테스트용)."""
+        self._q.join()
+
+    def close(self) -> None:
+        if self._thread and self._thread.is_alive():
+            self._q.put(None)

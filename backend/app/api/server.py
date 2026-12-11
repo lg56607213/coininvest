@@ -5,6 +5,7 @@ GET /api/klines           캔들 차트: 확정봉 + 진행 중 봉 + 지표·OI
 GET /api/symbol/{symbol}/analysis  기법별 분석(이평·볼린저·RSI·MACD·매물대·채널·파동·매수세)과 통념상 해석
 GET /api/symbol/{symbol}/frames    같은 지표 기법을 봉 주기만 바꿔 적용한 표(투자기법 메뉴)
 GET/POST /api/advisor…             투자 건 논의(키 상태·등록, 종목별 대화, 질문 스트리밍) — app.live.advisor
+GET /api/advisor/latest · POST /api/advisor/auto · POST /api/advisor/{symbol}/review   자동 의견(알림·추적 등록 때)과 추적 카드 의견
 GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
 GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
 GET /api/conditions/fields  조건에 쓸 수 있는 항목·값 범위 / POST /api/conditions/preview 저장 전 찾아보기
@@ -13,7 +14,7 @@ GET|POST /api/watch       추적 목록·등록 / PATCH /api/watch/{symbol} 중�
 GET /api/push             푸시 알림 상태 / POST /api/push/subscribe · unsubscribe · test
 GET /manifest.webmanifest, /sw.js, /static/icons/…  홈 화면 아이콘 설치용(로그인 없이 열림)
 GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
-GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다)
+GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다) / advisor(자동 의견 도착)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
@@ -35,7 +36,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.api.auth import Auth, AuthMiddleware, client_ip, login_page, parse_form
 from app.live import conditions as user_conditions
-from app.live.advisor import AdvisorService, build_context
+from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
 from app.live.klines import KlineService
@@ -87,6 +88,11 @@ class AdvisorKey(BaseModel):
     key: str = Field(min_length=10, max_length=400)
 
 
+class AdvisorAutoIn(BaseModel):
+    enabled: bool | None = None
+    scope: str | None = Field(default=None, max_length=10)
+
+
 class AdvisorAsk(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
 
@@ -100,6 +106,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                advisor: AdvisorService | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.loop = asyncio.get_running_loop()
         if start_agent:
             await agent.start()
         try:
@@ -236,9 +243,49 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                              agent.events.recent(agent.live.advisor.events_recent, symbol), labels,
                              safe(lambda: coin_info.get(symbol), "코인 소개"), agent.live.advisor.desc_chars)
 
+    def advisor_done(msg: dict) -> None:
+        """자동 의견이 끝났을 때(대기열 스레드): 화면에 알리고, 설정이 켜져 있으면 휴대폰으로도 보낸다."""
+        loop = getattr(app.state, "loop", None)
+        if loop and loop.is_running():
+            loop.call_soon_threadsafe(agent._broadcast, "advisor", msg)      # asyncio.Queue 는 스레드에서 직접 못 넣는다
+        else:
+            agent._broadcast("advisor", msg)
+        sym, a = msg["symbol"], agent.live.advisor.auto
+        if msg["error"] or not msg["text"] or msg["kind"] == "review" or not (a.push and push.ready):
+            return
+        text = msg["text"] if len(msg["text"]) <= a.push_chars else msg["text"][:a.push_chars].rstrip() + "…"
+        push.send({"title": f"{sym.removesuffix('USDT')} · 에이전트 의견",
+                   "body": f"{msg['note'] + chr(10) if msg['note'] else ''}{text}\n(관측값에 대한 의견, 매매 권유 아님)",
+                   "url": f"/#/s/{sym}", "tag": f"{sym}:advisor"}, radar_only=sym not in agent.watch.items)
+
+    auto = AutoAdvisor(advisor, _advisor_context, advisor_done, lambda: agent.watch.items, labels)
+    agent.event_hooks.append(auto.on_events)
+    app.state.advisor_auto = auto
+
     @app.get("/api/advisor")
     async def advisor_status() -> dict:
         return advisor.status()
+
+    @app.get("/api/advisor/latest")
+    async def advisor_latest() -> dict:
+        """추적 중인 종목별 가장 최근 의견과, 지금 의견을 받는 중인 종목."""
+        return {"latest": advisor.latest(list(agent.watch.items)), "pending": auto.pending(), "auto": advisor.auto_status(),
+                "ready": advisor.status()["ready"]}
+
+    @app.post("/api/advisor/auto")
+    async def advisor_auto(body: AdvisorAutoIn) -> dict:
+        try:
+            return advisor.set_auto(body.enabled, body.scope)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.post("/api/advisor/{symbol}/review")
+    async def advisor_review(symbol: str) -> dict:
+        """추적 카드의 [의견 받기]: 대기열에 넣고 바로 돌아온다. 답은 SSE advisor 이벤트로 온다."""
+        sym = known(symbol)
+        if sym not in agent.watch.items:
+            raise HTTPException(404, f"추적 중이 아닌 종목: {sym}")
+        return auto.request(sym, "review")
 
     @app.post("/api/advisor/key")
     async def advisor_key(body: AdvisorKey) -> dict:
@@ -416,7 +463,10 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         d = body.model_dump()
         sym = d.pop("symbol").upper()
         try:
-            return await asyncio.to_thread(lambda: agent.add_watch(sym, **d))
+            view = await asyncio.to_thread(lambda: agent.add_watch(sym, **d))
+            # 등록 순간 이미 켜진 알림이 있었으면 그 의견이 먼저 대기열에 들어가 있다(같은 종목은 한 번만)
+            app.state.advisor_auto.request(sym, "add")
+            return view
         except KeyError as e:
             what = "없는 조건" if e.args and e.args[0] == body.cond and body.cond else "감시 대상이 아닌 종목"
             raise HTTPException(404, f"{what}: {e.args[0] if e.args else sym}") from None

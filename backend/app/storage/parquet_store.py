@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
 import duckdb
@@ -42,7 +43,8 @@ class ParquetStore:
             return 0
         p = self.path(dataset, symbol)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".parquet.tmp")
+        # 임시 파일은 프로세스·스레드마다 따로 둔다: 보충 작업(m5_backfill)과 에이전트가 같은 종목을 동시에 쓰면 서로의 임시 파일을 치워 실패했다
+        tmp = p.with_suffix(f".parquet.{os.getpid()}.{threading.get_ident()}.tmp")
         merged.write_parquet(tmp, compression=self.cfg.storage.parquet_compression)
         os.replace(tmp, p)
         return merged.height

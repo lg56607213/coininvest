@@ -91,6 +91,7 @@ class Agent:
         self.msgs_per_sec = 0.0
         self._dirty: set[str] = set()
         self.started_ms = 0
+        self._gap_filled_5m = False
         self.sync_info: dict[str, Any] = {"running": False, "last_start_ms": None, "last_end_ms": None,
                                           "last_error": None, "last_job_id": None, "fills_5m": 0,
                                           "stored_5m": 0, "universe_changes": 0}
@@ -557,6 +558,9 @@ class Agent:
         start = floor_to(self.started_ms, M5) + 2 * M5          # 가동 직후 첫 봉은 일부만 받았을 수 있음
         end = floor_to(now, M5) - M5                              # 마지막 확정봉 시작
         start = max(start, end - 3 * H1)
+        if not self._gap_filled_5m:                               # 가동 뒤 첫 번째만: 꺼져 있던 동안 빠진 봉도 메운다(5분봉 기준 조건이 읽는 범위)
+            self._gap_filled_5m = True
+            start = end - (self.cfg.user_conditions.m5_bars - 1) * M5
         if end < start:
             return 0
         want = set(range(start, end + 1, M5))

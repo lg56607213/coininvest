@@ -140,6 +140,11 @@ def test_backfill_fetches_only_the_older_missing_part(cfg):
     assert m5_backfill.backfill_symbol(p, store, SYM, 1, now) == 0 and len(p.calls) == 1          # 이미 있으면 다시 받지 않는다
     assert m5_backfill.backfill_symbol(p, store, SYM, 2, now) == 288 and p.calls[1] == (SYM, last - 576 * M5, last - 289 * M5)
     df = store.read("kline_5m", SYM)
+    hole = [last - 100 * M5, last - 99 * M5, last - 40 * M5]              # 중간에 빠진 봉(재시작 등)
+    df.filter(~pl.col("open_time").is_in(hole)).write_parquet(store.path("kline_5m", SYM))
+    assert m5_backfill.missing_spans(store, SYM, last - 576 * M5, last) == [(hole[0], hole[1]), (hole[2], hole[2])]
+    assert m5_backfill.backfill_symbol(p, store, SYM, 2, now) == 3 and p.calls[-2:] == [(SYM, hole[0], hole[1]), (SYM, hole[2], hole[2])]
+    df = store.read("kline_5m", SYM)
     assert df.height == 577 and df["open_time"].n_unique() == 577 and bool((df["open_time"].sort().diff().drop_nulls() == M5).all())
 
     class Boom(FakeProvider):

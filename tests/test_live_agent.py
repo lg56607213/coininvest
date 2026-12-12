@@ -313,10 +313,26 @@ def test_store_and_fill_5m_never_zero_fills(cfg):
             continue                                                     # 재연결로 놓친 봉
         ms.apply(kline("5", T0 + i * M5, 3.0, confirm=True), T0 + (i + 1) * M5)
     assert a._store_5m(ms.take_pending_5m()) == 9
+    a._gap_filled_5m = True                                              # 가동 뒤 첫 번째 넓은 보충은 아래 테스트에서 본다
     filled = a._fill_5m([SYM], now)
     df = a.store.read("kline_5m", SYM)
     assert filled == 1 and df.filter(pl.col("open_time") == T0 + 6 * M5)["turnover"][0] == 7.0
     assert df.height == 10 and df["turnover"].min() > 0                  # 0으로 채운 행 없음
+
+
+def test_first_fill_after_start_covers_downtime_gap(cfg):
+    """꺼져 있던 동안 빠진 5분봉을 가동 뒤 첫 보충에서 메운다(5분봉 기준 조건이 판단 불가로 남지 않게)."""
+    a = _agent(cfg)
+    a.started_ms = T0
+    now = T0 + H1 + 30_000
+    old = [T0 - i * M5 for i in range(40, 60)]                           # 재시작 전 저장분(그 뒤 40봉이 비어 있다)
+    a.store.upsert("kline_5m", SYM, a.provider.kline_interval(SYM, old[-1], old[0], "5", M5))
+    a.provider.calls.clear()
+    n = cfg.user_conditions.m5_bars
+    assert a._fill_5m([SYM], now) == n - 20
+    df = a.store.read("kline_5m", SYM).sort("open_time").tail(n)
+    assert df.height == n and bool((df["open_time"].diff().drop_nulls() == M5).all()) and df["open_time"][-1] == T0 + H1 - M5
+    assert a._fill_5m([SYM], now) == 0 and len(a.provider.calls) == 1    # 두 번째부터는 가동 이후 구간만 본다
 
 
 def test_ws_rest_check(cfg):

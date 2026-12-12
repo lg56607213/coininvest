@@ -227,6 +227,27 @@ class AdvisorCfg(BaseModel):
     auto: AdvisorAuto
 
 
+class AdviceCfg(BaseModel):
+    """AI투자조언(app.live.advice): 포지션별 점수·손절가·익절가·AI 추정 확률, 꺾임 감시."""
+    enabled: bool
+    model: str
+    effort: str
+    max_tokens: int
+    bars_5m: int
+    bars_1h: int
+    atr_len: int
+    swing_bars_5m: int
+    turn_min_atr: float
+    turn_vol_ratio: float
+    monitor_sec: float
+    facts_sec: float
+    auto_refresh: bool
+    auto_cooldown_min: float
+    auto_daily_max: int
+    note_chars: int
+    push_chars: int
+
+
 class CoinInfoCfg(BaseModel):
     coingecko_url: str
     coingecko_page: str
@@ -276,6 +297,7 @@ class LiveCfg(BaseModel):
     chart: ChartCfg
     analysis: AnalysisCfg
     advisor: AdvisorCfg
+    advice: AdviceCfg
     push: PushCfg
     coin_info: CoinInfoCfg
     watch: WatchCfg
@@ -322,6 +344,7 @@ class UserCondition(BaseModel):
     name: str = Field(min_length=1, max_length=30)
     desc: str = Field(default="", max_length=200)
     kind: Literal["surge", "gradual", "custom"]
+    interval: Literal["60", "5"] = "60"                                    # 항목을 계산하는 봉 주기. "5" = 5분봉 기준(직접 조합만)
     top: int = Field(ge=1, le=50)
     min_turnover_24h_usdt: float = Field(ge=0)
     chg_24h_min: float | None = None
@@ -351,6 +374,9 @@ class UserConditionsCfg(BaseModel):
     ta_flow_bars: int
     ta_scan_max: int
     ta_stale_hours: int
+    m5_bars: int
+    m5_stale_bars: int
+    m5_horizon_min: int
     history_dir: str
     history_ttl_hours: float
     blocks: list[CondBlock]

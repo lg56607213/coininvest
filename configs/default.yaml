@@ -199,6 +199,24 @@ live:
       review_question: "내 추적 건을 지금 점검해 줘. 매수가 대비 지금 위치, 알림 중인 항목, 기법끼리 엇갈리는 점, 내가 찾은 근거가 아직 유효한지와 지금 확인할 것을 6줄 안쪽으로."
       ta_question: "이 종목에 적용한 기법들과 주기별 대조를 종합해 분석 의견을 줘. 같은 쪽을 가리키는 기법과 엇갈리는 기법, 짧은 주기와 긴 주기가 다른 점, 이 자료로는 판단할 수 없는 것, 더 확인할 것을 8줄 안쪽으로."
       ta_ttl_min: 60            # 투자기법 메뉴: 이 시간 안에 받은 분석 의견이 있으면 코인을 다시 골라도 새로 부르지 않는다
+  advice:                       # AI투자조언(/api/advice). 2026-12-12 지시: 포지션별 점수·손절가·익절가·AI 추정 확률까지 적극 조언. 키는 advisor 와 같이 쓴다
+    enabled: true
+    model: "claude-fable-5-2"   # 사용자가 지목한 모델. 사용료를 줄이려면 "claude-opus-5-5"(절반 값)
+    effort: "high"              # low | medium | high — 생각 깊이와 비용
+    max_tokens: 24000           # 생각 + 답 합계 상한
+    bars_5m: 48                 # 모델에 넘기는 최근 확정 5분봉 수(4시간)
+    bars_1h: 48                 # 모델에 넘기는 최근 확정 1시간봉 수(2일)
+    atr_len: 14                 # 평균 변동폭(ATR) 봉 수
+    swing_bars_5m: 36           # 되밀림(꺾임)을 재는 최근 확정 5분봉 수(3시간)
+    turn_min_atr: 1.5           # 고점(숏은 저점)에서 5분 ATR의 이 배수 이상 되밀려야 '되밀림'으로 본다(그보다 작으면 고점 부근)
+    turn_vol_ratio: 1.2         # 되밀림 구간 봉당 거래대금 ÷ 진행 구간 봉당 거래대금이 이 이상이면 '거래 늘며 꺾임', 미만이면 '거래 줄며 눌림'
+    monitor_sec: 5              # 손절가·익절가 도달을 보는 간격
+    facts_sec: 60               # 5분봉으로 되밀림을 다시 재는 간격
+    auto_refresh: true          # 꺾임 조짐·손절가/익절가 도달 때 조언을 자동으로 다시 받는다(받을 때마다 사용료)
+    auto_cooldown_min: 30       # 같은 포지션 자동 재분석 최소 간격
+    auto_daily_max: 20          # 최근 24시간 자동 재분석 상한(직접 누른 [다시 분석]은 세지 않는다)
+    note_chars: 500             # 포지션 메모(내 생각) 글자 수 상한
+    push_chars: 200             # 휴대폰 알림에 싣는 글자 수
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"
     coingecko_page: "https://www.coingecko.com/ko/coins"
@@ -279,6 +297,9 @@ user_conditions:
   ta_flow_bars: 12              # "최근 흐름 구간"(등락·양봉 수·거래대금 추세) 길이
   ta_scan_max: 200              # 지표 항목이 든 조건은 실시간 항목을 통과한 종목 중 24시간 거래대금 상위 이만큼만 지표를 계산
   ta_stale_hours: 3             # 마지막 확정봉이 이보다 오래됐으면 지표 = 판단 불가
+  m5_bars: 520                  # 5분봉 기준 조건(interval "5")을 계산할 때 읽는 확정 5분봉 수(지표 준비 200 + 24시간 288 + 여유)
+  m5_stale_bars: 2              # 마지막 확정 5분봉이 이 개수보다 더 밀렸으면 판단 불가
+  m5_horizon_min: 60            # 5분봉 기준 조건의 과거 실측에서 결과를 볼 시간(성립한 봉 종가 → N분 뒤 종가)
   history_dir: "derived/cond_history"   # 조건별 과거 실측(app.research.cond_history) 결과 파일. storage.data_dir 아래
   history_ttl_hours: 24         # 이보다 오래된 결과는 화면을 열 때 다시 계산한다
   blocks:                       # 조건 편집기의 '자주 쓰는 조각'(눌러서 넣는 기본값. 넣은 뒤 화면에서 고친다)

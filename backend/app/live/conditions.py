@@ -141,7 +141,41 @@ TA_FIELDS: dict[str, tuple[str, str, float, float]] = {
     "flow_turnover_ratio": ("거래대금 추세 (뒤 절반 ÷ 앞 절반)", "배", 0, 10000),
 }
 FIELDS |= TA_FIELDS
-Ta = Callable[[str], "dict | None"]
+Ta = Callable[..., "dict | None"]          # ta(symbol) = 1시간봉 지표, ta(symbol, "5") = 5분봉 기준 항목
+
+# 5분봉 기준 조건(interval="5")의 항목: 모두 확정 5분봉으로 계산한다(app.research.m5). 펀딩비만 실시간 값.
+M5_FIELDS: dict[str, tuple[str, str, float, float]] = {
+    "chg_5m": ("5분 등락 (확정 5분봉)", "%", -100, 1000),
+    "chg_15m": ("15분 등락", "%", -100, 1000),
+    "chg_1h": ("1시간 등락", "%", -100, 1000),
+    "chg_4h": ("4시간 등락", "%", -100, 1000),
+    "chg_24h": ("24시간 등락", "%", -100, 10000),
+    "turnover_24h": ("24시간 거래대금", "USDT", 0, 1e13),
+    "rvol_5m_recent": ("5분 거래대금 ÷ 최근 24시간 5분봉 중앙값", "배", 0, 10000),
+    "rvol_1h_recent": ("1시간 거래대금 ÷ 최근 24시간 평소", "배", 0, 10000),
+    "funding_pct": ("펀딩비", "%", -5, 5),
+    "rsi": ("RSI (5분봉)", "", 0, 100),
+    "bb_pctb": ("볼린저 위치 %b (0=하단 · 1=상단)", "", -5, 5),
+    "bb_width_pct": ("볼린저 밴드 폭", "%", 0, 1000),
+    "ma_fast_gap_pct": ("종가가 단기 이평보다", "%", -100, 1000),
+    "ma_slow_gap_pct": ("종가가 중기 이평보다", "%", -100, 1000),
+    "ma_long_gap_pct": ("종가가 장기 이평보다", "%", -100, 1000),
+    "ma_align": ("이평 배열 (정배열 1 · 역배열 -1 · 그 외 0)", "", -1, 1),
+    "macd_hist_pct": ("MACD 막대 (종가 대비)", "%", -100, 100),
+    "high_gap_pct": ("직전 24시간 최고가 대비 종가 (0 이상 = 돌파)", "%", -100, 1000),
+    "low_gap_pct": ("직전 24시간 최저가 대비 종가 (0 이하 = 이탈)", "%", -100, 10000),
+    "flow_rise_pct": ("최근 1시간 흐름 등락", "%", -100, 1000),
+    "flow_up_bars": ("최근 1시간 양봉 수 (5분봉 12개 중)", "개", 0, 12),
+    "flow_turnover_ratio": ("거래대금 추세 (뒤 30분 ÷ 앞 30분)", "배", 0, 10000),
+}
+
+
+def is_m5(c: UserCondition) -> bool:
+    return c.interval == "5"
+
+
+def fields_of(c: UserCondition) -> dict[str, tuple[str, str, float, float]]:
+    return M5_FIELDS if is_m5(c) else FIELDS
 
 
 def ta_values(bars, t, flow_bars: int) -> dict:
@@ -192,6 +226,8 @@ def ta_values(bars, t, flow_bars: int) -> dict:
 
 
 def needs_ta(c: UserCondition) -> bool:
+    if is_m5(c):
+        return True
     return c.kind == "custom" and any(k in TA_FIELDS for k in [r.field for r in c.rules] + [c.rank_by])
 
 
@@ -208,7 +244,7 @@ GRADUAL_PARAMS: dict[str, tuple[str, float, float]] = {
     "chg_1h_min": ("1시간 등락 최소 %", -100, 1000),
     "rvol_recent_max": ("1시간 거래대금 ÷ 최근 24시간 최대 배", 0, 10000),
 }
-METRIC_LABELS = {k: v[0] for k, v in FIELDS.items()} | {
+METRIC_LABELS = {k: v[0] for k, v in M5_FIELDS.items()} | {k: v[0] for k, v in FIELDS.items()} | {
     "funding": "펀딩비(비율)", "funding_high": "펀딩 과열선(비율)", "rise_pct": "기간 상승폭 %", "max_bar_pct": "한 봉 최대 상승 %",
     "up_bars": "양봉 수", "higher_low": "저점 높아짐", "turnover_ratio": "뒤 절반 ÷ 앞 절반 거래대금",
     "oi_pct": "기간 미결제약정 변화 %", "oi_up_hours": "미결제약정 늘어난 시간", "ok": "조건 충족"}
@@ -261,6 +297,27 @@ MEANING: dict[str, dict[str, str]] = {
     "flow_up_bars": {"what": "최근 흐름 구간에서 양봉(종가가 시가보다 높은 봉)의 개수입니다.", "why": "고르게 올랐는지 봅니다."},
     "flow_turnover_ratio": {"what": "최근 흐름 구간의 뒤 절반 거래대금을 앞 절반과 견준 배수입니다.", "why": "거래가 늘면서 움직였는지 봅니다."},
 }
+# 5분봉 기준 조건에서 뜻이 달라지는 항목
+M5_MEANING: dict[str, dict[str, str]] = {
+    "chg_5m": {"what": "방금 마감한 5분봉의 종가를 그 앞 5분봉 종가와 견준 등락입니다.", "why": "바로 직전 5분에 얼마나 세게 움직였는지 봅니다."},
+    "chg_15m": {"what": "15분 전(5분봉 3개 전) 종가와 견준 등락입니다.", "why": "직전 5분의 움직임이 한 봉짜리인지, 15분째 이어진 흐름인지 가릅니다."},
+    "chg_1h": {"what": "1시간 전(5분봉 12개 전) 종가와 견준 등락입니다.", "why": "최근 1시간의 방향입니다."},
+    "chg_4h": {"what": "4시간 전(5분봉 48개 전) 종가와 견준 등락입니다.", "why": "지금 움직임이 이미 몇 시간째 이어진 추세 위에 있는지, 조용하던 자리에서 나온 것인지 봅니다."},
+    "turnover_24h": {"what": "최근 24시간(5분봉 288개) 동안 거래된 금액(USDT)입니다.", "why": "거래가 적은 종목은 작은 주문에도 가격이 크게 흔들려 처음부터 뺍니다."},
+    "rvol_5m_recent": {"what": "방금 마감한 5분봉 거래대금이 직전 24시간 5분봉 중앙값의 몇 배인지입니다.", "why": "바로 지금 거래가 몰렸는지 봅니다."},
+    "rvol_1h_recent": {"what": "최근 1시간(5분봉 12개) 거래대금이 그 전 24시간 평소 1시간의 몇 배인지입니다.", "why": "최근 1시간에 거래가 평소보다 얼마나 터졌는지 봅니다."},
+    "rsi": {"what": "5분봉 14개로 계산한 RSI입니다. 오른 폭과 내린 폭을 견줘 0~100으로 나타내며 통념상 70 위는 과매수, 30 아래는 과매도라 부릅니다.",
+            "why": "짧은 시간 안에 과하게 오르거나 내렸는지 봅니다."},
+    "ma_fast_gap_pct": {"what": "종가가 5분봉 20개 평균(1시간 40분 평균)보다 몇 % 위·아래인지입니다.", "why": "짧은 평균에서 얼마나 벌어졌는지 봅니다. 크게 벌어지면 통념상 평균 쪽으로 되돌아오려는 힘이 생깁니다."},
+    "ma_slow_gap_pct": {"what": "종가가 5분봉 50개 평균(약 4시간 평균)보다 몇 % 위·아래인지입니다.", "why": "몇 시간 흐름보다 위에 있는지 봅니다."},
+    "ma_long_gap_pct": {"what": "종가가 5분봉 200개 평균(약 17시간 평균)보다 몇 % 위·아래인지입니다.", "why": "하루 가까운 흐름보다 위에 있는지 봅니다."},
+    "high_gap_pct": {"what": "종가가 직전 24시간 최고가보다 몇 % 위·아래인지입니다. 0 이상이면 최고가를 넘은 것입니다.", "why": "하루 고점을 넘어섰는지 봅니다."},
+    "low_gap_pct": {"what": "종가가 직전 24시간 최저가보다 몇 % 위·아래인지입니다. 0에 가까우면 하루 저점 부근, 0 이하면 저점을 깬 것입니다.",
+                    "why": "하루 저점 근처까지 밀린 자리인지 봅니다."},
+    "flow_rise_pct": {"what": "최근 1시간(5분봉 12개)의 첫 봉 시가에서 마지막 봉 종가까지의 등락입니다.", "why": "최근 1시간의 방향과 크기를 봅니다."},
+    "flow_up_bars": {"what": "최근 1시간(5분봉 12개) 가운데 양봉(종가가 시가보다 높은 봉)의 개수입니다.", "why": "고르게 올랐는지 봅니다."},
+    "flow_turnover_ratio": {"what": "최근 1시간 가운데 뒤 30분 거래대금을 앞 30분과 견준 배수입니다.", "why": "거래가 늘면서 움직였는지 봅니다."},
+}
 KIND_STORY = {
     "surge": "지금 막 강하게 오르는 종목을 찾습니다. 5분과 1시간 모두 오르는 중이고, 미결제약정이 함께 늘어 새 돈이 들어오며 오르는 모습이며, "
              "펀딩비가 과열선 아래라 매수 쏠림이 아직 지나치지 않은 종목입니다. 순위는 상승폭·거래대금 배수·미결제약정 증가가 함께 큰 순서입니다.",
@@ -273,6 +330,11 @@ KIND_STORY = {
 
 def explain(c: UserCondition) -> dict:
     """조건이 무엇을 찾는지와, 조건에 쓰인 항목별 뜻."""
+    if is_m5(c):
+        keys = list(dict.fromkeys(["turnover_24h"] + [r.field for r in c.rules]))
+        return {"story": "5분봉이 마감될 때마다 아래 항목을 모두 동시에 만족하는 종목을 찾습니다. 모든 값은 확정된 5분봉으로 계산하고(펀딩비만 실시간), "
+                         "하나라도 벗어나거나 값이 없는 종목은 빠집니다.",
+                "meaning": {k: (M5_MEANING.get(k) or MEANING[k]) for k in keys if k in M5_MEANING or k in MEANING}}
     if c.kind == "custom":
         keys = ["turnover_24h"] + [r.field for r in c.rules]
     elif c.kind == "surge":
@@ -283,7 +345,9 @@ def explain(c: UserCondition) -> dict:
     return {"story": KIND_STORY[c.kind], "meaning": {k: MEANING[k] for k in dict.fromkeys(keys) if k in MEANING}}
 
 
-def field_value(x: dict, key: str, ta: dict | None = None) -> float | None:
+def field_value(x: dict, key: str, ta: dict | None = None, m5: bool = False) -> float | None:
+    if m5 and key != "funding_pct":            # 5분봉 기준 조건: 펀딩비만 실시간 값, 나머지는 확정 5분봉
+        return (ta or {}).get(key)
     if key in TA_FIELDS:
         return (ta or {}).get(key)
     if key == "funding_pct":
@@ -302,16 +366,19 @@ def _cmp(v: float, op: str, value: float) -> bool:
 
 def validate(c: UserCondition) -> UserCondition:
     """모르는 항목·범위 밖 값·빈 조건을 거절한다(ValueError). 화면에서 온 조건은 반드시 이 함수를 거친다."""
+    if is_m5(c) and c.kind != "custom":
+        raise ValueError("5분봉 기준은 직접 조합 조건에서만 쓸 수 있습니다")
     if c.kind == "custom":
+        fields = fields_of(c)
         if not c.rules:
             raise ValueError("조건 항목을 하나 이상 넣으세요")
         for r in c.rules:
-            if r.field not in FIELDS:
-                raise ValueError(f"모르는 항목: {r.field}")
-            name, _, lo, hi = FIELDS[r.field]
+            if r.field not in fields:
+                raise ValueError(f"{'5분봉 기준에서 쓸 수 없는' if r.field in FIELDS else '모르는'} 항목: {r.field}")
+            name, _, lo, hi = fields[r.field]
             if not (math.isfinite(r.value) and lo <= r.value <= hi):
                 raise ValueError(f"{name} 값은 {lo:g} ~ {hi:g} 사이여야 합니다")
-        if c.rank_by is not None and c.rank_by not in FIELDS:
+        if c.rank_by is not None and c.rank_by not in fields:
             raise ValueError(f"모르는 순위 기준: {c.rank_by}")
     elif c.kind == "gradual":
         for k, (name, lo, hi) in GRADUAL_PARAMS.items():
@@ -325,14 +392,15 @@ def validate(c: UserCondition) -> UserCondition:
     return c
 
 
-def rule_label(r) -> str:
-    return f"{FIELDS[r.field][0]} {'≥' if r.op == '>=' else '≤'} {r.value:g}{FIELDS[r.field][1]}"
+def rule_label(r, fields: dict | None = None) -> str:
+    f = (fields or FIELDS)[r.field]
+    return f"{f[0]} {'≥' if r.op == '>=' else '≤'} {r.value:g}{f[1]}"
 
 
 def describe(c: UserCondition) -> str:
     """조건을 한 줄로 풀어 쓴다(이름 옆 설명이 비었을 때 쓴다)."""
     if c.kind == "custom":
-        return " · ".join(rule_label(r) for r in c.rules)
+        return ("5분봉 기준 — " if is_m5(c) else "") + " · ".join(rule_label(r, fields_of(c)) for r in c.rules)
     if c.kind == "gradual":
         return (f"점진 매수세 — {c.bars}시간 동안 {c.rise_min_pct:g}~{c.rise_max_pct:g}% 상승, 양봉 {c.min_up_bars}개 이상, "
                 f"미결제약정 {c.min_oi_up_hours}시간 이상 증가, 한 봉 {c.max_bar_pct:g}% 미만")
@@ -344,10 +412,12 @@ def custom_scan(rows: list[dict], c: UserCondition, ta: Ta | None = None, ta_max
 
     지표 항목(TA_FIELDS)이 있으면 실시간 항목을 통과한 종목 중 24시간 거래대금 상위 ta_max 개만 지표를 계산한다."""
     rank = c.rank_by or c.rules[0].field
-    live = [r for r in c.rules if r.field not in TA_FIELDS]
-    tech = [r for r in c.rules if r.field in TA_FIELDS]
+    m5 = is_m5(c)
+    is_live = (lambda k: k == "funding_pct") if m5 else (lambda k: k not in TA_FIELDS)
+    live = [r for r in c.rules if is_live(r.field)]
+    tech = [r for r in c.rules if not is_live(r.field)]
     keys = list(dict.fromkeys([r.field for r in c.rules] + [rank]))
-    use_ta = any(k in TA_FIELDS for k in keys)
+    use_ta = any(not is_live(k) for k in keys)
     cands = []
     for x in rows:
         if not _usable(x, c):
@@ -362,10 +432,10 @@ def custom_scan(rows: list[dict], c: UserCondition, ta: Ta | None = None, ta_max
         cands = sorted(cands, key=lambda x: -x["turnover_24h"])[:ta_max]
     out = []
     for x in cands:
-        tv = ta(x["symbol"]) if use_ta else None
+        tv = (ta(x["symbol"], "5") if m5 else ta(x["symbol"])) if use_ta else None
         if use_ta and tv is None:
             continue
-        vals = {k: field_value(x, k, tv) for k in keys}
+        vals = {k: field_value(x, k, tv, m5) for k in keys}
         if any(v is None for v in vals.values()) or not all(_cmp(vals[r.field], r.op, r.value) for r in tech):
             continue
         out.append({"symbol": x["symbol"], "price": x["price"], "rank_key": round(vals[rank], 4),
@@ -389,13 +459,14 @@ def check(c: UserCondition, row: dict | None, fetch: Fetch | None = None, ta: Ta
     def it(label: str, ok: bool | None, detail: str, key: str = "") -> None:
         items.append({"label": label, "ok": ok, "detail": detail, "key": key})
 
-    tv = ta(row["symbol"]) if ta and needs_ta(c) else None
+    m5, fields = is_m5(c), fields_of(c)
+    tv = (ta(row["symbol"], "5") if m5 else ta(row["symbol"])) if ta and needs_ta(c) else None
 
     def num(key: str) -> float | None:
-        return field_value(row, key, tv)
+        return field_value(row, key, tv, m5)
 
     def rule(key: str, op: str, value: float, label: str | None = None) -> None:
-        v, (name, unit, _, _) = num(key), FIELDS[key]
+        v, (name, unit, _, _) = num(key), fields[key]
         sym = "≥" if op == ">=" else "≤"
         u = f" {unit}" if len(unit) > 1 else unit
         it(label or name, None if v is None else _cmp(v, op, value),
@@ -412,7 +483,7 @@ def check(c: UserCondition, row: dict | None, fetch: Fetch | None = None, ta: Ta
             it(name, None if v is None else v > 0, "-" if v is None else f"{v:+.2f}%", key)
     elif c.kind == "custom":
         for r in c.rules:
-            rule(r.field, r.op, r.value, rule_label(r))
+            rule(r.field, r.op, r.value, rule_label(r, fields))
     else:
         rule("chg_24h", ">=", c.chg_24h_min, "24시간 등락 하한")
         rule("chg_24h", "<=", c.chg_24h_max, "24시간 등락 상한")
@@ -494,7 +565,7 @@ class ConditionStore:
 
     def update(self, cid: str, spec: dict) -> UserCondition:
         old = self.get(cid, include_hidden=False)
-        c = validate(UserCondition.model_validate(old.model_dump() | spec | {"id": cid, "kind": old.kind}))
+        c = validate(UserCondition.model_validate(old.model_dump() | spec | {"id": cid, "kind": old.kind, "interval": old.interval}))
         self._put(c, now_ms(), insert=False)
         return c
 
@@ -607,22 +678,32 @@ def make_fetch(provider, c: UserCondition) -> Fetch:
     return fetch
 
 
-def store_ta(cfg: AppConfig, extra_bars: Callable[[str], list[tuple]] | None = None, now: Callable[[], int] = now_ms) -> Ta:
-    """저장된 확정 1시간봉(+ extra_bars: 아직 저장 전인 WS 확정봉)으로 지표 항목을 계산하는 함수를 만든다.
-    봉이 없거나 마지막 확정봉이 오래됐으면 None(판단 불가)."""
+def store_ta(cfg: AppConfig, extra_bars: Callable[[str], list[tuple]] | None = None, now: Callable[[], int] = now_ms,
+             extra_bars_5m: Callable[[str], list[tuple]] | None = None) -> Ta:
+    """저장된 확정봉(+ extra_bars: 아직 저장 전인 WS 확정봉)으로 지표 항목을 계산하는 함수를 만든다.
+    ta(sym) = 1시간봉 지표, ta(sym, "5") = 5분봉 기준 항목. 봉이 없거나 마지막 확정봉이 오래됐으면 None(판단 불가)."""
     import polars as pl
 
+    from app.research import m5
     from app.storage.parquet_store import ParquetStore
     store, u = ParquetStore(cfg), cfg.user_conditions
     cols = ["open_time", "open", "high", "low", "close", "turnover"]
 
-    def ta(sym: str) -> dict | None:
-        df = store.read("kline", sym)
-        df = None if df is None else df.select(cols).sort("open_time").tail(u.ta_bars)
-        more = extra_bars(sym) if extra_bars else []
+    def bars(dataset: str, sym: str, n: int, more: list[tuple]):
+        df = store.read(dataset, sym)
+        df = None if df is None else df.select(cols).sort("open_time").tail(n)
         if more:
             add = pl.DataFrame(more, schema=cols, orient="row")
             df = add if df is None else pl.concat([df, add.cast(df.schema)]).unique("open_time", keep="first").sort("open_time")
+        return df
+
+    def ta(sym: str, interval: str = "60") -> dict | None:
+        if interval == "5":
+            df = bars("kline_5m", sym, u.m5_bars, extra_bars_5m(sym) if extra_bars_5m else [])
+            if df is None or df.height == 0 or now() - df["open_time"][-1] > (u.m5_stale_bars + 1) * m5.M5:
+                return None
+            return m5.last_values(df.tail(u.m5_bars), cfg.research.ta)
+        df = bars("kline", sym, u.ta_bars, extra_bars(sym) if extra_bars else [])
         if df is None or df.height == 0 or now() - df["open_time"][-1] > (u.ta_stale_hours + 1) * H1:
             return None
         return ta_values(df, cfg.research.ta, u.ta_flow_bars)

@@ -34,7 +34,7 @@ function probHtml(cid, sym) {
   const a = d.all, b = d.baseline;
   return `<div class="prob"><span class="pbig up">상승확률 ${pr.up_pct}%</span><span class="pbig down">하락확률 ${pr.down_pct}%</span>${split(pr.up_pct, pr.down_pct)}
       ${pr.thin ? '<span class="tag warn">표본 부족</span>' : ""}</div>
-    <p>과거 ${day(d.span_ms[0])} ~ ${day(d.span_ms[1])} 동안 이 조건이 새로 성립한 뒤 ${d.horizon_h}시간을 센 실측입니다.
+    <p>과거 ${day(d.span_ms[0])} ~ ${day(d.span_ms[1])} 동안 이 조건이 새로 성립한 뒤 ${d.horizon_text || d.horizon_h + "시간"}을 센 실측입니다.
       ${pr.n_sym ? `${base(sym)}에서는 <b>${pr.n_sym}번</b> 성립했고 그 뒤 오른 것이 ${pr.up_sym}번, 내린 것이 ${pr.down_sym}번이었습니다.`
         : `${base(sym)}에서는 이 기간에 성립한 적이 없습니다.`}
       전체 종목에서는 <b>${a.n.toLocaleString("en-US")}번</b> 중 오름 ${a.up_pct}% · 내림 ${a.down_pct}%였습니다.
@@ -53,7 +53,7 @@ function histHtml(cid) {
   if (!a.n) return `<div class="hist">${head}<span class="dim">이 기간에 조건이 성립한 사례가 없습니다(표본 0). 비율을 낼 수 없습니다.</span></div>`;
   const diff = a.up_pct - b.up_pct;
   return `<div class="hist">${head}
-    <p>이 조건이 새로 성립한 <b>${a.n.toLocaleString("en-US")}번</b>(종목 ${a.n_symbols}개) 뒤 ${d.horizon_h}시간 동안 실제로:</p>
+    <p>이 조건이 새로 성립한 <b>${a.n.toLocaleString("en-US")}번</b>(종목 ${a.n_symbols}개) 뒤 ${d.horizon_text || d.horizon_h + "시간"} 동안 실제로:</p>
     <div class="prob"><span class="pbig up">오름 ${a.up_pct}%</span><span class="pbig down">내림 ${a.down_pct}%</span>${split(a.up_pct, a.down_pct)}</div>
     <p>평균 ${a.mean_pct > 0 ? "+" : ""}${a.mean_pct}% · 중앙값 ${a.median_pct > 0 ? "+" : ""}${a.median_pct}% · +${d.big_move_pct}% 이상 오른 경우 ${a.big_up_pct}% · -${d.big_move_pct}% 이하로 내린 경우 ${a.big_down_pct}%</p>
     <p>견줄 기준: 조건 없이 아무 때나 봤을 때 오름 ${pp(b.up_pct)} · 내림 ${pp(b.down_pct)}.
@@ -99,7 +99,7 @@ function resultHtml(r, cid) {
 
 function renderList() {
   $("condList").innerHTML = list.map((c) => `<div class="card"><div class="condcard">
-      <span class="nm">${esc(c.name)}</span><span class="ds">${esc(c.desc)}<br><span class="dim">${KIND[c.kind]} · 상위 ${c.top}개 · 24시간 거래대금 ${Number(c.min_turnover_24h_usdt).toLocaleString("en-US")} USDT 이상${c.desc === c.summary ? "" : ` · ${esc(c.summary)}`}</span></span>
+      <span class="nm">${esc(c.name)}</span><span class="ds">${esc(c.desc)}<br><span class="dim">${KIND[c.kind]}${c.interval === "5" ? " · 5분봉 기준" : ""} · 상위 ${c.top}개 · 24시간 거래대금 ${Number(c.min_turnover_24h_usdt).toLocaleString("en-US")} USDT 이상${c.desc === c.summary ? "" : ` · ${esc(c.summary)}`}</span></span>
       <button class="primary" data-run="${esc(c.id)}">지금 실행</button><button data-edit="${esc(c.id)}">고치기</button><button data-hide="${esc(c.id)}">숨기기</button></div>
       ${explainHtml(c)}<div class="result" id="res-${esc(c.id)}"></div></div>`).join("") || '<div class="empty">저장된 조건이 없습니다. [+ 새 조건 만들기]로 추가하세요.</div>';
 }
@@ -121,9 +121,12 @@ async function run(id, btn) {
 }
 
 // ---- 편집기 ----------------------------------------------------------------
-const fieldOf = (k) => F.fields.find((f) => f.key === k) || F.fields[0];
+const is5 = () => E?.spec?.interval === "5";
+const fieldList = () => is5() ? F.fields_5m : F.fields;
+const fieldOf = (k) => fieldList().find((f) => f.key === k) || fieldList()[0];
 function fieldOpts(sel) {
   const opt = (f) => `<option value="${f.key}" ${f.key === sel ? "selected" : ""}>${esc(f.name)}</option>`, ta = new Set(F.ta_keys);
+  if (is5()) return `<optgroup label="5분봉 기준 (확정 5분봉 · 펀딩비만 실시간)">${F.fields_5m.map(opt).join("")}</optgroup>`;
   return `<optgroup label="실시간 (가격·거래대금·미결제약정·펀딩)">${F.fields.filter((f) => !ta.has(f.key)).map(opt).join("")}</optgroup>
     <optgroup label="지표 (확정 1시간봉)">${F.fields.filter((f) => ta.has(f.key)).map(opt).join("")}</optgroup>`;
 }
@@ -133,9 +136,10 @@ function ruleRow(r) {
     <select class="o"><option value=">=" ${r.op === ">=" ? "selected" : ""}>이상</option><option value="<=" ${r.op === "<=" ? "selected" : ""}>이하</option></select>
     <button data-rm title="이 항목 빼기">빼기</button></div>`;
 }
-function newSpec(kind) {
-  const s = { kind, name: "", desc: "", top: 5, min_turnover_24h_usdt: 1000000 };
-  if (kind === "custom") Object.assign(s, { rules: [{ field: "chg_1h", op: ">=", value: 2 }, { field: "oi_chg_1h", op: ">=", value: 1 }], rank_by: "chg_1h", rank_desc: true });
+function newSpec(kind, interval = "60") {
+  const s = { kind, interval, name: "", desc: "", top: 5, min_turnover_24h_usdt: interval === "5" ? 10000000 : 1000000 };
+  if (kind === "custom" && interval === "5") Object.assign(s, { rules: [{ field: "chg_15m", op: ">=", value: 1 }, { field: "rvol_1h_recent", op: ">=", value: 2 }], rank_by: "chg_15m", rank_desc: true });
+  else if (kind === "custom") Object.assign(s, { rules: [{ field: "chg_1h", op: ">=", value: 2 }, { field: "oi_chg_1h", op: ">=", value: 1 }], rank_by: "chg_1h", rank_desc: true });
   else for (const g of F.gradual) s[g.key] = g.default;
   return s;
 }
@@ -144,8 +148,8 @@ function drawEditor() {
   const s = E.spec, isNew = !E.id, box = $("condEditor");
   const body = s.kind === "custom" ? `<div class="edsec"><h5>찾을 조건 — 아래 항목을 모두 만족하는 종목</h5><div id="edRules">${s.rules.map(ruleRow).join("")}</div>
         <button id="edAddRule">+ 항목 추가</button>
-        <div class="blocks"><span class="dim">자주 쓰는 조각 넣기:</span>${F.blocks.map((b, i) => `<button data-block="${i}" title="${esc(b.rules.map((r) => `${fieldOf(r.field).name} ${r.op === ">=" ? "≥" : "≤"} ${r.value}`).join(", "))}">+ ${esc(b.name)}</button>`).join("")}</div>
-        <p class="dim" style="margin:0;flex-basis:100%">${esc(F.ta_note)} 값이 없는 종목은 판단 불가로 빠집니다(0으로 채우지 않음).</p></div>
+        <div class="blocks" ${is5() ? "hidden" : ""}><span class="dim">자주 쓰는 조각 넣기:</span>${F.blocks.map((b, i) => `<button data-block="${i}" title="${esc(b.rules.map((r) => `${fieldOf(r.field).name} ${r.op === ">=" ? "≥" : "≤"} ${r.value}`).join(", "))}">+ ${esc(b.name)}</button>`).join("")}</div>
+        <p class="dim" style="margin:0;flex-basis:100%">${esc(is5() ? F.note_5m : F.ta_note)} 값이 없는 종목은 판단 불가로 빠집니다(0으로 채우지 않음).</p></div>
       <div class="edsec"><h5>순위</h5><label>이 값이 <select id="edRank">${fieldOpts(s.rank_by || s.rules[0]?.field)}</select></label>
         <select id="edDir"><option value="1" ${s.rank_desc !== false ? "selected" : ""}>큰 순서</option><option value="0" ${s.rank_desc === false ? "selected" : ""}>작은 순서</option></select></div>`
     : s.kind === "gradual" ? `<div class="edsec"><h5>점진 매수세 — 계단식으로 오르고 미결제약정이 꾸준히 느는 종목 (값을 바꿔 보세요)</h5>
@@ -155,6 +159,10 @@ function drawEditor() {
   box.innerHTML = `<div class="edhead"><b>${isNew ? `새 조건 — 추가하면 "${esc(F.next.name)}"으로 저장됩니다` : `${esc(s.name)} 고치기`}</b><button id="edClose">닫기</button></div>
     ${isNew ? `<div class="edsec"><label class="chk"><input type="radio" name="edKind" value="custom" ${s.kind === "custom" ? "checked" : ""}> 직접 조합 (항목 · 값 · 이상/이하)</label>
       <label class="chk"><input type="radio" name="edKind" value="gradual" ${s.kind === "gradual" ? "checked" : ""}> 점진 매수세 방식 (사용자조건2의 값을 바꿔서)</label></div>` : ""}
+    ${isNew && s.kind === "custom" ? `<div class="edsec"><h5>봉 주기</h5>
+      <label class="chk"><input type="radio" name="edIv" value="60" ${!is5() ? "checked" : ""}> 1시간봉 기준 (과거 실측은 24시간 뒤)</label>
+      <label class="chk"><input type="radio" name="edIv" value="5" ${is5() ? "checked" : ""}> 5분봉 기준 — 단기 (과거 실측은 1시간 뒤)</label></div>`
+      : s.kind === "custom" ? `<div class="edsec"><span class="dim">${is5() ? "5분봉 기준 조건" : "1시간봉 기준 조건"} (주기는 만든 뒤에는 바꿀 수 없습니다)</span></div>` : ""}
     ${body}
     <div class="edsec"><h5>공통</h5><label>보여 줄 종목 수 <input id="edTop" inputmode="numeric" value="${s.top}" style="width:60px"></label>
       <label>24시간 거래대금 최소 <input id="edTurn" inputmode="numeric" value="${s.min_turnover_24h_usdt}" style="width:120px"> USDT</label></div>
@@ -168,7 +176,7 @@ function drawEditor() {
 
 function readForm() {
   const s = E.spec, num = (v, name) => { const x = parseFloat(String(v).replace(/,/g, "")); if (!Number.isFinite(x)) throw new Error(`${name} 값을 숫자로 넣으세요`); return x; };
-  const out = { kind: s.kind, name: $("edName").value.trim(), desc: $("edDesc").value.trim(),
+  const out = { kind: s.kind, interval: s.interval || "60", name: $("edName").value.trim(), desc: $("edDesc").value.trim(),
     top: Math.round(num($("edTop").value, "보여 줄 종목 수")), min_turnover_24h_usdt: num($("edTurn").value, "24시간 거래대금 최소") };
   if (s.kind === "custom") {
     out.rules = [...$("edRules").querySelectorAll("[data-rule]")].map((r) => { const f = r.querySelector(".f").value;
@@ -221,7 +229,7 @@ export function init() {
   $("condEditor").addEventListener("click", (e) => {
     const id = e.target.id;
     if (id === "edClose") { E = null; $("condEditor").hidden = true; }
-    else if (id === "edAddRule") { keep(); E.spec.rules.push({ field: "rvol_1h_recent", op: ">=", value: 2 }); previewed = false; drawEditor(); }
+    else if (id === "edAddRule") { keep(); E.spec.rules.push({ field: is5() ? "chg_5m" : "rvol_1h_recent", op: ">=", value: 2 }); previewed = false; drawEditor(); }
     else if (e.target.dataset.block !== undefined) { keep(); const have = new Set(E.spec.rules.map((r) => r.field + r.op));
       for (const r of F.blocks[+e.target.dataset.block].rules) if (!have.has(r.field + r.op)) E.spec.rules.push({ ...r });
       previewed = false; drawEditor(); }
@@ -232,6 +240,8 @@ export function init() {
     else { const s = e.target.closest("tr, .pickHead")?.dataset.s; if (s) openSymbol(s); }
   });
   $("condEditor").addEventListener("change", (e) => {
+    if (e.target.name === "edIv") { const keepName = { name: $("edName").value, desc: $("edDesc").value };
+      E.spec = Object.assign(newSpec("custom", e.target.value), keepName); previewed = false; return drawEditor(); }
     if (e.target.name === "edKind") { const keepName = { name: $("edName").value, desc: $("edDesc").value };
       E.spec = Object.assign(newSpec(e.target.value), keepName); previewed = false; return drawEditor(); }
     if (e.target.classList.contains("f")) e.target.closest("[data-rule]").querySelector(".unit").textContent = fieldOf(e.target.value).unit;

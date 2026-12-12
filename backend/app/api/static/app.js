@@ -6,10 +6,11 @@ import * as radar from "./menu-radar.js";
 import * as ta from "./menu-ta.js";
 import * as conditions from "./menu-conditions.js";
 import * as trades from "./menu-trades.js";
+import * as advice from "./menu-advice.js";
 import * as detail from "./detail.js";
 import * as push from "./push.js";
 
-const VIEWS = { home, radar, ta, conditions, trades };
+const VIEWS = { home, radar, ta, conditions, trades, advice };
 let current = null, lastTab = "#/home", ready = false;
 
 function route() {
@@ -68,6 +69,7 @@ function connect() {
   es.addEventListener("rows", (e) => { const rows = JSON.parse(e.data); for (const r of rows) S.rows.set(r.symbol, r); emit("rows", rows); });
   es.addEventListener("signals", (e) => { const evs = JSON.parse(e.data).reverse(); S.events = evs.concat(S.events).slice(0, 1000); emit("signals", evs); notify(evs); });
   es.addEventListener("advisor", (e) => emit("advisor", JSON.parse(e.data)));
+  es.addEventListener("advice", (e) => emit("advice", JSON.parse(e.data)));
   es.addEventListener("status", (e) => { S.status = JSON.parse(e.data); renderStatus(S.status); });
   es.onerror = () => { $("conn").className = "bad"; $("connText").textContent = "연결 끊김 — 재시도 중";
     fetch("/api/health").then((r) => { if (r.status === 401) location.href = "/login"; }).catch(() => {}); };

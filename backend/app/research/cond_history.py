@@ -29,6 +29,7 @@ import polars as pl
 from app.common.config import AppConfig, UserCondition, load_config
 from app.common.indicators import add_indicators, warmup_bars
 from app.live import conditions as uc
+from app.research import m5
 from app.storage.asof import filter_asof
 from app.storage.parquet_store import ParquetStore
 
@@ -41,6 +42,10 @@ def spec_hash(cfg: AppConfig, c: UserCondition) -> str:
     """조건 내용(이름·설명·표시 개수 제외)과 계산 기준이 같으면 같은 값."""
     body = c.model_dump(exclude={"name", "desc", "top"})
     t = cfg.research.ta
+    if uc.is_m5(c):
+        body["m5_horizon_min"] = cfg.user_conditions.m5_horizon_min
+    else:
+        body.pop("interval")                    # 1시간봉 조건은 주기 항목이 생기기 전과 같은 값을 유지한다
     extra = {"h": t.horizon_h, "big": t.big_move_pct, "ta": t.model_dump(), "flow": cfg.user_conditions.ta_flow_bars,
              "base": cfg.live.baseline.model_dump(), "v": 1}
     return hashlib.sha1(json.dumps([body, extra], sort_keys=True, default=str).encode()).hexdigest()[:16]
@@ -48,7 +53,7 @@ def spec_hash(cfg: AppConfig, c: UserCondition) -> str:
 
 def unsupported(c: UserCondition) -> str | None:
     """과거 대조를 할 수 없는 조건이면 이유."""
-    if c.kind != "custom":
+    if c.kind != "custom" or uc.is_m5(c):       # 5분봉 기준 조건은 저장된 5분봉으로 모든 항목을 계산한다
         return None
     bad = [NO_HISTORY[r.field] for r in c.rules if r.field in NO_HISTORY]
     return f"5분 단위 항목({', '.join(dict.fromkeys(bad))})은 과거 자료가 없어 과거 실측을 계산할 수 없습니다" if bad else None
@@ -148,6 +153,26 @@ def features(cfg: AppConfig, store: ParquetStore, symbol: str, c: UserCondition,
     return d
 
 
+def features_m5(cfg: AppConfig, store: ParquetStore, symbol: str, c: UserCondition, as_of: int) -> pl.DataFrame | None:
+    """5분봉 기준 조건의 판정용 관측값. 행 = 5분봉(빈 시각 포함한 고른 격자), 판정 시각 = 봉 마감, fwd = m5_horizon_min 분 뒤 등락."""
+    t, hb = cfg.research.ta, cfg.user_conditions.m5_horizon_min * 60_000 // m5.M5
+    k = store.read("kline_5m", symbol)
+    if k is None or k.height == 0:
+        return None
+    k = filter_asof(k, as_of)
+    if k.height < m5.min_bars(t) + hb:
+        return None
+    d = m5.grid(k)
+    fu = store.read("funding", symbol)
+    if fu is not None and fu.height:
+        fu = filter_asof(fu, as_of).select("available_at", funding="funding_rate").unique("available_at").sort("available_at")
+        d = d.join_asof(fu, left_on="at", right_on="available_at", strategy="backward", tolerance=24 * H)
+    else:
+        d = d.with_columns(funding=pl.lit(None, dtype=pl.Float64))
+    cl = pl.col("close")
+    return m5.add_features(d, t).with_columns(funding_pct=pl.col("funding") * 100, fwd=(cl.shift(-hb) / cl - 1) * 100)
+
+
 def match_expr(c: UserCondition) -> pl.Expr:
     """조건 성립 여부. 값이 없는 시각은 null(성립으로 치지 않는다)."""
     m = pl.col("turnover_24h") >= c.min_turnover_24h_usdt
@@ -188,7 +213,10 @@ def _stat(f: np.ndarray, big: float) -> dict:
 def compute(cfg: AppConfig, c: UserCondition, store: ParquetStore | None = None, as_of: int | None = None,
             symbols: list[str] | None = None) -> dict:
     t = cfg.research.ta
-    out: dict = {"id": c.id, "hash": spec_hash(cfg, c), "generated_at_ms": int(time.time() * 1000), "horizon_h": t.horizon_h,
+    five = uc.is_m5(c)
+    hmin = cfg.user_conditions.m5_horizon_min if five else t.horizon_h * 60
+    out: dict = {"id": c.id, "hash": spec_hash(cfg, c), "generated_at_ms": int(time.time() * 1000), "horizon_h": hmin / 60,
+                 "horizon_text": f"{hmin // 60}시간" if hmin % 60 == 0 else f"{hmin}분", "interval": c.interval,
                  "big_move_pct": t.big_move_pct, "prior_n": t.prob_prior_n, "min_n": t.prob_min_n, "supported": True, "notes": []}
     why = unsupported(c)
     if why:
@@ -201,8 +229,8 @@ def compute(cfg: AppConfig, c: UserCondition, store: ParquetStore | None = None,
     by_symbol: dict[str, dict] = {}
     base_n = base_up = base_dn = used = 0
     lo = hi = None
-    for s in symbols or store.symbols("kline"):
-        d = features(cfg, store, s, c, as_of)
+    for s in symbols or store.symbols("kline_5m" if five else "kline"):
+        d = (features_m5 if five else features)(cfg, store, s, c, as_of)
         if d is None:
             continue
         ev, base = symbol_events(d, c)
@@ -220,13 +248,16 @@ def compute(cfg: AppConfig, c: UserCondition, store: ParquetStore | None = None,
     f = np.concatenate(ev_f) if ev_f else np.array([])
     ts = np.concatenate(ev_t) if ev_t else np.array([])
     first, second = f[ts < t.split_ms], f[ts >= t.split_ms]
-    notes = ["매시 정각(1시간봉 마감)에 그때까지 공개된 자료만으로 조건을 다시 판정했습니다.",
+    notes = ["5분봉이 마감될 때마다 그때까지 공개된 자료만으로 조건을 다시 판정했습니다. 저장된 5분봉 기간만큼만 셉니다." if five else
+             "매시 정각(1시간봉 마감)에 그때까지 공개된 자료만으로 조건을 다시 판정했습니다.",
              "조건이 새로 성립한 시각만 셉니다. 실시간 화면의 순위 상위만이 아니라 조건에 맞은 모든 종목을 셉니다.",
              "거래 비용 미반영 · 지금 상장된 종목만 포함(생존편향) · 같은 시각 여러 종목이 함께 움직여 표본이 서로 독립이 아닙니다."]
     if c.kind == "surge":
         notes.insert(0, "5분 상승 항목은 과거 자료가 없어 빼고 계산했습니다. 실제 조건보다 느슨한 근사입니다.")
     if c.kind != "custom" or any(r.field == "funding_pct" for r in c.rules):
         notes.append("펀딩비는 정산된 값을 썼습니다(실시간 화면은 다음 정산 예정값).")
+    if five:
+        notes.append("결과를 보는 시간이 짧아 평균 등락이 작습니다. 수수료·미끄러짐을 빼면 남는 폭이 더 줄어듭니다.")
     return out | {"all": _stat(f, t.big_move_pct) | {"n_symbols": len(by_symbol),
                                                     "first": {"n": int(first.size), "up_pct": _stat(first, t.big_move_pct)["up_pct"]},
                                                     "second": {"n": int(second.size), "up_pct": _stat(second, t.big_move_pct)["up_pct"]}},

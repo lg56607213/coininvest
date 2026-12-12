@@ -1,0 +1,244 @@
+"""AI투자조언(app.live.advice): 되밀림 사실 계산, 조언 형식 검증, 손절가·익절가 감시, API. 모델 호출은 모의 클라이언트 — 외부로 아무것도 보내지 않는다."""
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.server import create_app
+from app.live.advice import (SCHEMA, SYSTEM, AdviceBook, AdviceService, atr_pct, clean_plan, level_view, pnl_pct,
+                             position_context, swing_facts, swing_text)
+
+from conftest import T0
+from test_advisor import KEY, FakeClient, FakeStream, _svc
+from test_auth import _auth
+from test_live_agent import SYM, _agent
+
+M5 = 300_000
+
+
+def _bars(closes, vols, start=T0):
+    """종가·거래대금 목록 → 5분봉. 시가 = 직전 종가, 고가·저가는 시가·종가의 ±0.1%."""
+    out, prev = [], closes[0]
+    for i, (c, v) in enumerate(zip(closes, vols)):
+        out.append([start + i * M5, prev, max(prev, c) * 1.001, min(prev, c) * 0.999, c, v])
+        prev = c
+    return out
+
+
+def _plan(**over):
+    p = {"score": 6.5, "stance": "다소 유리", "headline": "눌림 뒤 재상승 자리", "action": "유지", "action_reason": "직전 저점 위",
+         "win_prob_pct": 55, "prob_basis": "거리와 방향 근거", "stop_loss": {"price": 95.0, "reason": "직전 저점"},
+         "take_profit_1": {"price": 106.0, "reason": "매물대"}, "take_profit_2": {"price": 112.0, "reason": "7일 고점"},
+         "early_exit": [{"signal": "거래 늘며 꺾임", "now": "해당 아님", "detail": "되밀림 거래 0.6배"}],
+         "supports": ["정배열"], "risks": ["펀딩 높음"], "analysis": "결론부터.", "unknowns": "뉴스"}
+    return p | over
+
+
+def test_swing_facts_separates_quiet_dip_from_turn_with_volume(cfg):
+    c = cfg.live.advice
+    rise = [100 + i * 0.5 for i in range(21)]                       # 100 → 110 꾸준히 상승
+    dip = _bars(rise + [109.2, 108.6, 108.0], [1000.0] * 21 + [400.0] * 3)
+    f = swing_facts(dip, "long", c)
+    assert f["state"] == "dip" and f["back_bars"] == 3 and f["against_bars"] == 3 and f["vol_ratio"] == 0.4
+    assert f["depth_pct"] == pytest.approx((110 * 1.001 - 108.0) / (110 * 1.001) * 100, abs=0.01) and "거래가 줄며" in swing_text(f, "long")
+    turn = swing_facts(_bars(rise + [109.2, 108.6, 108.0], [1000.0] * 21 + [2500.0] * 3), "long", c)
+    assert turn["state"] == "turn" and turn["vol_ratio"] == 2.5 and "거래가 늘며 꺾이는" in swing_text(turn, "long")
+    near = swing_facts(_bars(rise + [109.95], [1000.0] * 22), "long", c)
+    assert near["state"] == "near" and near["vol_ratio"] is None      # 평균 변동폭 안쪽이면 거래대금을 견주지 않는다
+    assert swing_facts(_bars(rise, [1000.0] * 21), "long", c)["state"] == "near"      # 마지막 봉이 고점
+    # 숏은 뒤집어서: 내려온 뒤 거래가 붙으며 반등
+    fall = [110 - i * 0.5 for i in range(21)]
+    s = swing_facts(_bars(fall + [100.8, 101.4, 102.0], [1000.0] * 21 + [2000.0] * 3), "short", c)
+    assert s["state"] == "turn" and s["against_bars"] == 3 and "반등" in swing_text(s, "short")
+    # 봉이 모자라거나 구간 첫 봉이 고점이면 판단 불가(값을 지어내지 않는다)
+    assert swing_facts(_bars([100, 101, 102], [1.0] * 3), "long", c)["state"] is None
+    first_top = swing_facts(_bars([120] + [100 - i * 0.3 for i in range(20)], [1000.0] * 21), "long", c)
+    assert first_top["state"] is None and "판단할 수 없습니다" in swing_text(first_top, "long")
+    assert atr_pct(_bars(rise, [1.0] * 21), 14) == pytest.approx(0.69, abs=0.05) and atr_pct(_bars(rise[:5], [1.0] * 5), 14) is None
+
+
+def test_levels_are_computed_by_code_not_taken_from_model():
+    lv = level_view("long", 100.0, 102.0, _plan())
+    assert lv["sl"] == {"price": 95.0, "from_entry_pct": -5.0, "from_now_pct": -6.86, "passed": False}
+    assert lv["tp1"]["from_entry_pct"] == 6.0 and lv["tp1"]["from_now_pct"] == 3.92 and lv["rr"] == round(3.92 / 6.86, 2)
+    sh = level_view("short", 100.0, 98.0, _plan(stop_loss={"price": 103.0, "reason": ""}, take_profit_1={"price": 94.0, "reason": ""},
+                                               take_profit_2={"price": 0, "reason": ""}))
+    assert sh["sl"]["from_entry_pct"] == -3.0 and sh["tp1"]["from_entry_pct"] == 6.0 and sh["tp2"] is None
+    assert level_view("long", 100.0, 94.0, _plan())["sl"]["passed"] is True       # 지금 가격이 손절가 아래
+    assert level_view("long", 100.0, None, _plan())["rr"] is None and level_view("long", 100.0, 100.0, None)["sl"] is None
+    assert pnl_pct("short", 100.0, 95.0) == 5.0 and pnl_pct("long", 100.0, None) is None
+
+
+def test_clean_plan_rejects_bad_shapes_and_clamps():
+    assert clean_plan(_plan(score=12, win_prob_pct=140.4))["score"] == 10.0
+    assert clean_plan(_plan(win_prob_pct=54.6))["win_prob_pct"] == 55
+    for bad in ({}, _plan(action="매수하세요"), _plan(score="높음"), _plan(stop_loss={"price": 0, "reason": ""}), "글"):
+        with pytest.raises(ValueError):
+            clean_plan(bad)
+    assert set(SCHEMA["required"]) == set(SCHEMA["properties"]) and SCHEMA["additionalProperties"] is False
+    assert "주문을 하지 않" in SYSTEM and "추정" in SYSTEM
+
+
+def _service(cfg, tmp_path, replies, done):
+    fc = FakeClient(replies)
+    adv = _svc(cfg, tmp_path, fc)
+    adv.set_key(KEY)
+    book = AdviceBook(tmp_path / "e.sqlite")
+    return AdviceService(cfg.live.advice, adv, book, lambda pos: (f"[관측 자료] {pos['symbol']}", 100.0), done.append), book, fc
+
+
+def test_request_runs_model_saves_plan_and_reports_errors(cfg, tmp_path):
+    done = []
+    svc, book, fc = _service(cfg, tmp_path, [FakeStream([json.dumps(_plan(), ensure_ascii=False)]), FakeStream(["{깨진 답"]),
+                                             FakeStream([json.dumps(_plan(action="1차 정리 고려"), ensure_ascii=False)])], done)
+    pos = book.add(SYM, "long", 100.0, True, " 눌림이라 봄 ", T0)
+    assert svc.request(pos["id"], "new", now=T0) == {"queued": True, "reason": ""}
+    svc.drain()
+    kw = fc.calls[0]
+    assert kw["model"] == cfg.live.advice.model and kw["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}
+    assert kw["output_config"]["effort"] == cfg.live.advice.effort and "thinking" not in kw and "tool_choice" not in kw
+    assert "[관측 자료]" in kw["messages"][0]["content"] and KEY not in json.dumps(kw, ensure_ascii=False, default=str)
+    p = book.get(pos["id"])
+    assert p["plan"]["score"] == 6.5 and p["plan_kind"] == "new" and p["plan_price"] == 100.0 and p["note"] == "눌림이라 봄" and p["runs"] == 1
+    assert done[0]["error"] is None and done[0]["symbol"] == SYM and done[0]["changed"] is None
+    svc.request(pos["id"], "manual", now=T0 + 1000)
+    svc.drain()
+    p = book.get(pos["id"])
+    assert "조언 형식을 읽지 못했습니다" in done[1]["error"] and p["error"] == done[1]["error"] and p["plan"]["score"] == 6.5   # 실패해도 직전 조언은 남는다
+    svc.request(pos["id"], "manual", now=T0 + 2000)
+    svc.drain()
+    assert done[2]["changed"] == {"from": "유지", "to": "1차 정리 고려"} and book.get(pos["id"])["error"] is None
+    assert [r["outcome"] for r in book.runs(pos["id"])] == [None, None, "replaced"]      # 결과 전에 바뀐 조언은 따로 센다
+    assert book.record() == {"tp1": 0, "sl": 0, "open": 1, "replaced": 1, "ungraded": 0, "decided": 0, "tp1_pct": None, "avg_est_pct": None}
+
+
+def test_levels_already_passed_are_not_graded_or_alerted(cfg, tmp_path):
+    """모델이 이미 지나간 가격을 익절가·손절가로 내면 '도달'로 세지 않는다(사후 대조를 부풀리지 않는다)."""
+    done = []
+    svc, book, _ = _service(cfg, tmp_path, [FakeStream([json.dumps(_plan(take_profit_1={"price": 99.0, "reason": ""}), ensure_ascii=False)]),
+                                            FakeStream([json.dumps(_plan(), ensure_ascii=False)])], done)
+    pos = book.add(SYM, "long", 100.0, True, "", T0)
+    svc.request(pos["id"], "new", now=T0)
+    svc.drain()
+    p = book.get(pos["id"])
+    assert p["outcome"] == "ungraded" and "1차 익절가가 조언 시점 가격을 이미 지나 있어" in p["plan_note"] and p["plan"]["take_profit_1"]["price"] == 99.0
+    assert svc.tick({SYM: {"price": 100.0}}, T0 + 1000) == [] and svc.tick({SYM: {"price": 94.0}}, T0 + 2000) == []
+    r = book.record()
+    assert (r["tp1"], r["sl"], r["ungraded"], r["open"], r["decided"]) == (0, 0, 1, 0, 0)
+    svc.request(pos["id"], "manual", now=T0 + 3000)                    # 정상 조언을 다시 받으면 그 조언부터 대조한다
+    svc.drain()
+    assert book.get(pos["id"])["outcome"] is None and [x["outcome"] for x in book.runs(pos["id"])] == [None, "ungraded"]
+    assert [a["rule"] for a in svc.tick({SYM: {"price": 94.0}}, T0 + 4000)] == ["advice_sl"]
+
+
+def test_auto_requests_keep_cooldown_and_daily_cap(cfg, tmp_path):
+    done = []
+    svc, book, fc = _service(cfg, tmp_path, [FakeStream([json.dumps(_plan())]) for _ in range(3)], done)
+    c = cfg.live.advice
+    a, b = book.add(SYM, "long", 100.0, True, "", T0), book.add(SYM, "short", 100.0, True, "", T0)
+    assert svc.request(a["id"], "auto", "꺾임", now=T0)["queued"]
+    svc.drain()
+    assert "간격" in svc.request(a["id"], "auto", now=T0 + 60_000)["reason"]
+    assert svc.request(b["id"], "auto", now=T0 + 60_000)["queued"]                         # 다른 포지션은 따로 센다
+    svc.drain()
+    assert svc.request(a["id"], "manual", now=T0 + 120_000)["queued"]                      # 직접 누른 것은 간격 밖
+    svc.drain()
+    assert "감시가 다음을 알렸습니다: 꺾임" in fc.calls[0]["messages"][0]["content"]
+    for i in range(c.auto_daily_max):
+        book.add_run(a["id"], T0 + 200_000 + i, "auto", 100.0, None, "x")
+    assert "상한" in svc.request(b["id"], "auto", now=T0 + int(c.auto_cooldown_min * 60_000) + 300_000)["reason"]
+    empty = AdviceService(c, _svc(cfg, tmp_path / "nokey"), book, lambda p: ("", None), done.append)
+    assert "키" in empty.request(a["id"], "new")["reason"] and empty.status()["ready"] is False
+
+
+def test_monitor_alerts_on_levels_and_new_turn(cfg, tmp_path):
+    done = []
+    svc, book, _ = _service(cfg, tmp_path, [FakeStream([json.dumps(_plan())]), FakeStream([json.dumps(_plan(
+        stop_loss={"price": 104.0, "reason": ""}, take_profit_1={"price": 96.0, "reason": ""}))])], done)
+    lo, sh = book.add(SYM, "long", 100.0, True, "", T0), book.add("BBBUSDT", "short", 100.0, True, "", T0)
+    for p in (lo, sh):
+        svc.request(p["id"], "new", now=T0)
+        svc.drain()
+    rows = {SYM: {"price": 103.0}, "BBBUSDT": {"price": 101.0}}
+    assert svc.tick(rows, T0 + 1000) == [] and book.get(lo["id"])["best"] == 103.0 and book.get(sh["id"])["best"] == 101.0
+    rows = {SYM: {"price": 99.0}, "BBBUSDT": {"price": 99.5}}
+    assert svc.tick(rows, T0 + 2000) == [] and book.get(lo["id"])["best"] == 103.0 and book.get(sh["id"])["best"] == 99.5
+    assert svc.tick({SYM: {"price": 90.0, "stale": True}}, T0 + 2500) == []               # 지연 중인 값으로는 판정하지 않는다
+    al = svc.tick({SYM: {"price": 106.5}, "BBBUSDT": {"price": 104.2}}, T0 + 3000)
+    assert [(a["rule"], a["pos"]["id"]) for a in al] == [("advice_sl", sh["id"]), ("advice_tp1", lo["id"])]
+    assert "손절가 104에 닿았습니다" in al[0]["message"] and "평가 손익 -4.2%" in al[0]["message"] and "1차 익절가 106" in al[1]["message"]
+    assert svc.tick({SYM: {"price": 107.0}, "BBBUSDT": {"price": 105.0}}, T0 + 4000) == []   # 같은 조언은 한 번만
+    r = book.record()
+    assert (r["tp1"], r["sl"], r["tp1_pct"], r["avg_est_pct"]) == (1, 1, 50.0, 55.0)
+    assert book.get(lo["id"])["outcome"] == "tp1" and book.get(lo["id"])["outcome_price"] == 106.5
+
+    rise = [100 + i * 0.5 for i in range(21)]
+    quiet = _bars(rise + [109.2, 108.6, 108.0], [1000.0] * 21 + [400.0] * 3)
+    loud = _bars(rise + [109.2, 108.6, 108.0, 107.5], [1000.0] * 21 + [400.0] * 3 + [9000.0])
+    book.hide(sh["id"], T0)
+    assert svc.slow_tick(lambda s: loud, T0) == []                                        # 가동 직후 첫 판정은 알리지 않는다
+    assert svc.slow_tick(lambda s: quiet, T0) == [] and svc.facts[lo["id"]]["state"] == "dip"
+    al = svc.slow_tick(lambda s: loud, T0)
+    assert [a["rule"] for a in al] == ["advice_turn"] and "거래가 늘며 꺾이는" in al[0]["message"]
+    assert svc.slow_tick(lambda s: loud, T0) == []                                        # 이어지는 동안 되풀이하지 않는다
+
+    def boom(s):
+        raise RuntimeError("x")
+    assert svc.slow_tick(boom, T0) == [] and svc.facts[lo["id"]]["state"] == "turn"       # 봉 조회 실패는 직전 값을 두고 넘어간다
+    v = svc.view(book.get(lo["id"]), {"price": 105.0})
+    assert v["pnl_pct"] == 5.0 and v["levels"]["sl"]["price"] == 95.0 and v["swing"]["state"] == "turn" and v["pending"] is False
+
+
+def test_position_context_has_position_bars_and_previous_plan(cfg, tmp_path):
+    c = cfg.live.advice
+    book = AdviceBook(tmp_path / "e.sqlite")
+    pos = book.add(SYM, "short", 100.0, False, "숏 근거", T0)
+    book.add_run(pos["id"], T0, "new", 100.0, _plan())
+    bars = _bars([100 + i * 0.5 for i in range(21)], [1000.0] * 21)
+    text = position_context(book.get(pos["id"]), 101.0, swing_facts(bars, "short", c), bars, bars[:3], c)
+    assert "[포지션] 숏(내리면 이익) · 진입가 100 · 아직 진입 전(검토 중)" in text and "평가 손익 -1%" in text and "사용자 메모: 숏 근거" in text
+    assert "[직전 조언" in text and "손절가 95" in text and "[되밀림]" in text and "1시간봉 없음%" in text      # 봉이 모자란 값은 '없음'
+    assert "[최근 확정 5분봉 21개" in text and "[최근 확정 1시간봉 3개" in text and text.count("1,000") == 24
+
+
+def test_advice_api(cfg, tmp_path):
+    a = _agent(cfg)
+    a.rows[SYM] = {"symbol": SYM, "price": 100.0, "stale": False, "data_ts": T0, "triggered": [], "eligible": True}
+    fc = FakeClient([FakeStream([json.dumps(_plan(), ensure_ascii=False)]), FakeStream([json.dumps(_plan(action="전부 정리 고려"), ensure_ascii=False)])])
+    adv = _svc(cfg, tmp_path, fc)
+    app = create_app(a, start_agent=False, advisor=adv)
+    c, svc = TestClient(app), app.state.advice
+    d = c.get("/api/advice").json()
+    assert d["positions"] == [] and d["status"]["ready"] is False and "AI가 관측 자료로 추정" in d["status"]["notice"] and d["record"]["decided"] == 0
+    r = c.post("/api/advice", json={"symbol": SYM.lower(), "side": "long", "entry_price": 100, "note": "메모"}).json()
+    assert r["queued"] is False and "키" in r["reason"] and r["position"]["plan"] is None        # 키가 없어도 포지션은 남는다
+    pid = r["position"]["id"]
+    assert c.post("/api/advice", json={"symbol": SYM, "side": "buy", "entry_price": 1}).status_code == 422
+    assert c.post("/api/advice", json={"symbol": SYM, "side": "long", "entry_price": 0}).status_code == 422
+    assert c.post("/api/advice", json={"symbol": "NOPEUSDT", "side": "long", "entry_price": 1}).status_code == 404
+    assert c.post("/api/advice", json={"symbol": SYM, "side": "long", "entry_price": 1, "note": "가" * 600}).status_code == 422
+    adv.set_key(KEY)
+    assert c.post(f"/api/advice/{pid}/refresh").json()["queued"] is True
+    svc.drain()
+    p = c.get("/api/advice").json()["positions"][0]
+    assert p["plan"]["score"] == 6.5 and p["levels"]["tp1"]["from_entry_pct"] == 6.0 and p["pnl_pct"] == 0.0 and p["plan_kind"] == "manual"
+    assert "[포지션] 롱" in fc.calls[0]["messages"][0]["content"] and "[관측 자료]" in fc.calls[0]["messages"][0]["content"]
+    assert c.patch(f"/api/advice/{pid}", json={"held": False, "entry_price": 101.5}).json()["entry_price"] == 101.5
+    assert c.get(f"/api/advice/{pid}/runs").json()["runs"][0]["plan"]["action"] == "유지"
+    # 감시 알림: 신호로 남고(매매 지시 문구 없음) 자동 재분석을 요청한다
+    a.rows[SYM]["price"] = 94.0
+    evs = app.state.advice_alerts(svc.tick(a.rows, T0 + 1000), T0 + 1000)
+    assert [e["rule"] for e in evs] == ["advice_sl"] and evs[0]["notify"] and "하세요" not in evs[0]["message"]
+    svc.drain()
+    assert "감시가 다음을 알렸습니다: AI조언: 손절가 도달" in fc.calls[1]["messages"][0]["content"]
+    assert c.get("/api/advice").json()["positions"][0]["plan"]["action"] == "전부 정리 고려"
+    assert c.get("/api/snapshot").json()["labels"]["advice_turn"] == "AI조언: 꺾임 조짐"
+    assert c.delete(f"/api/advice/{pid}").json() == {"closed": pid} and c.get("/api/advice").json()["positions"] == []
+    assert c.post(f"/api/advice/{pid}/refresh").status_code == 404 and c.get("/api/advice/999/runs").status_code == 404
+    assert c.get("/api/advice").json()["record"]["sl"] == 1                                # 닫아도 사후 대조 기록은 남는다
+
+    locked = TestClient(create_app(_agent(cfg), start_agent=False, auth=_auth(cfg), advisor=_svc(cfg, tmp_path / "x", fc)))
+    assert locked.get("/api/advice").status_code == 401 and locked.post("/api/advice", json={}).status_code == 401
+    assert locked.delete("/api/advice/1").status_code == 401

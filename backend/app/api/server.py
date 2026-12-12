@@ -6,6 +6,8 @@ GET /api/symbol/{symbol}/analysis  기법별 분석(이평·볼린저·RSI·MACD
 GET /api/symbol/{symbol}/frames    같은 지표 기법을 봉 주기만 바꿔 적용한 표(투자기법 메뉴)
 GET/POST /api/advisor…             투자 건 논의(키 상태·등록, 종목별 대화, 질문 스트리밍) — app.live.advisor
 GET /api/advisor/latest · POST /api/advisor/auto · POST /api/advisor/{symbol}/review   자동 의견(알림·추적 등록 때)과 추적 카드 의견
+GET|POST /api/advice · POST /api/advice/{id}/refresh · PATCH|DELETE /api/advice/{id} · GET /api/advice/{id}/runs
+                                   AI투자조언(포지션별 점수·손절가·익절가·AI 추정 확률, 꺾임 감시) — app.live.advice
 GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
 GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
 GET /api/conditions/fields  조건에 쓸 수 있는 항목·값 범위 / POST /api/conditions/preview 저장 전 찾아보기
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from collections.abc import AsyncIterable
 from contextlib import asynccontextmanager
@@ -37,6 +40,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from app.api.auth import Auth, AuthMiddleware, client_ip, login_page, parse_form
 from app.live import conditions as user_conditions
+from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
@@ -47,6 +51,7 @@ from app.live.signals import RULE_LABELS
 from app.live.watch import WATCH_GROUPS, WATCH_LABELS
 
 STATIC = Path(__file__).parent / "static"
+log = logging.getLogger(__name__)
 
 
 Pct = Field(default=None, gt=0, le=100)
@@ -103,6 +108,20 @@ class AdvisorAsk(BaseModel):
     question: str = Field(min_length=1, max_length=8000)
 
 
+class AdviceIn(BaseModel):
+    symbol: str = Field(min_length=3, max_length=30)
+    side: str = Field(pattern="^(long|short)$")
+    entry_price: float = Field(gt=0)
+    held: bool = True                                     # False = 아직 진입 전(검토 중)
+    note: str = Field(default="", max_length=2000)
+
+
+class AdvicePatch(BaseModel):
+    entry_price: float | None = Field(default=None, gt=0)
+    held: bool | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+
 class PushEndpoint(BaseModel):
     endpoint: str = Field(min_length=20, max_length=1000)
 
@@ -115,9 +134,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         app.state.loop = asyncio.get_running_loop()
         if start_agent:
             await agent.start()
+        watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
         try:
             yield
         finally:
+            if watcher:
+                watcher.cancel()
             if start_agent:
                 await agent.stop()
 
@@ -129,7 +151,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     events_db = agent.cfg.resolve(agent.live.events_db)
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
     advisor = advisor or AdvisorService(agent.live.advisor, events_db, events_db.parent / agent.live.advisor.key_file)
-    labels = {**RULE_LABELS, **WATCH_LABELS}
+    labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS}
     agent.news_fn = coin_info.news
 
     def push_events(evs: list[dict]) -> None:      # 전송은 외부 요청이라 실시간 루프 밖(스레드)에서 한다
@@ -342,6 +364,132 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         return StreamingResponse(gen(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
+    # ---- AI투자조언 ------------------------------------------------------------------
+    acfg = agent.live.advice
+    advice_book = AdviceBook(events_db)
+
+    def _advice_context(pos: dict) -> tuple[str, float | None]:
+        sym = pos["symbol"]
+        b5 = klines.get(sym, "5", max(acfg.bars_5m, acfg.swing_bars_5m))["bars"]
+        b60 = klines.get(sym, "60", acfg.bars_1h)["bars"]
+        price = (agent.rows.get(sym) or {}).get("price")
+        facts = swing_facts(b5[-acfg.swing_bars_5m:], pos["side"], acfg)
+        advice.facts[pos["id"]] = facts
+        return _advisor_context(sym) + "\n" + position_context(pos, price, facts, b5, b60, acfg), price
+
+    def _threadsafe(fn, *args) -> None:
+        loop = getattr(app.state, "loop", None)
+        if loop and loop.is_running():
+            loop.call_soon_threadsafe(fn, *args)             # asyncio.Queue 는 스레드에서 직접 못 넣는다
+        else:
+            fn(*args)
+
+    def advice_done(msg: dict) -> None:
+        """조언이 끝났을 때(대기열 스레드): 화면에 알리고, 감시가 부른 재분석이면 휴대폰으로도 보낸다."""
+        plan = msg.pop("plan", None)
+        _threadsafe(agent._broadcast, "advice", msg)
+        if msg["error"] or not plan or msg["kind"] != "auto" or not push.ready:
+            return
+        text = f"{plan['action']} — {plan['action_reason']}"
+        text = text if len(text) <= acfg.push_chars else text[:acfg.push_chars].rstrip() + "…"
+        push.send({"title": f"{msg['symbol'].removesuffix('USDT')} · AI조언 다시 분석 ({plan['score']:g}/10)",
+                   "body": f"{text}\n(AI 추정 참고 의견 · 주문은 하지 않습니다)", "url": "/#/advice", "tag": f"advice:{msg['id']}"})
+
+    advice = AdviceService(acfg, advisor, advice_book, _advice_context, advice_done)
+    app.state.advice = advice
+
+    def advice_alerts(alerts: list[dict], now: int) -> list[dict]:
+        """감시가 찾은 것(손절가·익절가 도달, 꺾임 조짐)을 신호로 남기고 알린 뒤, 조언을 다시 받는다."""
+        evs = []
+        for a in alerts:
+            pos = a["pos"]
+            row = agent.rows.get(pos["symbol"]) or {}
+            ev = agent.events.record(now, pos["symbol"], a["rule"], 1.0, a["message"], a["price"] or row.get("price"),
+                                     [a["rule"]], row.get("data_ts") or now)
+            ev["notify"] = True
+            evs.append(ev)
+            advice.request(pos["id"], "auto", reason=f"{labels[a['rule']]} — {a['message']}", now=now)
+        if evs:
+            agent._broadcast("signals", evs)
+            push_events(evs)                               # 논의 쪽 자동 의견(event_hooks)은 부르지 않는다 — 조언 재분석과 겹친다
+        return evs
+    app.state.advice_alerts = advice_alerts
+
+    def _bars5(symbol: str) -> list:
+        return klines.get(symbol, "5", acfg.swing_bars_5m)["bars"]
+
+    async def advice_loop() -> None:
+        last_slow = 0
+        while True:
+            await asyncio.sleep(acfg.monitor_sec)
+            try:
+                now = user_conditions.now_ms()
+                alerts = advice.tick(agent.rows, now)
+                if now - last_slow >= acfg.facts_sec * 1000:
+                    last_slow = now
+                    alerts += await asyncio.to_thread(advice.slow_tick, _bars5, now)
+                if alerts:
+                    advice_alerts(alerts, now)
+            except Exception:
+                log.exception("advice loop failed")
+
+    def advice_view(pos: dict) -> dict:
+        return advice.view(pos, agent.rows.get(pos["symbol"]))
+
+    def advice_pos(pid: int) -> dict:
+        try:
+            pos = advice_book.get(pid)
+        except KeyError:
+            raise HTTPException(404, f"없는 포지션: {pid}") from None
+        if pos["hidden_ms"]:
+            raise HTTPException(404, f"닫은 포지션: {pid}")
+        return pos
+
+    @app.get("/api/advice")
+    async def advice_list() -> dict:
+        return {"status": advice.status(), "record": advice_book.record(),
+                "positions": [advice_view(p) for p in advice_book.open()]}
+
+    @app.post("/api/advice")
+    async def advice_add(body: AdviceIn) -> dict:
+        """포지션을 등록하고 첫 조언을 요청한다. 답은 SSE advice 이벤트로 온다."""
+        sym = known(body.symbol)
+        if len(body.note) > acfg.note_chars:
+            raise HTTPException(422, f"메모가 너무 깁니다 (최대 {acfg.note_chars}자)")
+        try:
+            pos = advice_book.add(sym, body.side, body.entry_price, body.held, body.note, user_conditions.now_ms())
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        res = advice.request(pos["id"], "new")
+        return {"position": advice_view(pos), **res}
+
+    @app.post("/api/advice/{pid}/refresh")
+    async def advice_refresh(pid: int) -> dict:
+        pos = advice_pos(pid)
+        return {"position": advice_view(pos), **advice.request(pid, "manual")}
+
+    @app.patch("/api/advice/{pid}")
+    async def advice_update(pid: int, body: AdvicePatch) -> dict:
+        advice_pos(pid)
+        if body.note is not None and len(body.note) > acfg.note_chars:
+            raise HTTPException(422, f"메모가 너무 깁니다 (최대 {acfg.note_chars}자)")
+        try:
+            return advice_view(advice_book.update(pid, **body.model_dump(exclude_unset=True)))
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.delete("/api/advice/{pid}")
+    async def advice_close(pid: int) -> dict:
+        """포지션 닫기: 지우지 않고 숨긴다(조언 기록과 사후 대조는 남는다)."""
+        advice_pos(pid)
+        advice_book.hide(pid, user_conditions.now_ms())
+        return {"closed": pid}
+
+    @app.get("/api/advice/{pid}/runs")
+    async def advice_runs(pid: int) -> dict:
+        advice_pos(pid)
+        return {"id": pid, "runs": advice_book.runs(pid)}
+
     @app.get("/api/coin/{symbol}/info")
     async def api_coin_info(symbol: str) -> dict:
         symbol = symbol.upper()
@@ -390,6 +538,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 "gradual": [{"key": k, "name": n, "min": lo, "max": hi, "default": getattr(base, k, None)}
                             for k, (n, lo, hi) in user_conditions.GRADUAL_PARAMS.items()],
                 "ta_keys": list(user_conditions.TA_FIELDS),
+                "fields_5m": [{"key": k, "name": n, "unit": u, "min": lo, "max": hi}
+                              for k, (n, u, lo, hi) in user_conditions.M5_FIELDS.items()],
+                "note_5m": (f"5분봉 기준 조건은 5분봉이 마감될 때마다의 값으로 찾습니다(펀딩비만 실시간). 단기·중기·장기 이평 = 5분봉 "
+                            f"{ta.ma_fast}·{ta.ma_slow}·{ta.ma_long}개, RSI {ta.rsi_len}, 볼린저 {ta.bb_len}·{ta.bb_k:g}, "
+                            f"최고가·최저가 = 직전 24시간. 24시간 거래대금 상위 {uc_cfg.ta_scan_max}종목 안에서 찾고, "
+                            f"과거 실측은 조건이 성립한 뒤 {uc_cfg.m5_horizon_min}분을 봅니다."),
                 "blocks": [b.model_dump() for b in uc_cfg.blocks],
                 "ta_note": (f"지표 항목은 확정 1시간봉 기준입니다. 단기·중기·장기 이평 = {ta.ma_fast}·{ta.ma_slow}·{ta.ma_long}시간, "
                             f"RSI {ta.rsi_len}, 볼린저 {ta.bb_len}·{ta.bb_k:g}, MACD {ta.macd_fast}·{ta.macd_slow}·{ta.macd_signal}, "

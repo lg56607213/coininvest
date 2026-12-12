@@ -32,7 +32,7 @@ def test_static_files_split_and_linked():
 def test_tabs_and_views_exist():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     tabs = re.findall(r'data-tab="(\w+)"', html)
-    assert tabs == ["home", "radar", "ta", "conditions", "trades"]                   # 검색 첫 화면 + 메뉴 4개
+    assert tabs == ["home", "radar", "ta", "conditions", "trades", "advice"]                   # 검색 첫 화면 + 메뉴 4개
     for t in [*tabs, "detail"]:
         assert f'id="view-{t}"' in html
     app = (STATIC / "app.js").read_text(encoding="utf-8")

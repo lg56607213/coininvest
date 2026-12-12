@@ -23,6 +23,7 @@
     <a href="#/ta" data-tab="ta">투자기법</a>
     <a href="#/conditions" data-tab="conditions">검색조건</a>
     <a href="#/trades" data-tab="trades">추적관리</a>
+    <a href="#/advice" data-tab="advice">AI투자조언</a>
   </nav>
   <div id="holdStrip"></div>
   <button id="conn" title="연결 상태 자세히"><i></i><span id="connText">연결 중…</span></button>
@@ -94,6 +95,30 @@
     </div></div>
     <div id="wcards"></div>
     <p class="dim" style="margin:0">매도가·포지션금액·손익 기록과 이력·조건별 성적은 단계 D에서 붙입니다.</p>
+  </section>
+
+  <section class="view page" id="view-advice">
+    <div class="pagehead"><h2>AI투자조언</h2></div>
+    <p class="dim" id="aNotice" style="margin:0"></p>
+    <form id="aKey" class="card" hidden><label for="aKeyIn">Anthropic API 키 등록</label>
+      <div class="aRow"><input id="aKeyIn" type="password" placeholder="sk-ant-…" autocomplete="off"><button class="primary">등록</button></div>
+      <p class="dim" style="margin:6px 0 0">키는 console.anthropic.com → API Keys 에서 만듭니다. 서버의 잠긴 파일에만 저장되고 화면에는 끝 4자리만 보입니다.</p></form>
+    <form id="aForm" class="card">
+      <div class="aRow">
+        <input type="search" id="aSym" placeholder="코인 검색" aria-label="조언받을 코인 검색" autocomplete="off">
+        <span class="seg" id="aSide" role="group" aria-label="방향"><button type="button" data-side="long">롱</button><button type="button" data-side="short">숏</button></span>
+        <input id="aPx" placeholder="진입가" inputmode="decimal" autocomplete="off" aria-label="진입가">
+        <button type="button" id="aNow">지금 가격 넣기</button>
+        <span class="seg" id="aHeld" role="group" aria-label="보유 여부"><button type="button" data-held="1">보유 중</button><button type="button" data-held="0">진입 전(검토)</button></span>
+      </div>
+      <div class="aRow"><textarea id="aNote" rows="2" placeholder="내 생각·진입 근거 (선택) — 예: 고점 뒤 되밀리는데 거래량이 안 늘어서 더 갈 것 같다" aria-label="내 생각"></textarea>
+        <button class="primary" id="aGo">분석 받기</button></div>
+      <p id="aMsg" class="dim" hidden></p>
+    </form>
+    <div class="card" id="aRecord"></div>
+    <div id="aCards" style="display:flex;flex-direction:column;gap:12px"></div>
+    <p class="dim" style="margin:0">열어 둔 포지션은 서버가 계속 봅니다. 조언의 손절가·1차 익절가에 닿거나, 고점 뒤 되밀림에 거래가 붙어 꺾이는 조짐이 보이면 알리고 조언을 다시 받습니다.
+      알림과 조언은 참고 의견이며 이 화면은 주문을 하지 않습니다.</p>
   </section>
 
   <section class="view" id="view-detail">

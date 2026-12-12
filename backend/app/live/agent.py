@@ -101,7 +101,7 @@ class Agent:
         self.watch_view: dict[str, dict] = {}
         self._watch_closes: dict[str, tuple[int, dict[int, float]]] = {}   # 종목 → (읽은 시각, 확정 1h 종가)
         self.conds = user_conditions.ConditionStore(cfg)          # 사용자조건(화면에서 추가·수정)
-        self._ta = user_conditions.store_ta(cfg, self._ws_bars, lambda: now_ms() - self.clock_offset_ms)
+        self._ta = user_conditions.store_ta(cfg, self._ws_bars, lambda: now_ms() - self.clock_offset_ms, self._ws_bars_5m)
         self.watch_extra: dict[str, dict] = {}                    # 종목 → {"cond": 조건 대조, "news": 새 공지}
         self.news_fn: Callable[[str, int], list[dict]] | None = None   # (종목, 이 시각 이후) → 거래소 공지
         self.event_hooks: list[Callable[[list[dict]], None]] = []      # 새 신호를 받는 곳(푸시 알림 등)
@@ -297,9 +297,13 @@ class Agent:
         ev["notify"] = True
         new_events.append(ev)
 
-    def ta_values(self, symbol: str) -> dict | None:
-        """지표 항목 값(확정 1시간봉: 저장본 + 아직 저장 전인 WS 확정봉)."""
-        return self._ta(symbol)
+    def ta_values(self, symbol: str, interval: str = "60") -> dict | None:
+        """지표 항목 값(확정봉: 저장본 + 아직 저장 전인 WS 확정봉). interval "5" = 5분봉 기준 항목."""
+        return self._ta(symbol, interval)
+
+    def _ws_bars_5m(self, symbol: str) -> list[tuple]:
+        st = self.state.symbols.get(symbol)
+        return [(s, b.open, b.high, b.low, b.close, b.turnover) for s, b in sorted(st.confirmed_5.items())] if st else []
 
     def _ws_bars(self, symbol: str) -> list[tuple]:
         st = self.state.symbols.get(symbol)

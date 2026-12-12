@@ -353,3 +353,54 @@ def test_agent_refuses_non_local_host(cfg, monkeypatch):
     cfg.live.server.host = "0.0.0.0"
     monkeypatch.setattr(agent_mod, "load_config", lambda p=None: cfg)
     assert agent_mod.main([]) == 2
+
+
+# ---- 꾸준한 상승(5분봉) ---------------------------------------------------------
+def _climb_state(cfg, now, steps, turnover, skip=None):
+    """확정 5분봉을 차례로 넣는다. steps = 봉마다 (시가, 종가). 마지막 봉이 now 직전 확정봉이다."""
+    ms = _state(cfg, now)
+    last = (now // M5) * M5 - M5
+    for i, (o, c) in enumerate(steps):
+        start = last - (len(steps) - 1 - i) * M5
+        if skip is not None and i == skip:
+            continue
+        msg = kline("5", start, turnover, confirm=True, close=c, ts=start + M5)
+        msg["data"][0]["open"] = str(o)
+        ms.apply(msg, start + M5)
+    return ms
+
+
+def test_climb_5m_rule(cfg):
+    now = T0 + 2 * H1 + 30_000
+    r = cfg.live.rules
+    b = B()                                     # 최근 24시간 평소 1시간 거래대금 → 5분 평소 = recent / 12
+    usual = b.turnover_recent / 12.0
+    hot = usual * r.climb_vol_mult * 1.2
+    steady = [(100.0, 100.3), (100.3, 100.6), (100.6, 100.5), (100.5, 100.9), (100.9, 101.2), (101.2, 101.5)]   # 양봉 5개, +1.5%
+    m = evaluate(_climb_state(cfg, now, steady, hot).get(SYM), b, cfg.live, now)
+    assert "climb_5m" in m.triggered and m.climb_up == 5 and m.climb_bars == 6
+    assert m.climb_pct == pytest.approx(1.5) and m.climb_vol == pytest.approx(r.climb_vol_mult * 1.2)
+    assert "매수" not in describe("climb_5m", m) and "30분" in describe("climb_5m", m)
+    # 거래대금이 평소 수준이면 넘지 않는다
+    m = evaluate(_climb_state(cfg, now, steady, usual).get(SYM), b, cfg.live, now)
+    assert "climb_5m" not in m.triggered and m.ratios["climb_5m"] < 1
+    # 한 봉에 몰아서 오른 것(한 방 급등)은 넘지 않는다
+    spike = [(100.0, 100.05), (100.05, 100.1), (100.1, 100.15), (100.15, 100.2), (100.2, 100.25), (100.25, 101.6)]
+    m = evaluate(_climb_state(cfg, now, spike, hot).get(SYM), b, cfg.live, now)
+    assert "climb_5m" not in m.triggered and m.climb_share > r.climb_max_bar_share
+    # 양봉이 모자라면 넘지 않는다
+    choppy = [(100.0, 100.8), (100.8, 100.6), (100.6, 101.3), (101.3, 101.1), (101.1, 101.6), (101.6, 101.5)]
+    m = evaluate(_climb_state(cfg, now, choppy, hot).get(SYM), b, cfg.live, now)
+    assert "climb_5m" not in m.triggered and m.climb_up == 3
+    # 내린 종목은 넘지 않는다
+    down = [(o, c) for c, o in reversed(steady)]
+    m = evaluate(_climb_state(cfg, now, down, hot).get(SYM), b, cfg.live, now)
+    assert "climb_5m" not in m.triggered and m.ratios["climb_5m"] == 0
+
+
+def test_climb_5m_missing_bar_is_not_judged(cfg):
+    """빠진 5분봉을 메우지 않는다: 하나라도 없으면 판단 불가(준비 중)."""
+    now = T0 + 2 * H1 + 30_000
+    steady = [(100.0, 100.3), (100.3, 100.6), (100.6, 100.9), (100.9, 101.2), (101.2, 101.5), (101.5, 101.8)]
+    m = evaluate(_climb_state(cfg, now, steady, 1e9, skip=2).get(SYM), B(), cfg.live, now)
+    assert m.climb_pct is None and "climb_5m" in m.warming and "climb_5m" not in m.ratios

@@ -125,6 +125,11 @@ class RulesCfg(BaseModel):
     funding_abs_min: float
     liq_5m_ratio: float
     liq_5m_min_usdt: float
+    climb_bars: int = Field(ge=2, le=24)
+    climb_min_up_bars: int = Field(ge=1)
+    climb_rise_min_pct: float = Field(gt=0)
+    climb_max_bar_share: float = Field(gt=0, le=1)
+    climb_vol_mult: float = Field(gt=0)
     moved_24h_pct: float
     min_turnover_24h_usdt: float
     score_clip: float

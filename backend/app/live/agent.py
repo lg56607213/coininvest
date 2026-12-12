@@ -40,7 +40,7 @@ from app.storage.parquet_store import ParquetStore
 
 log = logging.getLogger("live.agent")
 ROW_ROUND = {"chg_5m": 2, "chg_1h": 2, "chg_24h": 2, "rvol_1h": 2, "rvol_5m": 2, "oi_chg_1h": 2,
-             "rvol_1h_recent": 2, "rvol_5m_recent": 2,
+             "rvol_1h_recent": 2, "rvol_5m_recent": 2, "climb_pct": 2, "climb_share": 2, "climb_vol": 2,
              "liq_ratio": 2, "score": 2}
 
 
@@ -121,6 +121,7 @@ class Agent:
         self._start_streams()
         self._tasks += [asyncio.create_task(self._pusher(), name="pusher"),
                         asyncio.create_task(self._scheduler(), name="scheduler"),
+                        asyncio.create_task(self._warm_5m(), name="warm_5m"),
                         asyncio.create_task(self._warm_oi(), name="warm_oi"),
                         asyncio.create_task(self._watch_slow(), name="watch_slow")]
 
@@ -436,6 +437,22 @@ class Agent:
         self.baselines = await asyncio.to_thread(compute_baselines, self.cfg, self.store, as_of)
         self.baseline_as_of = as_of
         log.info("baselines for %d symbols (as_of=%d)", len(self.baselines), as_of)
+
+    async def _warm_5m(self) -> None:
+        """가동 직후 '꾸준한 상승' 판정에 쓸 최근 확정 5분봉을 REST로 채운다(없으면 그 종목은 봉이 쌓일 때까지 준비 중)."""
+        n = self.live.rules.climb_bars + 2
+        for sym in list(self.symbols):
+            try:
+                now = now_ms() - self.clock_offset_ms
+                df = await asyncio.to_thread(self.provider.kline_interval, sym, now - n * M5, now, "5", M5)
+                self.state.warm_5m(sym, [Bar(start=x["open_time"], interval_ms=M5, open=x["open"], high=x["high"], low=x["low"],
+                                             close=x["close"], volume=x["volume"], turnover=x["turnover"], confirm=True,
+                                             ts=x["close_time"]) for x in df.to_dicts()])
+            except RateLimitBanned:
+                log.error("5m warmup stopped: IP rate limit")
+                return
+            except Exception as e:
+                log.warning("5m warmup %s: %s", sym, e)
 
     async def _warm_oi(self) -> None:
         self.oi_warm["total"] = len(self.symbols)

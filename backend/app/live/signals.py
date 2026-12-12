@@ -19,6 +19,7 @@ RULE_LABELS = {
     "oi_1h": "미결제약정 급변(1시간)",
     "funding": "펀딩비 극단값",
     "liq_5m": "대량 청산(5분)",
+    "climb_5m": "꾸준한 상승(5분봉)",
 }
 
 
@@ -42,6 +43,11 @@ class Metrics:
     next_funding_ms: int | None = None
     liq_5m: float | None = None          # USDT
     liq_ratio: float | None = None       # 배(평소 5분 거래대금 대비)
+    climb_pct: float | None = None       # 최근 확정 5분봉 climb_bars 개의 등락 %(첫 봉 시가 → 마지막 봉 종가)
+    climb_up: int | None = None          # 그중 양봉 수
+    climb_bars: int | None = None
+    climb_share: float | None = None     # 가장 많이 오른 한 봉이 전체 상승폭에서 차지하는 비율
+    climb_vol: float | None = None       # 그 구간 거래대금 ÷ 최근 24시간 같은 길이 평소
     ratios: dict[str, float] = field(default_factory=dict)
     triggered: list[str] = field(default_factory=list)
     score: float = 0.0
@@ -112,6 +118,19 @@ def evaluate(st: SymbolState, base: SymbolBaseline | None, cfg: LiveCfg, now: in
     else:
         m.warming.append("baseline")
 
+    cb = st.recent_5m(r.climb_bars, now)
+    if cb is None:
+        m.warming.append("climb_5m")
+    elif cb[0].open > 0:
+        m.climb_bars = len(cb)
+        m.climb_pct = (cb[-1].close / cb[0].open - 1.0) * 100.0
+        m.climb_up = sum(b.close > b.open for b in cb)
+        if m.climb_pct > 0:
+            m.climb_share = max((b.close / b.open - 1.0) * 100.0 for b in cb if b.open > 0) / m.climb_pct
+        recent = getattr(base, "turnover_recent", None) if base is not None else None
+        if recent:
+            m.climb_vol = sum(b.turnover for b in cb) / (recent / 12.0 * len(cb))
+
     ratios: dict[str, float] = {}
     # 거래대금: 평소 대비와 최근 대비 중 작은 쪽 → 둘 다 넘어야 ratio >= 1
     if m.rvol_1h is not None:
@@ -136,6 +155,11 @@ def evaluate(st: SymbolState, base: SymbolBaseline | None, cfg: LiveCfg, now: in
         elif m.funding <= base.funding_low and m.funding < 0:
             ratios["funding"] = min(abs_ratio,
                                     1.0 + (base.funding_low - m.funding) / max(abs(base.funding_low), 1e-4))
+    if m.climb_pct is not None and m.climb_vol is not None:
+        # 상승폭·거래대금 중 작은 쪽. 양봉 수가 모자라거나 한 봉에 몰려 올랐으면 기준 아래로 둔다
+        cr = min(m.climb_pct / r.climb_rise_min_pct, m.climb_vol / r.climb_vol_mult)
+        steady = m.climb_up >= r.climb_min_up_bars and m.climb_share is not None and m.climb_share <= r.climb_max_bar_share
+        ratios["climb_5m"] = max(cr, 0.0) if steady else max(min(cr, 0.99), 0.0)
     if m.liq_ratio is not None and m.liq_5m is not None:
         lr = m.liq_ratio / r.liq_5m_ratio
         ratios["liq_5m"] = lr if m.liq_5m >= r.liq_5m_min_usdt else min(lr, 0.99)
@@ -175,4 +199,7 @@ def describe(rule: str, m: Metrics) -> str:
         return f"펀딩비 {m.funding * 100:.4f}% (최근 90일 {side} 극단 범위 밖)"
     if rule == "liq_5m":
         return f"5분 청산 {_fmt_usd(m.liq_5m or 0)} (평소 5분 거래대금의 {m.liq_ratio:.2f}배)"
+    if rule == "climb_5m":
+        return (f"최근 {m.climb_bars * 5}분(5분봉 {m.climb_bars}개) 동안 {m.climb_pct:+.2f}%, 양봉 {m.climb_up}개, "
+                f"거래대금 최근 24시간 평소의 {m.climb_vol:.1f}배")
     return rule

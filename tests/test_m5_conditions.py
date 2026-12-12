@@ -122,6 +122,9 @@ def test_history_counts_onsets_with_one_hour_outcome(cfg):
     assert r["by_symbol"][SYM]["n"] == len(onset) > 5
     assert r["by_symbol"][SYM]["up"] == sum(cl[i + 12] > cl[i] for i in onset)                # 12봉(1시간) 뒤 종가
     assert r["all"]["n"] == sum(v["n"] for v in r["by_symbol"].values()) and r["baseline"]["n"] > r["all"]["n"]
+    lo, hi = r["span_ms"]
+    assert r["split_ms"] == (lo + hi) // 2 and r["all"]["first"]["n"] + r["all"]["second"]["n"] == r["all"]["n"]      # 저장 기간의 가운데로 앞·뒤를 나눈다
+    assert r["all"]["first"]["n"] > 0 and r["all"]["second"]["n"] > 0
     assert "5분봉이 마감될 때마다" in r["notes"][0] and ch.unsupported(_cond([("chg_5m", ">=", 1)])) is None
     assert ch.spec_hash(cfg, c) != ch.spec_hash(cfg, c.model_copy(update={"interval": "60"}))
     assert ch.features_m5(cfg, store, "NOPEUSDT", c, T0) is None

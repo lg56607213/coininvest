@@ -247,7 +247,9 @@ def compute(cfg: AppConfig, c: UserCondition, store: ParquetStore | None = None,
             by_symbol[s] = {"n": int(f.size), "up": int((f > 0).sum()), "down": int((f < 0).sum())}
     f = np.concatenate(ev_f) if ev_f else np.array([])
     ts = np.concatenate(ev_t) if ev_t else np.array([])
-    first, second = f[ts < t.split_ms], f[ts >= t.split_ms]
+    # 5분봉은 저장 기간이 짧아 1시간봉용 기준일(split_ms)보다 뒤에 몰린다 → 저장 기간의 가운데로 나눈다
+    split = (lo + hi) // 2 if five and lo is not None else t.split_ms
+    first, second = f[ts < split], f[ts >= split]
     notes = ["5분봉이 마감될 때마다 그때까지 공개된 자료만으로 조건을 다시 판정했습니다. 저장된 5분봉 기간만큼만 셉니다." if five else
              "매시 정각(1시간봉 마감)에 그때까지 공개된 자료만으로 조건을 다시 판정했습니다.",
              "조건이 새로 성립한 시각만 셉니다. 실시간 화면의 순위 상위만이 아니라 조건에 맞은 모든 종목을 셉니다.",
@@ -263,7 +265,7 @@ def compute(cfg: AppConfig, c: UserCondition, store: ParquetStore | None = None,
                                                     "second": {"n": int(second.size), "up_pct": _stat(second, t.big_move_pct)["up_pct"]}},
                   "baseline": {"n": base_n, "up_pct": round(100 * base_up / base_n, 1) if base_n else None,
                                "down_pct": round(100 * base_dn / base_n, 1) if base_n else None},
-                  "by_symbol": by_symbol, "symbols": used, "span_ms": [lo, hi], "split_ms": t.split_ms,
+                  "by_symbol": by_symbol, "symbols": used, "span_ms": [lo, hi], "split_ms": split,
                   "elapsed_sec": round(time.time() - t0, 1), "notes": notes}
 
 

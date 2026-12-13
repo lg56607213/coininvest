@@ -29,6 +29,19 @@ def host_allowed(endpoint: str, allowed: list[str]) -> bool:
     return u.scheme == "https" and any(host == a or host.endswith("." + a) for a in allowed)
 
 
+def for_all(rule: str) -> bool:
+    """추적·AI조언·조건 알림은 모든 기기로, 레이더 신호는 켠 기기로만 보낸다."""
+    return rule.startswith(("watch_", "advice_", "cond_"))
+
+
+def event_payload(ev: dict, labels: dict) -> dict:
+    sym = ev["symbol"]
+    base = sym[:-4] if sym.endswith("USDT") else sym
+    return {"title": f"{base} · {labels.get(ev['rule'], ev['rule']).replace('추적: ', '')}",
+            "body": f"{ev['message']}\n(관측값, 매매 권유 아님)",
+            "url": "/#/advice" if ev["rule"].startswith("advice_") else f"/#/s/{sym}", "tag": f"{sym}:{ev['rule']}"}
+
+
 class PushService:
     def __init__(self, cfg: PushCfg, db_path: Path, key_path: Path, sender: Sender | None = None):
         self.c, self.key_path = cfg, key_path
@@ -42,6 +55,9 @@ class PushService:
         self.db.execute("""CREATE TABLE IF NOT EXISTS push_subs (
             endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, radar INTEGER NOT NULL DEFAULT 0,
             label TEXT, created_ms INTEGER NOT NULL, last_ok_ms INTEGER, disabled_ms INTEGER, last_error TEXT)""")
+        self.db.execute("""CREATE TABLE IF NOT EXISTS push_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, title TEXT NOT NULL, body TEXT, url TEXT, tag TEXT,
+            radar INTEGER NOT NULL DEFAULT 0, sent INTEGER, failed INTEGER)""")      # sent NULL = 기록 기능 전의 신호로 채운 줄
         self.db.commit()
         if cfg.enabled:
             try:
@@ -117,6 +133,25 @@ class PushService:
         except WebPushException as e:
             return e.response.status_code if e.response is not None else 0
 
+    # ---- 보낸 알림 기록(알림 메뉴) ---------------------------------------------
+    def log_add(self, ts: int, payload: dict, radar_only: bool, sent: int | None = None, failed: int | None = None) -> None:
+        with self._lock:
+            self.db.execute("INSERT INTO push_log(ts, title, body, url, tag, radar, sent, failed) VALUES (?,?,?,?,?,?,?,?)",
+                            (ts, payload.get("title") or "", payload.get("body"), payload.get("url"), payload.get("tag"),
+                             int(radar_only), sent, failed))
+            self.db.commit()
+
+    def log_count(self) -> int:
+        with self._lock:
+            return self.db.execute("SELECT COUNT(*) FROM push_log").fetchone()[0]
+
+    def log_recent(self, limit: int | None = None) -> list[dict]:
+        with self._lock:
+            cur = self.db.execute("SELECT id, ts, title, body, url, tag, radar, sent, failed FROM push_log ORDER BY ts DESC, id DESC LIMIT ?",
+                                  (min(limit or self.c.log_limit, self.c.log_limit),))
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, r)) | {"radar": bool(r[6])} for r in cur.fetchall()]
+
     def send(self, payload: dict, radar_only: bool = False) -> dict:
         """모든 기기로 보낸다. radar_only=True 면 '레이더 신호도 받기'를 켠 기기만. 결과 건수를 돌려준다."""
         out = {"sent": 0, "failed": 0, "removed": 0}
@@ -145,6 +180,7 @@ class PushService:
                     self.db.execute("UPDATE push_subs SET last_error = ? WHERE endpoint = ?",
                                     (f"HTTP {code}" if code else "전송 실패", sub["endpoint"]))
                 self.db.commit()
+        self.log_add(now_ms(), payload, radar_only, out["sent"], out["failed"])
         return out
 
     def send_events(self, events: list[dict], labels: dict) -> None:
@@ -152,11 +188,7 @@ class PushService:
         for ev in events:
             if not ev.get("notify"):
                 continue
-            sym = ev["symbol"]
-            base = sym[:-4] if sym.endswith("USDT") else sym
-            self.send({"title": f"{base} · {labels.get(ev['rule'], ev['rule']).replace('추적: ', '')}",
-                       "body": f"{ev['message']}\n(관측값, 매매 권유 아님)", "url": "/#/advice" if ev["rule"].startswith("advice_") else f"/#/s/{sym}",
-                       "tag": f"{sym}:{ev['rule']}"}, radar_only=not ev["rule"].startswith(("watch_", "advice_", "cond_")))
+            self.send(event_payload(ev, labels), radar_only=not for_all(ev["rule"]))
 
     def close(self) -> None:
         self.db.close()

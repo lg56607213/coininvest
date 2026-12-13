@@ -379,3 +379,12 @@ table.frames tr:last-child td { border-bottom: 0; }
 @media (max-width: 900px) { .alevels { grid-template-columns: 1fr 1fr; } .acols { grid-template-columns: 1fr; }
   .ascore { align-items: flex-start; } .anum b { font-size: 28px; } .aRow .pick { flex: 1 1 100%; } #aPx { flex: 1 1 110px; } }
 @media (max-width: 520px) { .alevels { grid-template-columns: 1fr; } }
+
+/* 알림 메뉴 */
+.alDay { margin-top: 10px; }
+.alRow { display: grid; grid-template-columns: 48px 1fr; gap: 8px; padding: 8px 2px; border-top: 1px solid var(--line); color: inherit; text-decoration: none; font-size: 13px; line-height: 1.5; }
+.alRow:hover { background: var(--panel2); }
+.alTime { color: var(--dim); font-variant-numeric: tabular-nums; }
+.alMain { min-width: 0; overflow-wrap: anywhere; }
+.alMain b { font-weight: 600; }
+.alSent { font-size: 11.5px; }

@@ -141,6 +141,8 @@ live:
     subject: "https://www.coininvest.co.kr"   # 푸시 서비스에 알리는 발신 사이트 주소(규격상 필수)
     ttl_sec: 3600               # 기기가 꺼져 있으면 이 시간까지만 보관했다 전달
     timeout_sec: 10
+    log_limit: 300              # 알림 메뉴에 보여 주는 최근 알림 수
+    log_seed_hours: 48          # 알림 기록이 비어 있으면(기록 기능을 넣기 전) 이 시간 안의 알림 대상 신호로 채운다
     allowed_hosts:              # 구독 주소로 받는 푸시 서버(그 밖의 주소는 거절)
       - fcm.googleapis.com
       - push.apple.com

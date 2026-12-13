@@ -164,6 +164,8 @@ class PushCfg(BaseModel):
     subject: str
     ttl_sec: int
     timeout_sec: float
+    log_limit: int = Field(ge=1)
+    log_seed_hours: float = Field(ge=0)
     allowed_hosts: list[str]
 
 

@@ -269,7 +269,7 @@ def test_advisor_auto_api_push_and_lock(cfg, tmp_path):
     fc = FakeClient([FakeStream(["등록 의견"]), FakeStream(["점검 의견"])])
     svc = _svc(cfg, tmp_path, fc)
     sent: list[dict] = []
-    push = SimpleNamespace(ready=True, send=lambda payload, radar_only=False: sent.append(payload | {"radar_only": radar_only}),
+    push = SimpleNamespace(ready=True, log_count=lambda: 1, send=lambda payload, radar_only=False: sent.append(payload | {"radar_only": radar_only}),
                            send_events=lambda evs, labels: None, status=lambda e=None: {})
     app = create_app(a, start_agent=False, advisor=svc, push=push)
     c, auto = TestClient(app), app.state.advisor_auto

@@ -19,6 +19,7 @@ GET /manifest.webmanifest, /sw.js, /static/icons/…  홈 화면 아이콘 설�
 GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
 GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다) / advisor(자동 의견 도착)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
+GET /api/alerts           보낸 알림 기록(알림 메뉴)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
 GET|POST /login           자체 비밀번호 로그인(운영 서버에서만 켜짐, app.api.auth)
@@ -46,6 +47,7 @@ from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
 from app.live.klines import KlineService
 from app.research import cond_history
+from app.live import push as push_mod
 from app.live.push import PushService
 from app.live.signals import RULE_LABELS
 from app.live.watch import WATCH_GROUPS, WATCH_LABELS
@@ -158,6 +160,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if push.ready and any(e.get("notify") for e in evs):
             threading.Thread(target=push.send_events, args=(evs, labels), daemon=True).start()
     agent.event_hooks.append(push_events)
+    if push.ready and push.log_count() == 0:       # 알림 기록을 넣기 전에 울린 알림: 저장된 신호 중 알림 대상이던 것으로 한 번 채운다
+        since = user_conditions.now_ms() - int(agent.live.push.log_seed_hours * 3_600_000)
+        for ev in reversed(agent.events.recent(2000)):
+            if ev["ts"] >= since and (push_mod.for_all(ev["rule"]) or len(ev["rules_now"]) >= agent.live.alerts.browser_min_rules):
+                push.log_add(ev["ts"], push_mod.event_payload(ev, labels), not push_mod.for_all(ev["rule"]))
     agent.cond_hooks.append(push_events)           # 조건 자동 확인: 푸시만 보낸다(자동 의견 훅에는 넣지 않는다 = 사용료 없음)
     app.state.push = push
     app.add_middleware(AuthMiddleware, auth=auth)
@@ -626,6 +633,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     async def push_unsubscribe(body: PushEndpoint) -> dict:
         push.unsubscribe(body.endpoint)
         return push.status(body.endpoint)
+
+    @app.get("/api/alerts")
+    async def alerts_list(limit: int | None = None) -> dict:
+        """휴대폰으로 보낸 알림 기록(최근 것부터)."""
+        return {"items": push.log_recent(limit), "push": push.status()}
 
     @app.post("/api/push/test")
     async def push_test() -> dict:

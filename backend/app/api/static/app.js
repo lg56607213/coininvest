@@ -7,10 +7,11 @@ import * as ta from "./menu-ta.js";
 import * as conditions from "./menu-conditions.js";
 import * as trades from "./menu-trades.js";
 import * as advice from "./menu-advice.js";
+import * as alerts from "./menu-alerts.js";
 import * as detail from "./detail.js";
 import * as push from "./push.js";
 
-const VIEWS = { home, radar, ta, conditions, trades, advice };
+const VIEWS = { home, radar, ta, conditions, trades, advice, alerts };
 let current = null, lastTab = "#/home", ready = false;
 
 function route() {

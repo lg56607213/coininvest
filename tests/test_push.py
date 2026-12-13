@@ -196,3 +196,28 @@ def test_real_send_path_encrypts_and_signs(cfg, tmp_path):
     assert code == 201 and h["content-encoding"] == "aes128gcm" and h["ttl"] == str(cfg.live.push.ttl_sec)
     assert h["authorization"].startswith("vapid t=") and f"k={p.public_key}" in h["authorization"]   # 애플·구글이 받는 방식
     assert "COMP".encode() not in got["body"]                                                          # 본문은 암호화되어 나간다
+
+
+def test_alert_log_records_sent_pushes_and_seeds_from_past_events(cfg, tmp_path):
+    """알림 메뉴: 보낸 알림을 기록해 최근 것부터 돌려준다. 기록이 비어 있으면 저장된 알림 대상 신호로 한 번 채운다(모의)."""
+    s = Sent()
+    a = _agent(cfg)
+    now = int(time.time() * 1000)
+    a.events.record(now - 3_600_000, SYM, "watch_loss", 1.0, "매수가 대비 -9%", 100.0, ["watch_loss"], now)
+    a.events.record(now - 1_800_000, SYM, "vol_spike", 5.0, "평소의 5배", 100.0, ["vol_spike"], now)             # 규칙 1개 = 알림 대상 아님
+    a.events.record(now - 900_000, SYM, "vol_spike", 5.0, "평소의 6배", 100.0, ["vol_spike", "price_5m"], now)   # 레이더 알림
+    a.events.record(now - 100 * 3_600_000, SYM, "watch_loss", 1.0, "오래된 알림", 100.0, ["watch_loss"], now)     # 기간 밖
+    svc = _svc(cfg, tmp_path, s)
+    c = TestClient(create_app(a, start_agent=False, push=svc))
+    items = c.get("/api/alerts").json()["items"]
+    assert [(i["body"].split("\n")[0], i["radar"], i["sent"]) for i in items] == [("평소의 6배", True, None), ("매수가 대비 -9%", False, None)]
+    assert items[1]["url"] == f"/#/s/{SYM}"
+    svc.subscribe(EP, KEYS["p256dh"], KEYS["auth"])
+    svc.send({"title": "X · 조건에 맞는 종목", "body": "사용자조건2에 새로 맞음", "url": "/#/s/XUSDT", "tag": "t"})
+    svc.send({"title": "레이더", "body": "b", "url": "/", "tag": "r"}, radar_only=True)                           # 받는 기기 없음도 기록
+    top = c.get("/api/alerts").json()["items"][:2]
+    assert {(i["title"], i["sent"], i["radar"]) for i in top} == {("X · 조건에 맞는 종목", 1, False), ("레이더", 0, True)}
+    assert len(c.get("/api/alerts", params={"limit": 1}).json()["items"]) == 1
+    assert TestClient(create_app(a, start_agent=False, push=svc), follow_redirects=False).get("/api/alerts").status_code == 200
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert 'data-tab="alerts"' in html and 'id="view-alerts"' in html and (STATIC / "menu-alerts.js").exists()

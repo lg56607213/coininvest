@@ -37,7 +37,7 @@ function opinion() {
   const m = o?.latest;
   let text;
   if (!o) text = '<span class="dim">불러오는 중…</span>';
-  else if (!o.ready && !m) text = '<span class="dim">Anthropic API 키를 등록하면 코인을 고를 때마다 기법들을 종합한 분석 의견이 여기에 나옵니다. [이 코인 논의]를 눌러 등록하세요.</span>';
+  else if (!o.ready && !m) text = '<span class="dim">Anthropic API 키를 등록하고 [분석 의견 받기]를 누르면 기법들을 종합한 분석 의견이 여기에 나옵니다. [이 코인 논의]를 눌러 등록하세요.</span>';
   else if (m) text = `<div class="wopText">${esc(m.text)}</div>${m.note ? `<div class="wopNote">${esc(m.note)}</div>` : ""}`;
   else text = o.pending ? '<span class="dim">기법들을 종합해 의견을 쓰는 중…</span>' : '<span class="dim">아직 분석 의견이 없습니다. [분석 의견 받기]를 누르세요.</span>';
   const h = `<div class="card wop taop"><div class="wopHead"><h4>분석 의견 · ${base(T.sym)}</h4>${
@@ -98,7 +98,7 @@ async function load() {
 
 function choose(sym) {
   T.sym = sym; T.a = null; T.f = null; T.op = null; T.opErr = ""; localStorage.setItem(LS, sym); remember(sym);
-  chips(); head(); opinion(); body(); load(); loadOpinion(true);
+  chips(); head(); opinion(); body(); load(); loadOpinion();           // 사용료 절약(2026-12-13): 코인을 골라도 자동으로 부르지 않는다. [분석 의견 받기]를 눌러야 부른다
 }
 
 export function init() {

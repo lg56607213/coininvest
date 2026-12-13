@@ -63,10 +63,12 @@ async function load() {
 
 export function show() { load(); }
 
-$("alReload").addEventListener("click", load);
-$("alSet").addEventListener("change", (e) => { const t = e.target; if (t.dataset.alkind) saveKind(t); else if (t.dataset.alcond) saveCond(t); });
-setInterval(() => { if ($("view-alerts").classList.contains("on")) load(); }, 60_000);       // 조건 조회 알림은 신호 없이도 오므로 주기적으로 다시 읽는다
-on("signals", (evs) => {                       // 새 알림이 울리면 조금 뒤(전송이 끝난 뒤) 다시 읽는다
-  if (!$("view-alerts").classList.contains("on") || !evs.some((e) => e.notify)) return;
-  clearTimeout(timer); timer = setTimeout(load, 4000);
-});
+export function init() {
+  $("alReload").addEventListener("click", load);
+  $("alSet").addEventListener("change", (e) => { const t = e.target; if (t.dataset.alkind) saveKind(t); else if (t.dataset.alcond) saveCond(t); });
+  setInterval(() => { if ($("view-alerts").classList.contains("on")) load(); }, 60_000);       // 조건 조회 알림은 신호 없이도 오므로 주기적으로 다시 읽는다
+  on("signals", (evs) => {                       // 새 알림이 울리면 조금 뒤(전송이 끝난 뒤) 다시 읽는다
+    if (!$("view-alerts").classList.contains("on") || !evs.some((e) => e.notify)) return;
+    clearTimeout(timer); timer = setTimeout(load, 4000);
+  });
+}

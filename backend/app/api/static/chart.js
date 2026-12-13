@@ -13,6 +13,8 @@ const sec = (ms) => Math.floor(ms / 1000);
 const MAIN_STRETCH = 5;      // 캔들 창 높이 = 보조 창 하나의 5배
 
 export const OVERLAYS = [["ma_f", "이평"], ["ma_s", "이평"], ["ma_l", "이평"], ["bb", "볼린저"]];
+const VOL_STRETCH = 1.6;
+const NARROW = window.matchMedia("(max-width: 900px)");
 export const PANES = [["vol", "거래대금"], ["rsi", "RSI"], ["macd", "MACD"], ["oi", "미결제약정"], ["funding", "펀딩비"]];
 
 export class SymbolChart {
@@ -27,6 +29,8 @@ export class SymbolChart {
     const daily = d.interval_ms >= 86_400_000;
     const chart = this.chart = LC.createChart(this.el, {
       autoSize: true,
+      // 휴대폰: 차트 위에서 위아래로 밀면 페이지가 움직인다(아래쪽 거래대금·지표 패널과 옆 정보까지 내려 볼 수 있게). 좌우로 밀면 차트가 움직인다.
+      handleScroll: { vertTouchDrag: !NARROW.matches },
       layout: { background: { color: "#0e1116" }, textColor: C.text, attributionLogo: true,
         panes: { separatorColor: C.line, separatorHoverColor: "#33404f", enableResize: true } },
       grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
@@ -80,7 +84,8 @@ export class SymbolChart {
       s.funding.setData(d.funding.map(([t, v]) => ({ time: sec(t), value: v * 100, color: v >= 0 ? C.up : C.down }))); }
     const panes = chart.panes();
     panes[0].setStretchFactor(MAIN_STRETCH);
-    for (let i = 1; i < panes.length; i++) panes[i].setStretchFactor(1);
+    for (let i = 1; i < panes.length; i++) panes[i].setStretchFactor(i === this.paneOf.vol ? VOL_STRETCH : 1);     // 거래대금 패널은 다른 아래 패널보다 크게
+    this.el.parentElement.style.setProperty("--panes", panes.length - 1);     // 휴대폰에서는 패널 수만큼 차트를 길게 잡는다(style.css)
     this.markers = LC.createSeriesMarkers(s.candle, []);
     this.entryLine = null;
     chart.subscribeCrosshairMove((p) => this.legend(p.time != null ? this.byTime.get(p.time) : null));

@@ -192,7 +192,10 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   #holdStrip { display: none; }
   #timelineBox { display: none; }
   #timelineBox.show { display: flex; position: fixed; inset: var(--head) 0 0 0; width: auto; z-index: 20; }
-  .dbody { grid-template-columns: 1fr; grid-template-rows: 62vh auto; overflow: auto; }
+  /* 휴대폰: 코인 화면 전체를 위아래로 내려 본다. 차트는 가격 패널 + 아래 패널(거래대금·RSI…) 수만큼 길어져 잘리지 않는다 */
+  #view-detail.on { display: block; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .dbody { display: block; overflow: visible; }
+  .chartwrap { height: calc(250px + var(--panes, 1) * 120px); }
   .dside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
   .dhead { gap: 10px; }
   .dhead .sp { margin-left: 0; }
@@ -237,7 +240,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .tech ul { margin: 8px 0 0; padding-left: 16px; font-size: 12.5px; line-height: 1.55; }
 .tech .reading { margin: 8px 0 0; padding: 7px 9px; background: #141a22; border-left: 2px solid var(--accent); border-radius: 0 6px 6px 0;
   font-size: 12.5px; line-height: 1.5; }
-@media (max-width: 900px) { .dbody { grid-template-columns: 1fr; }
+@media (max-width: 900px) {
   .cond { grid-template-columns: 16px 1fr; } .cond .d { grid-column: 2; }
   .wbtn { margin-left: 0; flex-basis: 100%; } .wcard { min-width: 0; flex-basis: 100%; } }
 /* 홈 화면 아이콘으로 열었을 때: 노치·하단 막대 자리를 비운다 */

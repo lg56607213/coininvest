@@ -1,5 +1,5 @@
-// 알림: 휴대폰으로 보낸 알림만 모아 본다(최근 것부터). 줄을 누르면 그 코인(또는 AI투자조언)으로 간다.
-import { $, api, esc } from "./util.js";
+// 알림: 이 기기 알림 켜기·끄기(push.js 의 pushCard), 받을 알림 종류, 사용자조건 자동 조회 간격, 휴대폰으로 보낸 알림 기록(최근 것부터).
+import { $, api, esc, postJSON } from "./util.js";
 import { on } from "./state.js";
 
 const TZ = "Asia/Seoul";
@@ -12,8 +12,36 @@ function sentTag(a) {
   return `<span class="up">기기 ${a.sent}대 전달</span>${a.failed ? ` <span class="down">· ${a.failed}대 실패</span>` : ""}`;
 }
 
+function settings(d) {
+  const lim = d.auto, box = $("alSet");
+  if (document.activeElement && box.contains(document.activeElement) && document.activeElement.tagName === "INPUT" && document.activeElement.type === "number") return;   // 입력 중이면 덮어쓰지 않는다
+  const kinds = d.kinds.map((k) => `<label class="chk"><input type="checkbox" data-alkind="${k.key}" ${k.on ? "checked" : ""}> ${esc(k.name)}</label>`).join("");
+  const conds = d.conds.map((c) => {
+    const last = c.last_ms ? `마지막 확인 ${time(c.last_ms)} · ${c.last_error ? `<span class="down">실패: ${esc(c.last_error)}</span>` : c.last_found ? `<span class="up">${c.last_found}종목</span>` : "조회 없음"}` : (c.enabled ? "첫 확인 대기" : "");
+    return `<div class="alCond"><label class="chk"><input type="checkbox" data-alcond="${esc(c.id)}" data-f="enabled" ${c.enabled ? "checked" : ""}> <b>${esc(c.name)}</b></label>
+      <label><input type="number" data-alcond="${esc(c.id)}" data-f="interval_min" value="${c.interval_min}" min="${lim.min_interval_min}" max="${lim.max_interval_min}" step="1" inputmode="numeric">분마다</label>
+      <label class="chk"><input type="checkbox" data-alcond="${esc(c.id)}" data-f="notify_empty" ${c.notify_empty ? "checked" : ""}> 없을 때도 "조회 없음" 알림</label>
+      <span class="dim alCondInfo">${esc(c.desc)}${last ? `<br>${last}` : ""}</span></div>`; }).join("");
+  box.innerHTML = `<h4>받을 알림 고르기 (모든 기기 공통)</h4><div class="alKinds">${kinds}</div>
+    <p class="dim" style="margin:4px 0 10px">레이더 특이 신호는 위 "이 기기 알림"의 체크로 기기마다 켜고 끕니다. 전부 끄고 사용자조건 알림만 받을 수도 있습니다.</p>
+    <h4>사용자조건 자동 조회 — 조건마다 켜고 간격(분)을 넣으세요</h4>
+    ${lim.enabled ? conds || '<div class="empty">저장된 조건이 없습니다.</div>' : '<div class="empty">서버 설정에서 자동 조회가 꺼져 있습니다.</div>'}
+    <p class="dim" style="margin:8px 0 0">정한 간격마다 서버가 조건을 조회해, 맞는 종목이 있으면 종목을, 없으면 "조회 없음"을 알립니다. 서버 자체 계산이라 AI 사용료가 붙지 않습니다.<span id="alSetMsg" class="down"></span></p>`;
+}
+
+async function saveKind(el) {
+  try { await postJSON("/api/alerts/kind", { kind: el.dataset.alkind, on: el.checked }); } catch (e) { el.checked = !el.checked; $("alSetMsg").textContent = " " + e.message; }
+}
+
+async function saveCond(el) {
+  const f = el.dataset.f, v = f === "interval_min" ? Number(el.value) : el.checked;
+  try { await postJSON(`/api/alerts/cond/${el.dataset.alcond}`, { [f]: v }); $("alSetMsg").textContent = ""; if (f !== "interval_min") load(); }
+  catch (e) { $("alSetMsg").textContent = " " + e.message; if (f !== "interval_min") el.checked = !el.checked; }
+}
+
 function render(d) {
   const items = d.items, p = d.push || {};
+  settings(d);
   $("alCount").textContent = items.length ? `최근 ${items.length}건` : "";
   $("alNotice").textContent = p.enabled === false ? "서버 푸시가 꺼져 있어 알림을 보내지 못합니다." : "";
   if (!items.length) { $("alList").innerHTML = '<div class="card"><div class="empty">휴대폰에 전달된 알림이 아직 없습니다.</div></div>'; return; }
@@ -36,6 +64,8 @@ async function load() {
 export function show() { load(); }
 
 $("alReload").addEventListener("click", load);
+$("alSet").addEventListener("change", (e) => { const t = e.target; if (t.dataset.alkind) saveKind(t); else if (t.dataset.alcond) saveCond(t); });
+setInterval(() => { if ($("view-alerts").classList.contains("on")) load(); }, 60_000);       // 조건 조회 알림은 신호 없이도 오므로 주기적으로 다시 읽는다
 on("signals", (evs) => {                       // 새 알림이 울리면 조금 뒤(전송이 끝난 뒤) 다시 읽는다
   if (!$("view-alerts").classList.contains("on") || !evs.some((e) => e.notify)) return;
   clearTimeout(timer); timer = setTimeout(load, 4000);

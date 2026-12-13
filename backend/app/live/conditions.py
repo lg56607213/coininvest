@@ -15,6 +15,7 @@ import math
 import sqlite3
 import statistics
 import sys
+import threading
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -584,14 +585,71 @@ class ConditionStore:
 COND_LABELS = {"cond_found": "조건에 맞는 종목"}
 
 
-def found_message(c: UserCondition, pick: dict) -> str:
-    """자동 확인 알림 문구(관측값만)."""
-    m, parts = pick.get("metrics") or {}, []
+def pick_brief(c: UserCondition, pick: dict) -> str:
+    """찾은 종목 한 줄 요약(관측값만)."""
+    m = pick.get("metrics") or {}
     if c.kind == "gradual" and m.get("rise_pct") is not None:
         parts = [f"{c.bars}시간 {m['rise_pct']:+.2f}%", f"양봉 {m['up_bars']}개", f"미결제약정 {m['oi_pct']:+.2f}%"]
     else:
         parts = [f"{n} {m[k]:+.2f}%" for k, n in (("chg_5m", "5분"), ("chg_1h", "1시간"), ("chg_24h", "24시간")) if m.get(k) is not None][:2]
-    return f"{c.name}에 새로 맞음" + (" — " + ", ".join(parts) if parts else "")
+    return ", ".join(parts)
+
+
+def found_message(c: UserCondition, pick: dict) -> str:
+    brief = pick_brief(c, pick)
+    return f"{c.name}에 새로 맞음" + (f" — {brief}" if brief else "")
+
+
+class CondAutoStore:
+    """조건별 자동 확인 설정(켬·간격·없을 때도 알림)과 마지막 확인 결과. 화면에서 바꾼 값이 설정 파일 기본값보다 우선한다."""
+    KEYS = ("enabled", "interval_min", "notify_empty", "last_ms", "last_found", "last_error")
+
+    def __init__(self, cfg: AppConfig, path: Path | None = None):
+        self.c = cfg.user_conditions.auto
+        path = path or cfg.resolve(cfg.live.events_db)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self._lock = threading.Lock()
+        self.db.execute("""CREATE TABLE IF NOT EXISTS cond_auto (cond TEXT PRIMARY KEY, enabled INTEGER, interval_min REAL,
+            notify_empty INTEGER, last_ms INTEGER, last_found INTEGER, last_error TEXT)""")
+        self.db.commit()
+
+    def get(self, cid: str) -> dict:
+        d = {"enabled": cid in self.c.ids, "interval_min": self.c.interval_min, "notify_empty": self.c.notify_empty,
+             "last_ms": None, "last_found": None, "last_error": None}
+        with self._lock:
+            row = self.db.execute(f"SELECT {', '.join(self.KEYS)} FROM cond_auto WHERE cond = ?", (cid,)).fetchone()
+        for k, v in zip(self.KEYS, row or ()):
+            if v is not None:
+                d[k] = bool(v) if k in ("enabled", "notify_empty") else v
+        return d
+
+    def _put(self, cid: str, **kv) -> None:
+        with self._lock:
+            self.db.execute("INSERT OR IGNORE INTO cond_auto(cond) VALUES (?)", (cid,))
+            for k, v in kv.items():
+                self.db.execute(f"UPDATE cond_auto SET {k} = ? WHERE cond = ?", (v, cid))
+            self.db.commit()
+
+    def set(self, cid: str, enabled: bool | None = None, interval_min: float | None = None, notify_empty: bool | None = None) -> dict:
+        kv: dict = {}
+        if interval_min is not None:
+            if not self.c.min_interval_min <= interval_min <= self.c.max_interval_min:
+                raise ValueError(f"간격은 {self.c.min_interval_min:g}~{self.c.max_interval_min:g}분 사이로 넣어 주세요")
+            kv["interval_min"] = float(interval_min)
+        if enabled is not None:
+            kv["enabled"] = int(enabled)
+        if notify_empty is not None:
+            kv["notify_empty"] = int(notify_empty)
+        if kv:
+            self._put(cid, **kv)
+        return self.get(cid)
+
+    def mark(self, cid: str, now: int, found: int | None, error: str | None) -> None:
+        self._put(cid, last_ms=now, last_found=found, last_error=error)
+
+    def close(self) -> None:
+        self.db.close()
 
 
 class PickLog:

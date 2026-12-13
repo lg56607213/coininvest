@@ -422,25 +422,38 @@ def test_climb_5m_missing_bar_is_not_judged(cfg):
     assert m.climb_pct is None and "climb_5m" in m.warming and "climb_5m" not in m.ratios
 
 
-def test_condition_auto_check_alerts_only_new_matches(cfg):
-    """조건 자동 확인: 새로 맞은 종목만 기록·알림, 같은 종목은 재알림 간격 안에 다시 알리지 않는다(모의 행)."""
+def test_condition_auto_check_runs_each_condition_on_its_own_interval(cfg):
+    """조건 자동 확인: 조건마다 켬·간격을 따로 두고, 때가 된 조건만 실행해 요약(찾음/없음)을 돌려준다(모의 행)."""
     from app.live.conditions import PickLog
-    cfg.user_conditions.auto.ids = ["u1", "없는조건"]
+    import pytest
     a = _agent(cfg)
     row = dict(symbol=SYM, price=1.0, stale=False, eligible=True, turnover_24h=5e6, chg_5m=0.5, chg_1h=2.0, chg_24h=10.0,
                rvol_1h_recent=3.0, rvol_5m_recent=2.0, oi_chg_1h=3.0, funding=0.0001, funding_high=0.0007, data_ts=T0)
     a.rows = {SYM: row}
-    evs = a.cond_auto_check(T0)
-    assert [(e["symbol"], e["rule"], e["notify"], e["cond"]) for e in evs] == [(SYM, "cond_found", True, "u1")]
-    assert "사용자조건1에 새로 맞음" in evs[0]["message"]
+    for c in a.conds.items():                                         # 기본으로 켜진 조건(u2)도 끄고 u1 만 5분 간격으로 켠다
+        a.cond_auto.set(c.id, enabled=False)
+    assert a.cond_auto_check(T0) == ([], [])
+    st = a.cond_auto.set("u1", enabled=True, interval_min=5)
+    assert st["enabled"] and st["interval_min"] == 5 and st["notify_empty"]
+    with pytest.raises(ValueError):
+        a.cond_auto.set("u1", interval_min=0.1)                       # 너무 짧은 간격은 거절
+    evs, done = a.cond_auto_check(T0)
+    assert [(e["symbol"], e["rule"], e["notify"], e["cond"]) for e in evs] == [(SYM, "cond_found", False, "u1")]
     assert not any(w in evs[0]["message"] for w in ("매수", "매도", "확률"))
-    assert "없는 조건" in a.cond_auto_info["last_error"] and a.cond_auto_info["last_ms"] == T0     # 실패는 숨기지 않는다
-    assert a.cond_auto_check(T0 + 15 * 60_000) == []                                  # 계속 맞아 있어도 다시 알리지 않는다
-    again = a.cond_auto_check(T0 + int(cfg.user_conditions.auto.realert_hours * H1) + 60_000)
-    assert len(again) == 1                                                            # 재알림 간격이 지나면 다시 알린다
+    assert [(d["cond"].id, [p["symbol"] for p in d["picks"]], d["new"], d["error"]) for d in done] == [("u1", [SYM], [SYM], None)]
+    assert a.cond_auto_check(T0 + 2 * 60_000) == ([], [])             # 간격 전에는 실행하지 않는다
+    evs, done = a.cond_auto_check(T0 + 5 * 60_000)                    # 간격이 되면 다시: 계속 맞아 있으면 요약에는 나오고 '새로'는 아니다
+    assert evs == [] and done[0]["new"] == [] and len(done[0]["picks"]) == 1
     a.rows = {SYM: row | {"chg_5m": -1.0}}
-    assert a.cond_auto_check(T0 + 100 * H1) == []                                     # 안 맞으면 알림 없음
+    evs, done = a.cond_auto_check(T0 + 10 * 60_000)                   # 안 맞으면 '없음' 요약
+    assert evs == [] and done[0]["picks"] == [] and done[0]["notify_empty"] and done[0]["error"] is None
+    assert (a.cond_auto.get("u1")["last_ms"], a.cond_auto.get("u1")["last_found"]) == (T0 + 10 * 60_000, 0)
+    a.provider = None                                                 # 점진형(u2)은 거래소 조회가 필요 → 실패는 숨기지 않고 요약에 남긴다
+    a.cond_auto.set("u1", enabled=False); a.cond_auto.set("u2", enabled=True)
+    a.rows = {SYM: row | {"turnover_24h": 5e7}}
+    _, done = a.cond_auto_check(T0 + 20 * 60_000)
+    assert done[0]["cond"].id == "u2" and (done[0]["error"] or done[0]["picks"] == [])
     book = PickLog(cfg.resolve(cfg.live.events_db))
-    assert [(p["cond"], p["kind"], p["symbol"]) for p in book.all()] == [("u1", "scan", SYM)] * 2
+    assert [(p["cond"], p["kind"], p["symbol"]) for p in book.all()] == [("u1", "scan", SYM)]
     book.close()
-    assert a.event_hooks == [] and a.cond_hooks == []                                 # 자동 의견(유료) 훅과는 따로 간다
+    assert a.event_hooks == [] and a.cond_hooks == []                 # 자동 의견(유료) 훅과는 따로 간다

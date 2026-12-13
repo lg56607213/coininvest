@@ -29,6 +29,13 @@ def host_allowed(endpoint: str, allowed: list[str]) -> bool:
     return u.scheme == "https" and any(host == a or host.endswith("." + a) for a in allowed)
 
 
+KINDS = {"watch": "추적 알림", "advice": "AI조언 알림", "cond": "사용자조건 알림"}     # 화면 [알림]에서 종류별로 켜고 끈다(서버 전체)
+
+
+def kind_of(rule: str) -> str | None:
+    return next((k for k in KINDS if rule.startswith(k + "_")), None)
+
+
 def for_all(rule: str) -> bool:
     """추적·AI조언·조건 알림은 모든 기기로, 레이더 신호는 켠 기기로만 보낸다."""
     return rule.startswith(("watch_", "advice_", "cond_"))
@@ -58,6 +65,7 @@ class PushService:
         self.db.execute("""CREATE TABLE IF NOT EXISTS push_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, title TEXT NOT NULL, body TEXT, url TEXT, tag TEXT,
             radar INTEGER NOT NULL DEFAULT 0, sent INTEGER, failed INTEGER)""")      # sent NULL = 기록 기능 전의 신호로 채운 줄
+        self.db.execute("CREATE TABLE IF NOT EXISTS push_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self.db.commit()
         if cfg.enabled:
             try:
@@ -133,6 +141,21 @@ class PushService:
         except WebPushException as e:
             return e.response.status_code if e.response is not None else 0
 
+    # ---- 알림 종류별 켜기·끄기 ------------------------------------------------
+    def kinds(self) -> dict[str, bool]:
+        with self._lock:
+            saved = dict(self.db.execute("SELECT key, value FROM push_settings").fetchall())
+        return {k: saved.get(f"kind_{k}", "1") == "1" for k in KINDS}
+
+    def set_kind(self, kind: str, on: bool) -> dict[str, bool]:
+        if kind not in KINDS:
+            raise ValueError(f"알림 종류는 {' | '.join(KINDS)} 중 하나")
+        with self._lock:
+            self.db.execute("INSERT INTO push_settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                            (f"kind_{kind}", "1" if on else "0"))
+            self.db.commit()
+        return self.kinds()
+
     # ---- 보낸 알림 기록(알림 메뉴) ---------------------------------------------
     def log_add(self, ts: int, payload: dict, radar_only: bool, sent: int | None = None, failed: int | None = None) -> None:
         with self._lock:
@@ -156,10 +179,11 @@ class PushService:
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) | {"radar": bool(r[6])} for r in cur.fetchall()]
 
-    def send(self, payload: dict, radar_only: bool = False) -> dict:
-        """모든 기기로 보낸다. radar_only=True 면 '레이더 신호도 받기'를 켠 기기만. 결과 건수를 돌려준다."""
+    def send(self, payload: dict, radar_only: bool = False, kind: str | None = None) -> dict:
+        """모든 기기로 보낸다. radar_only=True 면 '레이더 신호도 받기'를 켠 기기만. kind 를 주면 그 종류를 꺼 둔 동안은 보내지 않는다.
+        결과 건수를 돌려준다."""
         out = {"sent": 0, "failed": 0, "removed": 0}
-        if not self.ready:
+        if not self.ready or (kind and not self.kinds().get(kind, True)):
             return out
         body = json.dumps(payload, ensure_ascii=False)
         for sub in self.subs():
@@ -192,7 +216,7 @@ class PushService:
         for ev in events:
             if not ev.get("notify"):
                 continue
-            self.send(event_payload(ev, labels), radar_only=not for_all(ev["rule"]))
+            self.send(event_payload(ev, labels), radar_only=not for_all(ev["rule"]), kind=kind_of(ev["rule"]))
 
     def close(self) -> None:
         self.db.close()

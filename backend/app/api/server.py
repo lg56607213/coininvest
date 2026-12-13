@@ -19,7 +19,7 @@ GET /manifest.webmanifest, /sw.js, /static/icons/…  홈 화면 아이콘 설�
 GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
 GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다) / advisor(자동 의견 도착)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
-GET /api/alerts           보낸 알림 기록(알림 메뉴)
+GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
 GET /api/events           최근 신호
 GET /api/health           상태 요약
 GET|POST /login           자체 비밀번호 로그인(운영 서버에서만 켜짐, app.api.auth)
@@ -47,6 +47,8 @@ from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
 from app.live.klines import KlineService
 from app.research import cond_history
+from datetime import datetime, timedelta, timezone
+
 from app.live import push as push_mod
 from app.live.push import PushService
 from app.live.signals import RULE_LABELS
@@ -91,6 +93,20 @@ class PushSub(BaseModel):
     keys: PushKeys
     radar: bool = False
     label: str = Field(default="", max_length=60)
+
+
+KST = timezone(timedelta(hours=9))      # 알림 문구의 시각 표시용
+
+
+class AlertKind(BaseModel):
+    kind: str
+    on: bool
+
+
+class AlertCond(BaseModel):
+    enabled: bool | None = None
+    interval_min: float | None = None
+    notify_empty: bool | None = None
 
 
 class AdvisorKey(BaseModel):
@@ -165,7 +181,36 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         for ev in reversed(agent.events.recent(2000)):
             if ev["ts"] >= since and (push_mod.for_all(ev["rule"]) or len(ev["rules_now"]) >= agent.live.alerts.browser_min_rules):
                 push.log_add(ev["ts"], push_mod.event_payload(ev, labels), not push_mod.for_all(ev["rule"]))
-    agent.cond_hooks.append(push_events)           # 조건 자동 확인: 푸시만 보낸다(자동 의견 훅에는 넣지 않는다 = 사용료 없음)
+    def cond_payloads(done: list[dict]) -> list[dict]:
+        """조건 자동 확인 결과 → 조건마다 알림 한 건(찾음 / 조회 없음 / 확인 실패). 관측값만 적는다."""
+        out, n_max = [], agent.cfg.user_conditions.auto.push_max_symbols
+        for d in done:
+            c, picks = d["cond"], d["picks"]
+            hm = datetime.fromtimestamp(d["ts"] / 1000, KST).strftime("%H:%M")
+            if d["error"]:
+                p = {"title": f"{c.name} · 확인 실패", "body": f"{hm} 확인하지 못했습니다: {d['error']}", "url": "/#/alerts"}
+            elif picks:
+                lines = []
+                for x in picks[:n_max]:
+                    brief = user_conditions.pick_brief(c, x)
+                    lines.append(f"{x['symbol'].removesuffix('USDT')}{' (새로)' if x['symbol'] in d['new'] else ''}{' — ' + brief if brief else ''}")
+                if len(picks) > n_max:
+                    lines.append(f"외 {len(picks) - n_max}종목")
+                p = {"title": f"{c.name} · {len(picks)}종목 조회", "body": "\n".join(lines) + f"\n({hm} 확인 · 관측값, 매매 권유 아님)",
+                     "url": f"/#/s/{picks[0]['symbol']}" if len(picks) == 1 else "/#/conditions"}
+            elif d["notify_empty"]:
+                p = {"title": f"{c.name} · 조회 없음", "body": f"{hm} 확인 — 조건에 맞는 종목이 없습니다.", "url": "/#/alerts"}
+            else:
+                continue
+            out.append(p | {"tag": f"cond:{c.id}"})
+        return out
+
+    def push_cond(done: list[dict]) -> None:       # 조건 자동 확인: 푸시만 보낸다(자동 의견 훅에는 넣지 않는다 = 사용료 없음)
+        if push.ready:
+            for p in cond_payloads(done):
+                threading.Thread(target=push.send, args=(p,), kwargs={"kind": "cond"}, daemon=True).start()
+    agent.cond_hooks.append(push_cond)
+    app.state.cond_payloads = cond_payloads
     app.state.push = push
     app.add_middleware(AuthMiddleware, auth=auth)
 
@@ -292,7 +337,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         text = msg["text"] if len(msg["text"]) <= a.push_chars else msg["text"][:a.push_chars].rstrip() + "…"
         push.send({"title": f"{sym.removesuffix('USDT')} · 에이전트 의견",
                    "body": f"{msg['note'] + chr(10) if msg['note'] else ''}{text}\n(관측값에 대한 의견, 매매 권유 아님)",
-                   "url": f"/#/s/{sym}", "tag": f"{sym}:advisor"}, radar_only=sym not in agent.watch.items)
+                   "url": f"/#/s/{sym}", "tag": f"{sym}:advisor"}, radar_only=sym not in agent.watch.items,
+                  kind="watch" if sym in agent.watch.items else None)
 
     auto = AutoAdvisor(advisor, _advisor_context, advisor_done, lambda: agent.watch.items, labels)
     agent.event_hooks.append(auto.on_events)
@@ -401,7 +447,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         text = f"{plan['action']} — {plan['action_reason']}"
         text = text if len(text) <= acfg.push_chars else text[:acfg.push_chars].rstrip() + "…"
         push.send({"title": f"{msg['symbol'].removesuffix('USDT')} · AI조언 다시 분석 ({plan['score']:g}/10)",
-                   "body": f"{text}\n(AI 추정 참고 의견 · 주문은 하지 않습니다)", "url": "/#/advice", "tag": f"advice:{msg['id']}"})
+                   "body": f"{text}\n(AI 추정 참고 의견 · 주문은 하지 않습니다)", "url": "/#/advice", "tag": f"advice:{msg['id']}"}, kind="advice")
 
     advice = AdviceService(acfg, advisor, advice_book, _advice_context, advice_done)
     app.state.advice = advice
@@ -510,9 +556,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     history = cond_history.HistoryService(agent.cfg)
 
     def cond_out(c) -> dict:
-        au = uc_cfg.auto
+        au = agent.cond_auto.get(c.id) if uc_cfg.auto.enabled else {"enabled": False}
         return c.model_dump() | {"summary": user_conditions.describe(c), "explain": user_conditions.explain(c),
-                                 "auto": ({"interval_min": au.interval_min} | agent.cond_auto_info) if au.enabled and c.id in au.ids else None}
+                                 "auto": au if au["enabled"] else None}
 
     def with_why(c, picks: list[dict]) -> list[dict]:
         """찾은 종목마다 항목별 근거(지금 값·기준)를 붙인다. 점진형은 1시간봉·미결제약정을 다시 받는다(실패하면 그 항목은 판단 불가)."""
@@ -637,7 +683,30 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     @app.get("/api/alerts")
     async def alerts_list(limit: int | None = None) -> dict:
         """휴대폰으로 보낸 알림 기록(최근 것부터)."""
-        return {"items": push.log_recent(limit), "push": push.status()}
+        au = uc_cfg.auto
+        return {"items": push.log_recent(limit), "push": push.status(),
+                "kinds": [{"key": k, "name": n, "on": push.kinds()[k]} for k, n in push_mod.KINDS.items()],
+                "conds": [{"id": c.id, "name": c.name, "desc": c.desc} | agent.cond_auto.get(c.id) for c in agent.conds.items()],
+                "auto": {"enabled": au.enabled, "min_interval_min": au.min_interval_min, "max_interval_min": au.max_interval_min}}
+
+    @app.post("/api/alerts/kind")
+    async def alerts_kind(body: AlertKind) -> dict:
+        try:
+            return {"kinds": push.set_kind(body.kind, body.on)}
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.post("/api/alerts/cond/{cid}")
+    async def alerts_cond(cid: str, body: AlertCond) -> dict:
+        """조건별 자동 확인: 켬·간격(분)·없을 때도 알림. 간격을 바꾸면 다음 확인부터 적용한다."""
+        try:
+            agent.conds.get(cid, include_hidden=False)
+        except KeyError:
+            raise HTTPException(404, f"없는 조건: {cid}") from None
+        try:
+            return agent.cond_auto.set(cid, body.enabled, body.interval_min, body.notify_empty)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
 
     @app.post("/api/push/test")
     async def push_test() -> dict:

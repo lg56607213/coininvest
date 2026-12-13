@@ -106,8 +106,8 @@ class Agent:
         self.watch_extra: dict[str, dict] = {}                    # 종목 → {"cond": 조건 대조, "news": 새 공지}
         self.news_fn: Callable[[str, int], list[dict]] | None = None   # (종목, 이 시각 이후) → 거래소 공지
         self.event_hooks: list[Callable[[list[dict]], None]] = []      # 새 신호를 받는 곳(푸시 알림 등)
-        self.cond_hooks: list[Callable[[list[dict]], None]] = []       # 조건 자동 확인이 찾은 종목을 받는 곳(푸시만. 자동 의견은 부르지 않는다)
-        self.cond_auto_info: dict = {"last_ms": None, "last_error": None, "found": 0}
+        self.cond_hooks: list[Callable[[list[dict]], None]] = []       # 조건 자동 확인 결과(조건별 요약)를 받는 곳(푸시만. 자동 의견은 부르지 않는다)
+        self.cond_auto = user_conditions.CondAutoStore(cfg)       # 조건별 자동 확인 설정·마지막 결과
 
     # ---- 수명 주기 --------------------------------------------------------
     async def start(self) -> None:
@@ -342,59 +342,63 @@ class Agent:
         for sym in [s for s in self.watch_extra if s not in self.watch.items]:
             del self.watch_extra[sym]
 
-    def cond_auto_check(self, now: int | None = None) -> list[dict]:
-        """자동 확인 대상 조건을 실행해 새로 맞은 종목만 기록하고 신호로 돌려준다. 스레드에서 돈다.
-        거래소 공개 시세와 저장 자료만 쓴다(Anthropic 호출 없음). 조건 하나가 실패해도 나머지는 계속 본다."""
+    def cond_auto_check(self, now: int | None = None) -> tuple[list[dict], list[dict]]:
+        """확인할 때가 된 조건을 실행한다. 스레드에서 돈다. 거래소 공개 시세와 저장 자료만 쓴다(Anthropic 호출 없음).
+        돌려주는 것: (새로 맞은 종목의 신호, 조건별 요약[{cond, picks, new, error, notify_empty, ts}]). 조건 하나가 실패해도 나머지는 본다."""
         a = self.cfg.user_conditions.auto
         now = now or now_ms()
-        rows, evs, errors = list(self.rows.values()), [], []
-        book = user_conditions.PickLog(self.cfg.resolve(self.live.events_db))
+        rows, evs, done, book = list(self.rows.values()), [], [], None
         try:
-            seen = book.scanned_since(now - int(a.realert_hours * H1))
-            for cid in a.ids:
+            for c in self.conds.items():
+                st = self.cond_auto.get(c.id)
+                if not st["enabled"] or (st["last_ms"] and now - st["last_ms"] < st["interval_min"] * 60_000 - a.tick_sec * 500):
+                    continue
+                picks, new, err = [], [], None
                 try:
-                    c = self.conds.get(cid, include_hidden=False)
                     picks = user_conditions.scan(self.cfg, c, rows, self.provider, self.ta_values)
-                except KeyError:
-                    errors.append(f"없는 조건: {cid}")
-                    continue
                 except Exception as e:
-                    log.exception("condition auto check failed: %s", cid)
-                    errors.append(f"{cid}: {type(e).__name__}")
-                    continue
-                for i, p in enumerate(picks, 1):
-                    if (c.id, p["symbol"]) in seen:
-                        continue
-                    book.add(now, c.id, "scan", p["symbol"], p["price"], i, p["metrics"])
-                    row = self.rows.get(p["symbol"]) or {}
-                    ev = self.events.record(now, p["symbol"], "cond_found", 1.0, user_conditions.found_message(c, p),
-                                            p["price"], ["cond_found"], row.get("data_ts") or now)
-                    evs.append(ev | {"notify": True, "cond": c.id})
+                    log.exception("condition auto check failed: %s", c.id)
+                    err = f"{type(e).__name__}: {e}"[:200]
+                if picks:
+                    book = book or user_conditions.PickLog(self.cfg.resolve(self.live.events_db))
+                    seen = book.scanned_since(now - int(a.realert_hours * H1))
+                    for i, p in enumerate(picks, 1):
+                        if (c.id, p["symbol"]) in seen:
+                            continue
+                        book.add(now, c.id, "scan", p["symbol"], p["price"], i, p["metrics"])
+                        row = self.rows.get(p["symbol"]) or {}
+                        ev = self.events.record(now, p["symbol"], "cond_found", 1.0, user_conditions.found_message(c, p),
+                                                p["price"], ["cond_found"], row.get("data_ts") or now)
+                        evs.append(ev | {"notify": False, "cond": c.id})      # 휴대폰 알림은 조건별 요약 한 건으로 따로 보낸다
+                        new.append(p["symbol"])
+                self.cond_auto.mark(c.id, now, None if err else len(picks), err)
+                done.append({"cond": c, "picks": picks, "new": new, "error": err, "notify_empty": st["notify_empty"], "ts": now})
         finally:
-            book.close()
-        self.cond_auto_info.update(last_ms=now, last_error="; ".join(errors) or None, found=self.cond_auto_info["found"] + len(evs))
-        log.info("condition auto check %s: %d new%s", a.ids, len(evs), f" (errors: {errors})" if errors else "")
-        return evs
+            if book:
+                book.close()
+        if done:
+            log.info("condition auto check: %s", ", ".join(f"{d['cond'].id}={d['error'] or len(d['picks'])}" for d in done))
+        return evs, done
 
     async def _cond_auto(self) -> None:
         a = self.cfg.user_conditions.auto
-        if not a.enabled or not a.ids:
+        if not a.enabled:
             return
         while True:
-            await asyncio.sleep(a.interval_min * 60)
-            if not self.rows or self.provider is None:
+            await asyncio.sleep(a.tick_sec)
+            if not self.rows or self.provider is None or now_ms() - self.started_ms < a.warmup_sec * 1000:
                 continue
             try:
-                evs = await asyncio.to_thread(self.cond_auto_check)
-            except Exception as e:
+                evs, done = await asyncio.to_thread(self.cond_auto_check)
+            except Exception:
                 log.exception("condition auto check failed")
-                self.cond_auto_info["last_error"] = f"{type(e).__name__}: {e}"[:300]
                 continue
             if evs:
                 self._broadcast("signals", evs)
+            if done:
                 for fn in self.cond_hooks:
                     try:
-                        fn(evs)
+                        fn(done)
                     except Exception:
                         log.exception("condition hook failed")
 

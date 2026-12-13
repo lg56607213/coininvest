@@ -226,3 +226,41 @@ def test_alert_log_records_sent_pushes_and_seeds_from_past_events(cfg, tmp_path)
     assert TestClient(create_app(a, start_agent=False, push=svc), follow_redirects=False).get("/api/alerts").status_code == 200
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert 'data-tab="alerts"' in html and 'id="view-alerts"' in html and (STATIC / "menu-alerts.js").exists()
+
+
+def test_alert_kinds_and_condition_auto_settings_api(cfg, tmp_path):
+    """알림 탭: 종류별 켜기·끄기, 조건별 자동 조회 간격, 조건 결과 알림 문구(찾음/조회 없음/확인 실패). 전송은 모의."""
+    s = Sent()
+    a = _agent(cfg)
+    svc = _svc(cfg, tmp_path, s)
+    app = create_app(a, start_agent=False, push=svc)
+    c = TestClient(app)
+    svc.subscribe(EP, KEYS["p256dh"], KEYS["auth"])
+    d = c.get("/api/alerts").json()
+    assert {k["key"]: k["on"] for k in d["kinds"]} == {"watch": True, "advice": True, "cond": True}
+    u = {x["id"]: x for x in d["conds"]}
+    assert u["u2"]["enabled"] and u["u2"]["interval_min"] == 15 and not u["u1"]["enabled"]
+    r = c.post("/api/alerts/cond/u1", json={"enabled": True, "interval_min": 5, "notify_empty": False})
+    assert r.status_code == 200 and (r.json()["enabled"], r.json()["interval_min"], r.json()["notify_empty"]) == (True, 5, False)
+    assert c.post("/api/alerts/cond/u1", json={"interval_min": 0}).status_code == 422
+    assert c.post("/api/alerts/cond/zz", json={"enabled": True}).status_code == 404
+    assert c.post("/api/alerts/kind", json={"kind": "nope", "on": False}).status_code == 422
+    # 추적 알림을 끄면 추적 알림은 안 가고 사용자조건 알림은 간다
+    assert c.post("/api/alerts/kind", json={"kind": "watch", "on": False}).json()["kinds"]["watch"] is False
+    labels = {"watch_loss": "추적: 매수가 대비 손실"}
+    svc.send_events([{"symbol": SYM, "rule": "watch_loss", "message": "m", "notify": True}], labels)
+    assert s.log == []
+    u1 = a.conds.get("u1")
+    pick = {"symbol": SYM, "price": 1.0, "metrics": {"chg_5m": 0.5, "chg_1h": 2.0}}
+    mk = lambda **kw: {"cond": u1, "picks": [], "new": [], "error": None, "notify_empty": True, "ts": T0} | kw
+    ps = app.state.cond_payloads([mk(picks=[pick], new=[SYM]), mk(), mk(notify_empty=False), mk(error="TimeoutError: x")])
+    assert [p["title"] for p in ps] == ["사용자조건1 · 1종목 조회", "사용자조건1 · 조회 없음", "사용자조건1 · 확인 실패"]
+    assert "(새로)" in ps[0]["body"] and ps[0]["url"] == f"/#/s/{SYM}" and all(p["tag"] == "cond:u1" for p in ps)
+    assert not any(w in p["body"] for p in ps for w in ("매수하", "매도하", "확률"))
+    svc.send(ps[1], kind="cond")
+    assert s.log[-1][1]["title"] == "사용자조건1 · 조회 없음"
+    c.post("/api/alerts/kind", json={"kind": "cond", "on": False})
+    svc.send(ps[1], kind="cond")
+    assert len(s.log) == 1                                                            # 끈 종류는 보내지 않는다
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert html.index('id="view-alerts"') < html.index('id="pushCard"') < html.index('id="view-advice"')   # 켜기·끄기는 알림 탭에

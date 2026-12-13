@@ -373,9 +373,15 @@ class CondBlock(BaseModel):
 class CondAutoCfg(BaseModel):
     """조건 자동 확인: 주기마다 실행해 새로 맞은 종목만 알린다(외부 유료 호출 없음)."""
     enabled: bool
-    interval_min: float = Field(gt=0)
     ids: list[str]
+    interval_min: float = Field(gt=0)
+    min_interval_min: float = Field(gt=0)
+    max_interval_min: float = Field(gt=0)
+    notify_empty: bool
+    tick_sec: float = Field(gt=0)
+    warmup_sec: float = Field(ge=0)
     realert_hours: float = Field(ge=0)
+    push_max_symbols: int = Field(ge=1)
 
 
 class UserConditionsCfg(BaseModel):

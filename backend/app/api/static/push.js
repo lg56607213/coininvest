@@ -84,8 +84,8 @@ function render() {
     : !P.supported ? `<span class="dim">${isIOS && !standalone() ? "아이폰은 홈 화면 아이콘으로 열어야 켤 수 있습니다" : "이 브라우저는 푸시 알림을 지원하지 않습니다"}</span>`
     : sv && !sv.enabled ? `<span class="down">${esc(sv.error || "서버 푸시가 꺼져 있습니다")}</span>` : `<span class="dim">꺼져 있음</span>`;
   card.innerHTML = `<div class="pushrow"><b>휴대폰 알림</b>${state}
-      <span class="dim">추적 종목에서 고른 중점 항목이 새로 켜지면, 화면을 닫아 두어도 알림이 옵니다.${sv ? ` 알림 받는 기기 ${sv.devices}대.` : ""}</span>
-      ${on ? `<label class="chk"><input type="checkbox" data-push="radar" ${sv?.radar ? "checked" : ""}> 레이더의 강한 신호(추적하지 않는 종목)도 받기</label>
+      <span class="dim">이 기기로 알림을 받을지 정합니다. 켜 두면 화면을 닫아 두어도 알림이 옵니다. 어떤 알림을 받을지는 아래에서 고릅니다.${sv ? ` 알림 받는 기기 ${sv.devices}대.` : ""}</span>
+      ${on ? `<label class="chk"><input type="checkbox" data-push="radar" ${sv?.radar ? "checked" : ""}> 레이더 특이 신호(추적하지 않는 종목의 강한 신호)도 이 기기로 받기</label>
         <button data-push="test">시험 알림 보내기</button><button data-push="off">끄기</button>`
       : P.supported && sv?.enabled ? `<button data-push="on" class="primary">알림 켜기</button>` : ""}</div>
     ${installHtml()}${P.msg ? `<p class="dim" style="margin:8px 0 0">${esc(P.msg)}</p>` : ""}`;

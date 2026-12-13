@@ -373,6 +373,7 @@ class Agent:
         finally:
             book.close()
         self.cond_auto_info.update(last_ms=now, last_error="; ".join(errors) or None, found=self.cond_auto_info["found"] + len(evs))
+        log.info("condition auto check %s: %d new%s", a.ids, len(evs), f" (errors: {errors})" if errors else "")
         return evs
 
     async def _cond_auto(self) -> None:

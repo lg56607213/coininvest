@@ -434,24 +434,27 @@ def test_condition_auto_check_runs_each_condition_on_its_own_interval(cfg):
         a.cond_auto.set(c.id, enabled=False)
     assert a.cond_auto_check(T0) == ([], [])
     st = a.cond_auto.set("u1", enabled=True, interval_min=5)
+    assert a.hour_warmup_left_ms(T0) == 6 * 60_000 and a.hour_warmup_left_ms(T0 + 6 * 60_000) == 0
+    assert a.cond_auto_check(T0 + 60_000) == ([], []) and a.cond_auto.get("u1")["last_ms"] is None    # 정각 뒤 6분은 판정 불가 → 미룬다
     assert st["enabled"] and st["interval_min"] == 5 and st["notify_empty"]
     with pytest.raises(ValueError):
         a.cond_auto.set("u1", interval_min=0.1)                       # 너무 짧은 간격은 거절
-    evs, done = a.cond_auto_check(T0)
+    T1 = T0 + 10 * 60_000
+    evs, done = a.cond_auto_check(T1)
     assert [(e["symbol"], e["rule"], e["notify"], e["cond"]) for e in evs] == [(SYM, "cond_found", False, "u1")]
     assert not any(w in evs[0]["message"] for w in ("매수", "매도", "확률"))
     assert [(d["cond"].id, [p["symbol"] for p in d["picks"]], d["new"], d["error"]) for d in done] == [("u1", [SYM], [SYM], None)]
-    assert a.cond_auto_check(T0 + 2 * 60_000) == ([], [])             # 간격 전에는 실행하지 않는다
-    evs, done = a.cond_auto_check(T0 + 5 * 60_000)                    # 간격이 되면 다시: 계속 맞아 있으면 요약에는 나오고 '새로'는 아니다
+    assert a.cond_auto_check(T1 + 2 * 60_000) == ([], [])             # 간격 전에는 실행하지 않는다
+    evs, done = a.cond_auto_check(T1 + 5 * 60_000)                    # 간격이 되면 다시: 계속 맞아 있으면 요약에는 나오고 '새로'는 아니다
     assert evs == [] and done[0]["new"] == [] and len(done[0]["picks"]) == 1
     a.rows = {SYM: row | {"chg_5m": -1.0}}
-    evs, done = a.cond_auto_check(T0 + 10 * 60_000)                   # 안 맞으면 '없음' 요약
+    evs, done = a.cond_auto_check(T1 + 10 * 60_000)                   # 안 맞으면 '없음' 요약
     assert evs == [] and done[0]["picks"] == [] and done[0]["notify_empty"] and done[0]["error"] is None
-    assert (a.cond_auto.get("u1")["last_ms"], a.cond_auto.get("u1")["last_found"]) == (T0 + 10 * 60_000, 0)
+    assert (a.cond_auto.get("u1")["last_ms"], a.cond_auto.get("u1")["last_found"]) == (T1 + 10 * 60_000, 0)
     a.provider = None                                                 # 점진형(u2)은 거래소 조회가 필요 → 실패는 숨기지 않고 요약에 남긴다
     a.cond_auto.set("u1", enabled=False); a.cond_auto.set("u2", enabled=True)
     a.rows = {SYM: row | {"turnover_24h": 5e7}}
-    _, done = a.cond_auto_check(T0 + 20 * 60_000)
+    _, done = a.cond_auto_check(T1 + 20 * 60_000)
     assert done[0]["cond"].id == "u2" and (done[0]["error"] or done[0]["picks"] == [])
     book = PickLog(cfg.resolve(cfg.live.events_db))
     assert [(p["cond"], p["kind"], p["symbol"]) for p in book.all()] == [("u1", "scan", SYM)]

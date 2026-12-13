@@ -607,6 +607,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                             f"지표 항목이 든 조건은 24시간 거래대금 상위 {uc_cfg.ta_scan_max}종목 안에서 찾습니다."),
                 "metric_labels": user_conditions.METRIC_LABELS, "next": dict(zip(("id", "name"), agent.conds.next_id()))}
 
+    def warm_note() -> str | None:
+        left = agent.hour_warmup_left_ms()
+        return (f"정각 뒤 몇 분은 1시간 거래대금 환산값이 아직 없어, 이 값을 쓰는 조건은 판정하지 못합니다. "
+                f"약 {left // 60_000 + 1}분 뒤에 다시 실행해 주세요.") if left else None
+
     @app.post("/api/conditions/preview")
     async def conditions_preview(spec: dict) -> dict:
         """저장하지 않고, 기록에도 남기지 않고 지금 맞는 종목만 본다."""
@@ -659,7 +664,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                                            list(agent.rows.values()), agent.provider, agent.ta_values)
         picks = await asyncio.to_thread(with_why, c, picks)
         return {"id": c.id, "name": c.name, "desc": c.desc, "ts": user_conditions.now_ms(), "picks": picks,
-                "explain": user_conditions.explain(c)}
+                "explain": user_conditions.explain(c), "note": warm_note()}
 
     @app.get("/api/push")
     async def push_status(endpoint: str | None = None) -> dict:

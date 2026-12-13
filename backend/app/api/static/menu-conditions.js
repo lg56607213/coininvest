@@ -88,6 +88,7 @@ async function loadHist(cid) {
 function resultHtml(r, cid) {
   const mean = r.explain?.meaning;
   return `<p class="dim" style="margin:10px 0 6px">${kstFull(r.ts)} 실행 · ${r.picks.length}종목 · 순위는 관측값 순서입니다. 아래 확률은 과거 실측 비율이며 매매 권유가 아닙니다</p>` +
+    (r.note ? `<p class="down" style="margin:0 0 6px">${esc(r.note)}</p>` : "") +
     (r.picks.length ? r.picks.map((p, i) => `<div class="cpick">
         <div class="pickHead" data-s="${p.symbol}" title="눌러서 차트 보기"><span class="rk">${i + 1}</span><span class="sym">${base(p.symbol)}</span><span class="mono">${fmtPrice(p.price)}</span>
           <span class="metrics">${Object.entries(p.metrics || {}).filter(([k]) => k !== "ok").map(([k, v]) => `${esc(mlabel(k))} <b>${metric(v)}</b>`).join(" · ")}</span>

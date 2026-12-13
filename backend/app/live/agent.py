@@ -342,12 +342,20 @@ class Agent:
         for sym in [s for s in self.watch_extra if s not in self.watch.items]:
             del self.watch_extra[sym]
 
+    def hour_warmup_left_ms(self, now: int | None = None) -> int:
+        """정각 뒤 rules.rvol_1h_min_elapsed_frac 동안은 1시간 거래대금 환산값(rvol_1h·rvol_1h_recent)을 내지 않는다.
+        그동안 이 값을 쓰는 조건은 모든 종목이 '판단 불가'라, 조회하면 '없음'으로 잘못 보인다. 남은 시간(ms)을 돌려준다(0 = 판정 가능)."""
+        t = (now or now_ms()) - self.clock_offset_ms
+        return max(0, int(self.live.rules.rvol_1h_min_elapsed_frac * H1) - t % H1)
+
     def cond_auto_check(self, now: int | None = None) -> tuple[list[dict], list[dict]]:
         """확인할 때가 된 조건을 실행한다. 스레드에서 돈다. 거래소 공개 시세와 저장 자료만 쓴다(Anthropic 호출 없음).
         돌려주는 것: (새로 맞은 종목의 신호, 조건별 요약[{cond, picks, new, error, notify_empty, ts}]). 조건 하나가 실패해도 나머지는 본다."""
         a = self.cfg.user_conditions.auto
         now = now or now_ms()
         rows, evs, done, book = list(self.rows.values()), [], [], None
+        if self.hour_warmup_left_ms(now):          # 판정할 수 없는 시간에는 조회하지 않고 미룬다('조회 없음'으로 잘못 알리지 않는다)
+            return [], []
         try:
             for c in self.conds.items():
                 st = self.cond_auto.get(c.id)

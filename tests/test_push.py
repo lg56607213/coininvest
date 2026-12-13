@@ -209,14 +209,19 @@ def test_alert_log_records_sent_pushes_and_seeds_from_past_events(cfg, tmp_path)
     a.events.record(now - 100 * 3_600_000, SYM, "watch_loss", 1.0, "오래된 알림", 100.0, ["watch_loss"], now)     # 기간 밖
     svc = _svc(cfg, tmp_path, s)
     c = TestClient(create_app(a, start_agent=False, push=svc))
+    assert c.get("/api/alerts").json()["items"] == []                                 # 그때 켜져 있던 기기가 없으면 온 알림도 없다
+    svc.subscribe(EP2, KEYS["p256dh"], KEYS["auth"], radar=True)
+    svc.db.execute("UPDATE push_subs SET created_ms = ?", (now - 2 * 3_600_000,))
     items = c.get("/api/alerts").json()["items"]
     assert [(i["body"].split("\n")[0], i["radar"], i["sent"]) for i in items] == [("평소의 6배", True, None), ("매수가 대비 -9%", False, None)]
     assert items[1]["url"] == f"/#/s/{SYM}"
     svc.subscribe(EP, KEYS["p256dh"], KEYS["auth"])
     svc.send({"title": "X · 조건에 맞는 종목", "body": "사용자조건2에 새로 맞음", "url": "/#/s/XUSDT", "tag": "t"})
-    svc.send({"title": "레이더", "body": "b", "url": "/", "tag": "r"}, radar_only=True)                           # 받는 기기 없음도 기록
+    svc.unsubscribe(EP2)
+    svc.send({"title": "레이더", "body": "b", "url": "/", "tag": "r"}, radar_only=True)                           # 받은 기기 없음 = 목록에 없음
     top = c.get("/api/alerts").json()["items"][:2]
-    assert {(i["title"], i["sent"], i["radar"]) for i in top} == {("X · 조건에 맞는 종목", 1, False), ("레이더", 0, True)}
+    assert [(i["title"], i["sent"], i["radar"]) for i in top][0] == ("X · 조건에 맞는 종목", 2, False)
+    assert all(i["title"] != "레이더" for i in c.get("/api/alerts").json()["items"])
     assert len(c.get("/api/alerts", params={"limit": 1}).json()["items"]) == 1
     assert TestClient(create_app(a, start_agent=False, push=svc), follow_redirects=False).get("/api/alerts").status_code == 200
     html = (STATIC / "index.html").read_text(encoding="utf-8")

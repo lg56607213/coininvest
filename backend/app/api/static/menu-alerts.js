@@ -9,15 +9,14 @@ const time = (ms) => new Date(ms).toLocaleTimeString("ko-KR", { timeZone: TZ, ho
 
 function sentTag(a) {
   if (a.sent == null) return '<span class="dim">이전 기록(전달 여부 기록 없음)</span>';
-  if (a.sent > 0) return `<span class="up">기기 ${a.sent}대 전달</span>${a.failed ? ` <span class="down">· ${a.failed}대 실패</span>` : ""}`;
-  return `<span class="down">전달된 기기 없음</span>${a.radar ? ' <span class="dim">(레이더 신호 받기를 켠 기기 없음)</span>' : ""}`;
+  return `<span class="up">기기 ${a.sent}대 전달</span>${a.failed ? ` <span class="down">· ${a.failed}대 실패</span>` : ""}`;
 }
 
 function render(d) {
   const items = d.items, p = d.push || {};
   $("alCount").textContent = items.length ? `최근 ${items.length}건` : "";
   $("alNotice").textContent = p.enabled === false ? "서버 푸시가 꺼져 있어 알림을 보내지 못합니다." : "";
-  if (!items.length) { $("alList").innerHTML = '<div class="card"><div class="empty">아직 보낸 알림이 없습니다.</div></div>'; return; }
+  if (!items.length) { $("alList").innerHTML = '<div class="card"><div class="empty">휴대폰에 전달된 알림이 아직 없습니다.</div></div>'; return; }
   let last = "", h = "";
   for (const a of items) {
     const d0 = day(a.ts);

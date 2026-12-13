@@ -146,8 +146,12 @@ class PushService:
             return self.db.execute("SELECT COUNT(*) FROM push_log").fetchone()[0]
 
     def log_recent(self, limit: int | None = None) -> list[dict]:
+        """기기에 전달된 알림만. 기록 기능 전의 줄(sent NULL)은 그때 켜져 있던 기기가 받을 수 있었던 것만 보여 준다."""
         with self._lock:
-            cur = self.db.execute("SELECT id, ts, title, body, url, tag, radar, sent, failed FROM push_log ORDER BY ts DESC, id DESC LIMIT ?",
+            cur = self.db.execute("""SELECT id, ts, title, body, url, tag, radar, sent, failed FROM push_log l
+                WHERE l.sent > 0 OR (l.sent IS NULL AND EXISTS (SELECT 1 FROM push_subs s WHERE s.created_ms <= l.ts
+                    AND (s.disabled_ms IS NULL OR s.disabled_ms > l.ts) AND (l.radar = 0 OR s.radar = 1)))
+                ORDER BY ts DESC, id DESC LIMIT ?""",
                                   (min(limit or self.c.log_limit, self.c.log_limit),))
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) | {"radar": bool(r[6])} for r in cur.fetchall()]

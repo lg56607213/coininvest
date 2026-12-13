@@ -368,6 +368,14 @@ class CondBlock(BaseModel):
     rules: list[CondRule]
 
 
+class CondAutoCfg(BaseModel):
+    """조건 자동 확인: 주기마다 실행해 새로 맞은 종목만 알린다(외부 유료 호출 없음)."""
+    enabled: bool
+    interval_min: float = Field(gt=0)
+    ids: list[str]
+    realert_hours: float = Field(ge=0)
+
+
 class UserConditionsCfg(BaseModel):
     horizons_h: list[int]
     ta_bars: int
@@ -379,6 +387,7 @@ class UserConditionsCfg(BaseModel):
     m5_horizon_min: int
     history_dir: str
     history_ttl_hours: float
+    auto: CondAutoCfg
     blocks: list[CondBlock]
     items: list[UserCondition]
 

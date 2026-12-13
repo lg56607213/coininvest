@@ -151,13 +151,14 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     events_db = agent.cfg.resolve(agent.live.events_db)
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
     advisor = advisor or AdvisorService(agent.live.advisor, events_db, events_db.parent / agent.live.advisor.key_file)
-    labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS}
+    labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
     agent.news_fn = coin_info.news
 
     def push_events(evs: list[dict]) -> None:      # 전송은 외부 요청이라 실시간 루프 밖(스레드)에서 한다
         if push.ready and any(e.get("notify") for e in evs):
             threading.Thread(target=push.send_events, args=(evs, labels), daemon=True).start()
     agent.event_hooks.append(push_events)
+    agent.cond_hooks.append(push_events)           # 조건 자동 확인: 푸시만 보낸다(자동 의견 훅에는 넣지 않는다 = 사용료 없음)
     app.state.push = push
     app.add_middleware(AuthMiddleware, auth=auth)
 
@@ -502,7 +503,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     history = cond_history.HistoryService(agent.cfg)
 
     def cond_out(c) -> dict:
-        return c.model_dump() | {"summary": user_conditions.describe(c), "explain": user_conditions.explain(c)}
+        au = uc_cfg.auto
+        return c.model_dump() | {"summary": user_conditions.describe(c), "explain": user_conditions.explain(c),
+                                 "auto": ({"interval_min": au.interval_min} | agent.cond_auto_info) if au.enabled and c.id in au.ids else None}
 
     def with_why(c, picks: list[dict]) -> list[dict]:
         """찾은 종목마다 항목별 근거(지금 값·기준)를 붙인다. 점진형은 1시간봉·미결제약정을 다시 받는다(실패하면 그 항목은 판단 불가)."""

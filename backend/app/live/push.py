@@ -156,7 +156,7 @@ class PushService:
             base = sym[:-4] if sym.endswith("USDT") else sym
             self.send({"title": f"{base} · {labels.get(ev['rule'], ev['rule']).replace('추적: ', '')}",
                        "body": f"{ev['message']}\n(관측값, 매매 권유 아님)", "url": "/#/advice" if ev["rule"].startswith("advice_") else f"/#/s/{sym}",
-                       "tag": f"{sym}:{ev['rule']}"}, radar_only=not ev["rule"].startswith(("watch_", "advice_")))
+                       "tag": f"{sym}:{ev['rule']}"}, radar_only=not ev["rule"].startswith(("watch_", "advice_", "cond_")))
 
     def close(self) -> None:
         self.db.close()

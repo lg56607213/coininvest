@@ -581,6 +581,19 @@ class ConditionStore:
 # ---------------------------------------------------------------- 기록
 
 
+COND_LABELS = {"cond_found": "조건에 맞는 종목"}
+
+
+def found_message(c: UserCondition, pick: dict) -> str:
+    """자동 확인 알림 문구(관측값만)."""
+    m, parts = pick.get("metrics") or {}, []
+    if c.kind == "gradual" and m.get("rise_pct") is not None:
+        parts = [f"{c.bars}시간 {m['rise_pct']:+.2f}%", f"양봉 {m['up_bars']}개", f"미결제약정 {m['oi_pct']:+.2f}%"]
+    else:
+        parts = [f"{n} {m[k]:+.2f}%" for k, n in (("chg_5m", "5분"), ("chg_1h", "1시간"), ("chg_24h", "24시간")) if m.get(k) is not None][:2]
+    return f"{c.name}에 새로 맞음" + (" — " + ", ".join(parts) if parts else "")
+
+
 class PickLog:
     """picks 표: 조건이 뽑은 종목(scan)과 사용자의 실제 진입(entry)."""
 
@@ -598,6 +611,10 @@ class PickLog:
         self.db.execute("INSERT INTO picks (ts, cond, kind, symbol, price, rank, metrics) VALUES (?,?,?,?,?,?,?)",
                         (ts, cond, kind, symbol, price, rank, json.dumps(metrics, ensure_ascii=False) if metrics else None))
         self.db.commit()
+
+    def scanned_since(self, ts: int) -> set[tuple[str, str]]:
+        """ts 이후 조건이 뽑은 (조건, 종목)."""
+        return set(self.db.execute("SELECT DISTINCT cond, symbol FROM picks WHERE kind = 'scan' AND ts >= ?", (ts,)))
 
     def all(self) -> list[dict]:
         cur = self.db.execute("SELECT id, ts, cond, kind, symbol, price, rank FROM picks ORDER BY ts")

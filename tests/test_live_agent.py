@@ -420,3 +420,27 @@ def test_climb_5m_missing_bar_is_not_judged(cfg):
     steady = [(100.0, 100.3), (100.3, 100.6), (100.6, 100.9), (100.9, 101.2), (101.2, 101.5), (101.5, 101.8)]
     m = evaluate(_climb_state(cfg, now, steady, 1e9, skip=2).get(SYM), B(), cfg.live, now)
     assert m.climb_pct is None and "climb_5m" in m.warming and "climb_5m" not in m.ratios
+
+
+def test_condition_auto_check_alerts_only_new_matches(cfg):
+    """조건 자동 확인: 새로 맞은 종목만 기록·알림, 같은 종목은 재알림 간격 안에 다시 알리지 않는다(모의 행)."""
+    from app.live.conditions import PickLog
+    cfg.user_conditions.auto.ids = ["u1", "없는조건"]
+    a = _agent(cfg)
+    row = dict(symbol=SYM, price=1.0, stale=False, eligible=True, turnover_24h=5e6, chg_5m=0.5, chg_1h=2.0, chg_24h=10.0,
+               rvol_1h_recent=3.0, rvol_5m_recent=2.0, oi_chg_1h=3.0, funding=0.0001, funding_high=0.0007, data_ts=T0)
+    a.rows = {SYM: row}
+    evs = a.cond_auto_check(T0)
+    assert [(e["symbol"], e["rule"], e["notify"], e["cond"]) for e in evs] == [(SYM, "cond_found", True, "u1")]
+    assert "사용자조건1에 새로 맞음" in evs[0]["message"]
+    assert not any(w in evs[0]["message"] for w in ("매수", "매도", "확률"))
+    assert "없는 조건" in a.cond_auto_info["last_error"] and a.cond_auto_info["last_ms"] == T0     # 실패는 숨기지 않는다
+    assert a.cond_auto_check(T0 + 15 * 60_000) == []                                  # 계속 맞아 있어도 다시 알리지 않는다
+    again = a.cond_auto_check(T0 + int(cfg.user_conditions.auto.realert_hours * H1) + 60_000)
+    assert len(again) == 1                                                            # 재알림 간격이 지나면 다시 알린다
+    a.rows = {SYM: row | {"chg_5m": -1.0}}
+    assert a.cond_auto_check(T0 + 100 * H1) == []                                     # 안 맞으면 알림 없음
+    book = PickLog(cfg.resolve(cfg.live.events_db))
+    assert [(p["cond"], p["kind"], p["symbol"]) for p in book.all()] == [("u1", "scan", SYM)] * 2
+    book.close()
+    assert a.event_hooks == [] and a.cond_hooks == []                                 # 자동 의견(유료) 훅과는 따로 간다

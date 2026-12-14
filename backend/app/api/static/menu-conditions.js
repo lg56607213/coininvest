@@ -101,7 +101,8 @@ function resultHtml(r, cid) {
 function renderList() {
   $("condList").innerHTML = list.map((c) => `<div class="card"><div class="condcard">
       <span class="nm">${esc(c.name)}</span><span class="ds">${esc(c.desc)}<br><span class="dim">${KIND[c.kind]}${c.interval === "5" ? " · 5분봉 기준" : ""} · 상위 ${c.top}개 · 24시간 거래대금 ${Number(c.min_turnover_24h_usdt).toLocaleString("en-US")} USDT 이상${c.desc === c.summary ? "" : ` · ${esc(c.summary)}`}${c.auto ? `<br><span class="up">${c.auto.interval_min}분마다 자동 확인 · 휴대폰 알림([알림] 메뉴에서 설정)</span>${c.auto.last_ms ? ` · 마지막 확인 ${new Date(c.auto.last_ms).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" })}` : " · 첫 확인 대기"}${c.auto.last_error ? ` · <span class="down">확인 실패: ${esc(c.auto.last_error)}</span>` : ""}` : ""}</span></span>
-      <button class="primary" data-run="${esc(c.id)}">지금 실행</button><button data-edit="${esc(c.id)}">고치기</button><button data-hide="${esc(c.id)}">숨기기</button></div>
+      <button class="primary" data-run="${esc(c.id)}">지금 실행</button>${c.mine === false ? '<span class="dim">함께 쓰는 조건 (바꾸려면 같은 내용으로 새 조건을 만드세요)</span>'
+        : `<button data-edit="${esc(c.id)}">고치기</button><button data-hide="${esc(c.id)}">숨기기</button>`}</div>
       ${explainHtml(c)}<div class="result" id="res-${esc(c.id)}"></div></div>`).join("") || '<div class="empty">저장된 조건이 없습니다. [+ 새 조건 만들기]로 추가하세요.</div>';
 }
 

@@ -152,3 +152,127 @@ def test_local_without_lock_has_no_accounts(cfg, monkeypatch):
     assert c.get("/api/me").json() == {"accounts": False, "user": None}
     assert c.get("/admin").status_code == 404 and c.get("/api/admin/users").status_code == 404
     assert c.get("/signup", follow_redirects=False).status_code == 303
+
+
+# ---- 2단계: 기록은 회원별로 ------------------------------------------------------------
+from app.common import actor
+from app.live.push import PushService
+
+from conftest import T0
+from test_live_agent import SYM, ticker
+
+
+def _two(cfg, tmp_path):
+    """관리자와 승인된 회원 한 명이 각자 로그인한 화면, 그리고 그 회원의 기록 번호."""
+    sent = []
+    push = PushService(cfg.live.push, tmp_path / "p.sqlite", tmp_path / "vapid.pem", lambda sub, body: sent.append((sub["endpoint"], body)) or 201)
+    svc = AdvisorService(cfg.live.advisor, tmp_path / "adv.sqlite", tmp_path / "advisor_key", env={})
+    agent = _agent(cfg)
+    agent.state.apply(ticker(ts=T0), T0)
+    agent.tick(T0)
+    app = create_app(agent, start_agent=False, auth=_auth(cfg), advisor=svc, push=push)
+    admin, user = TestClient(app), TestClient(app)
+    user.post("/signup", data=NEW)
+    _login(admin)
+    uid = next(x for x in admin.get("/api/admin/users").json()["users"] if x["username"] == "tester1")["id"]
+    admin.post(f"/api/admin/users/{uid}/approve")
+    _login(user, NEW["username"], NEW["password"])
+    return app, agent, push, sent, admin, user, uid
+
+
+def test_watch_and_signals_are_per_member(cfg, tmp_path):
+    app, agent, push, sent, admin, user, uid = _two(cfg, tmp_path)
+    assert admin.post("/api/watch", json={"symbol": SYM, "entry_price": 100}).status_code == 200
+    assert [w["symbol"] for w in admin.get("/api/watch").json()] == [SYM]
+    assert user.get("/api/watch").json() == []                                              # 남의 추적은 보이지 않는다
+    assert user.patch(f"/api/watch/{SYM}", json={"note": "x"}).status_code == 404
+    assert user.delete(f"/api/watch/{SYM}").status_code == 404
+    # 같은 종목을 각자 다른 매수가로 추적할 수 있다
+    assert user.post("/api/watch", json={"symbol": SYM, "entry_price": 50, "stop_pct": 5}).status_code == 200
+    assert admin.get("/api/watch").json()[0]["entry_price"] == 100 and user.get("/api/watch").json()[0]["entry_price"] == 50
+    tables = {r[0] for r in agent._books[0]._con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert {"watch", f"watch_u{uid}"} <= tables
+
+    # 회원의 손절 기준만 넘는 가격: 그 회원에게만 신호가 가고, 관리자 화면·기록에는 없다
+    for c, label in ((admin, "adm"), (user, "usr")):
+        assert c.post("/api/push/subscribe", json={"endpoint": f"https://fcm.googleapis.com/fcm/send/{label}-000000",
+                                                   "keys": {"p256dh": "p" * 40, "auth": "a" * 16}}).status_code == 200
+    with actor.scope(uid):
+        agent.watch.items[SYM].entry_price = 200.0                                           # 지금 가격 100 → -50%
+    qa, qu = agent.subscribe(), None
+    with actor.scope(uid):
+        qu = agent.subscribe()
+    _, evs = agent.tick(T0 + 1000)
+    mine = [e for e in evs if e["rule"] == "watch_stop"]
+    assert len(mine) == 1 and mine[0]["uid"] == uid
+
+    def got(q):
+        out = []
+        while not q.empty():
+            ev, d = q.get_nowait()
+            if ev == "signals":
+                out += [e["rule"] for e in d]
+        return out
+    assert "watch_stop" in got(qu) and "watch_stop" not in got(qa)
+    assert any(e["rule"] == "watch_stop" for e in user.get(f"/api/events?symbol={SYM}").json())
+    assert not any(e["rule"] == "watch_stop" for e in admin.get(f"/api/events?symbol={SYM}").json())
+    for t in list(__import__("threading").enumerate()):                                      # 푸시는 스레드에서 나간다
+        if t is not __import__("threading").current_thread() and t.daemon:
+            t.join(timeout=5)
+    assert sent and all("usr-" in ep for ep, _ in sent)                                      # 그 회원 기기로만
+    assert [x["title"] for x in user.get("/api/alerts").json()["items"]] and admin.get("/api/alerts").json()["items"] == []
+
+
+def test_conditions_shared_and_private(cfg, tmp_path):
+    app, agent, push, sent, admin, user, uid = _two(cfg, tmp_path)
+    ids = lambda c: [x["id"] for x in c.get("/api/conditions").json()]
+    spec = {k: v for k, v in admin.get("/api/conditions").json()[0].items() if k not in ("id", "summary", "explain", "auto", "mine", "shared")}
+    adm_own = admin.post("/api/conditions", json=spec | {"name": "관리자 조건"}).json()["id"]
+    assert set(ids(user)) == {"u1", "u2"} and set(ids(admin)) == {"u1", "u2", adm_own}       # 1·2는 모두에게, 나머지는 만든 사람만
+    shared = {x["id"]: x for x in user.get("/api/conditions").json()}
+    assert shared["u1"]["shared"] and shared["u1"]["mine"] is False
+    assert user.put("/api/conditions/u1", json={"desc": "x"}).status_code == 403             # 함께 쓰는 조건은 못 바꾼다
+    assert user.delete("/api/conditions/u2").status_code == 403
+    assert user.put(f"/api/conditions/{adm_own}", json={"desc": "x"}).status_code == 404     # 남의 조건은 없는 것으로
+    assert user.post(f"/api/conditions/{adm_own}/run").status_code == 404
+    assert admin.put("/api/conditions/u1", json={"desc": "관리자가 바꿈"}).status_code == 200  # 만든 사람(관리자)은 바꿀 수 있다
+
+    r = user.post("/api/conditions", json=spec | {"name": "내 조건"})
+    assert r.status_code == 200 and r.json()["mine"] is True
+    cid = r.json()["id"]
+    assert cid in ids(user) and cid not in ids(admin)
+    assert admin.put(f"/api/conditions/{cid}", json={"desc": "x"}).status_code == 404
+    assert user.put(f"/api/conditions/{cid}", json={"desc": "바꿈"}).json()["desc"] == "바꿈"
+
+    # 자동 조회 설정도 각자: 관리자는 u2 가 기본으로 켜져 있고, 회원은 스스로 켜야 한다
+    auto = lambda c: {x["id"]: x for x in c.get("/api/alerts").json()["conds"]}
+    assert auto(admin)["u2"]["enabled"] is True and auto(user)["u2"]["enabled"] is False
+    assert user.post("/api/alerts/cond/u2", json={"enabled": True, "interval_min": 5}).status_code == 200
+    assert auto(user)["u2"]["interval_min"] == 5 and auto(admin)["u2"]["interval_min"] == cfg.user_conditions.auto.interval_min
+    assert user.post("/api/alerts/kind", json={"kind": "cond", "on": False}).status_code == 200
+    kinds = lambda c: {x["key"]: x["on"] for x in c.get("/api/alerts").json()["kinds"]}
+    assert kinds(user)["cond"] is False and kinds(admin)["cond"] is True
+
+
+def test_advice_and_chat_are_per_member(cfg, tmp_path):
+    app, agent, push, sent, admin, user, uid = _two(cfg, tmp_path)
+    book = app.state.advice.book
+    with actor.scope(0):
+        mine = book.add(SYM, "long", 100.0, True, "", T0)
+    with actor.scope(uid):
+        theirs = book.add(SYM, "short", 90.0, True, "", T0)
+    assert [p["id"] for p in admin.get("/api/advice").json()["positions"]] == [mine["id"]]
+    assert [p["id"] for p in user.get("/api/advice").json()["positions"]] == [theirs["id"]]
+    assert user.patch(f"/api/advice/{mine['id']}", json={"note": "x"}).status_code == 404
+    assert user.delete(f"/api/advice/{mine['id']}").status_code == 404 and user.get(f"/api/advice/{mine['id']}/runs").status_code == 404
+    assert len(book.open(everyone=True)) == 2                                                # 감시는 모두의 포지션을 본다
+
+    svc = app.state.advisor_auto.svc
+    with actor.scope(0):
+        svc._save(SYM, "user", "관리자 질문", T0)
+    with actor.scope(uid):
+        svc._save(SYM, "user", "회원 질문", T0)
+    assert [m["text"] for m in admin.get(f"/api/advisor/{SYM}").json()["messages"]] == ["관리자 질문"]
+    assert [m["text"] for m in user.get(f"/api/advisor/{SYM}").json()["messages"]] == ["회원 질문"]
+    assert user.post(f"/api/advisor/{SYM}/reset").json()["hidden"] == 1                       # 내 대화만 숨긴다
+    assert len(admin.get(f"/api/advisor/{SYM}").json()["messages"]) == 1

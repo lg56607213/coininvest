@@ -45,6 +45,7 @@ import os
 
 from app.api.accounts import AccountError, Accounts
 from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, login_page, parse_form, signup_page
+from app.common import actor
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
@@ -182,6 +183,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         auth.accounts.bootstrap_admin(os.environ.get(ENV_ADMIN) or auth.cfg.admin_id, auth.pw_hash)
     accounts = auth.accounts
     app.state.accounts = accounts
+    if accounts is not None:
+        agent.uids_fn = accounts.uids                # 추적·조건 자동 조회를 회원마다 돌린다
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
     advisor = advisor or AdvisorService(agent.live.advisor, events_db, events_db.parent / agent.live.advisor.key_file)
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
@@ -222,8 +225,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     def push_cond(done: list[dict]) -> None:       # 조건 자동 확인: 푸시만 보낸다(자동 의견 훅에는 넣지 않는다 = 사용료 없음)
         if push.ready:
-            for p in cond_payloads(done):
-                threading.Thread(target=push.send, args=(p,), kwargs={"kind": "cond"}, daemon=True).start()
+            for d in done:                             # 조건을 돌린 그 회원의 기기로만
+                for p in cond_payloads([d]):
+                    threading.Thread(target=push.send, args=(p,), kwargs={"kind": "cond", "owner": d.get("uid", 0)}, daemon=True).start()
     agent.cond_hooks.append(push_cond)
     app.state.cond_payloads = cond_payloads
     app.state.push = push
@@ -473,7 +477,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         """자동 의견이 끝났을 때(대기열 스레드): 화면에 알리고, 설정이 켜져 있으면 휴대폰으로도 보낸다."""
         loop = getattr(app.state, "loop", None)
         if loop and loop.is_running():
-            loop.call_soon_threadsafe(agent._broadcast, "advisor", msg)      # asyncio.Queue 는 스레드에서 직접 못 넣는다
+            loop.call_soon_threadsafe(agent._broadcast, "advisor", msg, actor.uid())      # asyncio.Queue 는 스레드에서 직접 못 넣는다
         else:
             agent._broadcast("advisor", msg)
         sym, a = msg["symbol"], agent.live.advisor.auto
@@ -486,7 +490,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                   kind="watch" if sym in agent.watch.items else None)
 
     auto = AutoAdvisor(advisor, _advisor_context, advisor_done, lambda: agent.watch.items, labels)
-    agent.event_hooks.append(auto.on_events)
+
+    def auto_on_events(evs: list[dict]) -> None:   # 회원마다: 모두의 신호 + 자기 신호만, 자기 설정·자기 키로
+        for u in agent.uids():
+            with actor.scope(u):
+                auto.on_events([e for e in evs if e.get("uid") in (None, u)])
+    agent.event_hooks.append(auto_on_events)
     app.state.advisor_auto = auto
 
     @app.get("/api/advisor")
@@ -586,7 +595,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     def advice_done(msg: dict) -> None:
         """조언이 끝났을 때(대기열 스레드): 화면에 알리고, 감시가 부른 재분석이면 휴대폰으로도 보낸다."""
         plan = msg.pop("plan", None)
-        _threadsafe(agent._broadcast, "advice", msg)
+        _threadsafe(agent._broadcast, "advice", msg, actor.uid())
         if msg["error"] or not plan or msg["kind"] != "auto" or not push.ready:
             return
         text = f"{plan['action']} — {plan['action_reason']}"
@@ -603,11 +612,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         for a in alerts:
             pos = a["pos"]
             row = agent.rows.get(pos["symbol"]) or {}
-            ev = agent.events.record(now, pos["symbol"], a["rule"], 1.0, a["message"], a["price"] or row.get("price"),
-                                     [a["rule"]], row.get("data_ts") or now)
-            ev["notify"] = True
-            evs.append(ev)
-            advice.request(pos["id"], "auto", reason=f"{labels[a['rule']]} — {a['message']}", now=now)
+            with actor.scope(pos.get("uid") or 0):         # 포지션 주인의 신호·주인의 키로
+                ev = agent.events.record(now, pos["symbol"], a["rule"], 1.0, a["message"], a["price"] or row.get("price"),
+                                         [a["rule"]], row.get("data_ts") or now)
+                ev["notify"] = True
+                evs.append(ev)
+                advice.request(pos["id"], "auto", reason=f"{labels[a['rule']]} — {a['message']}", now=now)
         if evs:
             agent._broadcast("signals", evs)
             push_events(evs)                               # 논의 쪽 자동 의견(event_hooks)은 부르지 않는다 — 조언 재분석과 겹친다
@@ -640,6 +650,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             pos = advice_book.get(pid)
         except KeyError:
             raise HTTPException(404, f"없는 포지션: {pid}") from None
+        if pos["uid"] != actor.uid():                       # 다른 회원의 포지션은 없는 것으로 답한다
+            raise HTTPException(404, f"없는 포지션: {pid}")
         if pos["hidden_ms"]:
             raise HTTPException(404, f"닫은 포지션: {pid}")
         return pos
@@ -703,7 +715,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     def cond_out(c) -> dict:
         au = agent.cond_auto.get(c.id) if uc_cfg.auto.enabled else {"enabled": False}
         return c.model_dump() | {"summary": user_conditions.describe(c), "explain": user_conditions.explain(c),
-                                 "auto": au if au["enabled"] else None}
+                                 "auto": au if au["enabled"] else None,
+                                 "mine": agent.conds.mine(c.id), "shared": c.id in agent.conds.shared}
 
     def with_why(c, picks: list[dict]) -> list[dict]:
         """찾은 종목마다 항목별 근거(지금 값·기준)를 붙인다. 점진형은 1시간봉·미결제약정을 다시 받는다(실패하면 그 항목은 판단 불가)."""
@@ -786,6 +799,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             return cond_out(agent.conds.update(cid, spec))
         except KeyError:
             raise HTTPException(404, f"없는 조건: {cid}") from None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from None
         except (ValidationError, ValueError) as e:
             raise cond_err(e) from None
 
@@ -795,6 +810,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             agent.conds.hide(cid)
         except KeyError:
             raise HTTPException(404, f"없는 조건: {cid}") from None
+        except PermissionError as e:
+            raise HTTPException(403, str(e)) from None
         return {"hidden": cid}
 
     @app.post("/api/conditions/{cid}/run")

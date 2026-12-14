@@ -17,6 +17,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from app.common.config import PushCfg
+from app.common.actor import uid
 from app.common.timeutil import now_ms
 
 log = logging.getLogger(__name__)
@@ -66,6 +67,9 @@ class PushService:
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, title TEXT NOT NULL, body TEXT, url TEXT, tag TEXT,
             radar INTEGER NOT NULL DEFAULT 0, sent INTEGER, failed INTEGER)""")      # sent NULL = 기록 기능 전의 신호로 채운 줄
         self.db.execute("CREATE TABLE IF NOT EXISTS push_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        for t in ("push_subs", "push_log"):               # 회원별: 어느 회원의 기기·알림인지(회원제 이전 것은 대표 관리자 0)
+            if "uid" not in {r[1] for r in self.db.execute(f"PRAGMA table_info({t})")}:
+                self.db.execute(f"ALTER TABLE {t} ADD COLUMN uid INTEGER NOT NULL DEFAULT 0")
         self.db.commit()
         if cfg.enabled:
             try:
@@ -102,28 +106,30 @@ class PushService:
         if not host_allowed(endpoint, self.c.allowed_hosts):
             raise ValueError("지원하지 않는 푸시 서버 주소입니다")
         with self._lock:
-            self.db.execute("""INSERT INTO push_subs (endpoint, p256dh, auth, radar, label, created_ms) VALUES (?,?,?,?,?,?)
+            # 한 기기는 마지막으로 알림을 켠 회원의 것이 된다
+            self.db.execute("""INSERT INTO push_subs (endpoint, p256dh, auth, radar, label, created_ms, uid) VALUES (?,?,?,?,?,?,?)
                 ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, radar = excluded.radar,
-                label = excluded.label, disabled_ms = NULL, last_error = NULL""",
-                            (endpoint, p256dh, auth, int(radar), label[:60], now_ms()))
+                label = excluded.label, uid = excluded.uid, disabled_ms = NULL, last_error = NULL""",
+                            (endpoint, p256dh, auth, int(radar), label[:60], now_ms(), uid()))
             self.db.commit()
 
     def unsubscribe(self, endpoint: str) -> bool:
         with self._lock:
-            cur = self.db.execute("UPDATE push_subs SET disabled_ms = ? WHERE endpoint = ? AND disabled_ms IS NULL",
-                                  (now_ms(), endpoint))
+            cur = self.db.execute("UPDATE push_subs SET disabled_ms = ? WHERE endpoint = ? AND disabled_ms IS NULL AND uid = ?",
+                                  (now_ms(), endpoint, uid()))
             self.db.commit()
         return cur.rowcount > 0
 
-    def subs(self) -> list[dict]:
+    def subs(self, owner: int | None = None) -> list[dict]:
+        """켜져 있는 기기. owner 를 주면 그 회원 것만, 없으면 전부."""
         with self._lock:
-            cur = self.db.execute("SELECT endpoint, p256dh, auth, radar, label, created_ms, last_ok_ms, last_error "
-                                  "FROM push_subs WHERE disabled_ms IS NULL ORDER BY created_ms")
+            cur = self.db.execute("SELECT endpoint, p256dh, auth, radar, label, created_ms, last_ok_ms, last_error, uid "
+                                  "FROM push_subs WHERE disabled_ms IS NULL AND (? IS NULL OR uid = ?) ORDER BY created_ms", (owner, owner))
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
 
     def status(self, endpoint: str | None = None) -> dict:
-        subs = self.subs()
+        subs = self.subs(uid())
         mine = next((s for s in subs if s["endpoint"] == endpoint), None)
         return {"enabled": self.ready, "public_key": self.public_key, "error": self.error, "devices": len(subs),
                 "subscribed": mine is not None, "radar": bool(mine and mine["radar"])}
@@ -142,26 +148,32 @@ class PushService:
             return e.response.status_code if e.response is not None else 0
 
     # ---- 알림 종류별 켜기·끄기 ------------------------------------------------
-    def kinds(self) -> dict[str, bool]:
+    @staticmethod
+    def _kk(kind: str, owner: int) -> str:
+        return f"{owner}:kind_{kind}" if owner else f"kind_{kind}"
+
+    def kinds(self, owner: int | None = None) -> dict[str, bool]:
+        owner = uid() if owner is None else owner
         with self._lock:
             saved = dict(self.db.execute("SELECT key, value FROM push_settings").fetchall())
-        return {k: saved.get(f"kind_{k}", "1") == "1" for k in KINDS}
+        return {k: saved.get(self._kk(k, owner), "1") == "1" for k in KINDS}
 
     def set_kind(self, kind: str, on: bool) -> dict[str, bool]:
         if kind not in KINDS:
             raise ValueError(f"알림 종류는 {' | '.join(KINDS)} 중 하나")
         with self._lock:
             self.db.execute("INSERT INTO push_settings(key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                            (f"kind_{kind}", "1" if on else "0"))
+                            (self._kk(kind, uid()), "1" if on else "0"))
             self.db.commit()
         return self.kinds()
 
     # ---- 보낸 알림 기록(알림 메뉴) ---------------------------------------------
-    def log_add(self, ts: int, payload: dict, radar_only: bool, sent: int | None = None, failed: int | None = None) -> None:
+    def log_add(self, ts: int, payload: dict, radar_only: bool, sent: int | None = None, failed: int | None = None,
+                owner: int = 0) -> None:
         with self._lock:
-            self.db.execute("INSERT INTO push_log(ts, title, body, url, tag, radar, sent, failed) VALUES (?,?,?,?,?,?,?,?)",
+            self.db.execute("INSERT INTO push_log(ts, title, body, url, tag, radar, sent, failed, uid) VALUES (?,?,?,?,?,?,?,?,?)",
                             (ts, payload.get("title") or "", payload.get("body"), payload.get("url"), payload.get("tag"),
-                             int(radar_only), sent, failed))
+                             int(radar_only), sent, failed, owner))
             self.db.commit()
 
     def log_count(self) -> int:
@@ -169,24 +181,37 @@ class PushService:
             return self.db.execute("SELECT COUNT(*) FROM push_log").fetchone()[0]
 
     def log_recent(self, limit: int | None = None) -> list[dict]:
-        """기기에 전달된 알림만. 기록 기능 전의 줄(sent NULL)은 그때 켜져 있던 기기가 받을 수 있었던 것만 보여 준다."""
+        """지금 회원의 기기에 전달된 알림만. 기록 기능 전의 줄(sent NULL)은 그때 켜져 있던 기기가 받을 수 있었던 것만 보여 준다."""
         with self._lock:
             cur = self.db.execute("""SELECT id, ts, title, body, url, tag, radar, sent, failed FROM push_log l
-                WHERE l.sent > 0 OR (l.sent IS NULL AND EXISTS (SELECT 1 FROM push_subs s WHERE s.created_ms <= l.ts
-                    AND (s.disabled_ms IS NULL OR s.disabled_ms > l.ts) AND (l.radar = 0 OR s.radar = 1)))
+                WHERE l.uid = ? AND (l.sent > 0 OR (l.sent IS NULL AND EXISTS (SELECT 1 FROM push_subs s WHERE s.created_ms <= l.ts
+                    AND s.uid = l.uid AND (s.disabled_ms IS NULL OR s.disabled_ms > l.ts) AND (l.radar = 0 OR s.radar = 1))))
                 ORDER BY ts DESC, id DESC LIMIT ?""",
-                                  (min(limit or self.c.log_limit, self.c.log_limit),))
+                                  (uid(), min(limit or self.c.log_limit, self.c.log_limit)))
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) | {"radar": bool(r[6])} for r in cur.fetchall()]
 
-    def send(self, payload: dict, radar_only: bool = False, kind: str | None = None) -> dict:
-        """모든 기기로 보낸다. radar_only=True 면 '레이더 신호도 받기'를 켠 기기만. kind 를 주면 그 종류를 꺼 둔 동안은 보내지 않는다.
-        결과 건수를 돌려준다."""
+    def send(self, payload: dict, radar_only: bool = False, kind: str | None = None, owner: int | None = None,
+             everyone: bool = False) -> dict:
+        """한 회원(owner, 없으면 지금 회원)의 기기로 보낸다. everyone=True 면 모든 회원(레이더 신호처럼 같이 보는 것).
+        radar_only=True 면 '레이더 신호도 받기'를 켠 기기만. kind 를 주면 그 종류를 꺼 둔 회원에게는 보내지 않는다.
+        결과 건수(합계)를 돌려준다. 알림 기록은 회원마다 따로 남긴다."""
+        total = {"sent": 0, "failed": 0, "removed": 0}
+        if not self.ready:
+            return total
+        owners = sorted({s["uid"] for s in self.subs()}) if everyone else [uid() if owner is None else owner]
+        for o in owners:
+            if kind and not self.kinds(o).get(kind, True):
+                continue
+            out = self._send_to(o, payload, radar_only)
+            for k in total:
+                total[k] += out[k]
+        return total
+
+    def _send_to(self, owner: int, payload: dict, radar_only: bool) -> dict:
         out = {"sent": 0, "failed": 0, "removed": 0}
-        if not self.ready or (kind and not self.kinds().get(kind, True)):
-            return out
         body = json.dumps(payload, ensure_ascii=False)
-        for sub in self.subs():
+        for sub in self.subs(owner):
             if radar_only and not sub["radar"]:
                 continue
             try:
@@ -208,15 +233,18 @@ class PushService:
                     self.db.execute("UPDATE push_subs SET last_error = ? WHERE endpoint = ?",
                                     (f"HTTP {code}" if code else "전송 실패", sub["endpoint"]))
                 self.db.commit()
-        self.log_add(now_ms(), payload, radar_only, out["sent"], out["failed"])
+        self.log_add(now_ms(), payload, radar_only, out["sent"], out["failed"], owner)
         return out
 
     def send_events(self, events: list[dict], labels: dict) -> None:
-        """새 신호 중 알림 대상만 보낸다. 추적 알림은 모든 기기, 레이더 신호는 켠 기기만."""
+        """새 신호 중 알림 대상만 보낸다. 추적·AI조언 알림은 그 회원의 모든 기기, 레이더 신호는 켠 기기(모든 회원)만."""
         for ev in events:
             if not ev.get("notify"):
                 continue
-            self.send(event_payload(ev, labels), radar_only=not for_all(ev["rule"]), kind=kind_of(ev["rule"]))
+            if for_all(ev["rule"]):
+                self.send(event_payload(ev, labels), kind=kind_of(ev["rule"]), owner=ev.get("uid") or 0)
+            else:
+                self.send(event_payload(ev, labels), radar_only=True, everyone=True)
 
     def close(self) -> None:
         self.db.close()

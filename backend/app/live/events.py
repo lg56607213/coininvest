@@ -6,6 +6,8 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from app.common.actor import PRIVATE_RULES, private, uid
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -36,47 +38,58 @@ class EventLog:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(path, check_same_thread=False)
         self._con.executescript(SCHEMA)
+        if "uid" not in {r[1] for r in self._con.execute("PRAGMA table_info(events)")}:
+            # uid: 회원 한 사람의 신호(추적·AI조언·조건)면 그 회원 번호, 모두가 보는 레이더 신호면 NULL. 회원제 이전 것은 대표 관리자(0)
+            self._con.execute("ALTER TABLE events ADD COLUMN uid INTEGER")
+            self._con.execute("UPDATE events SET uid = 0 WHERE " + " OR ".join(f"rule LIKE '{p}%'" for p in PRIVATE_RULES))
+            self._con.commit()
         self._lock = threading.Lock()
         self.cooldown_ms = cooldown_ms
-        self._last: dict[tuple[str, str], int] = {}
+        self._last: dict[tuple[str, str, int], int] = {}
+
+    @staticmethod
+    def _k(symbol: str, rule: str) -> tuple[str, str, int]:
+        return symbol, rule, uid() if private(rule) else 0
 
     def load_cooldowns(self, now: int) -> None:
         with self._lock:
-            for sym, rule, ts in self._con.execute(
-                    "SELECT symbol, rule, MAX(ts) FROM events WHERE ts >= ? GROUP BY 1, 2", (now - self.cooldown_ms,)):
-                self._last[(sym, rule)] = ts
+            for sym, rule, ts, u in self._con.execute(
+                    "SELECT symbol, rule, MAX(ts), COALESCE(uid, 0) FROM events WHERE ts >= ? GROUP BY 1, 2, 4", (now - self.cooldown_ms,)):
+                self._last[(sym, rule, u)] = ts
 
     def should_fire(self, symbol: str, rule: str, now: int) -> bool:
         """rule 자리에 "규칙:세부" 같은 키를 주면 세부 항목마다 따로 재알림 간격을 센다(mark 로 기록)."""
-        last = self._last.get((symbol, rule))
+        last = self._last.get(self._k(symbol, rule))
         return last is None or now - last >= self.cooldown_ms
 
     def mark(self, symbol: str, key: str, ts: int) -> None:
-        self._last[(symbol, key)] = ts
+        self._last[self._k(symbol, key)] = ts
 
     def record(self, ts: int, symbol: str, rule: str, ratio: float, message: str, price: float | None,
                rules_now: list[str], data_ts: int) -> dict:
+        owner = uid() if private(rule) else None
         with self._lock:
             cur = self._con.execute(
-                "INSERT INTO events(ts, symbol, rule, ratio, message, price, rules_now, data_ts) VALUES (?,?,?,?,?,?,?,?)",
-                (ts, symbol, rule, ratio, message, price, json.dumps(rules_now), data_ts))
+                "INSERT INTO events(ts, symbol, rule, ratio, message, price, rules_now, data_ts, uid) VALUES (?,?,?,?,?,?,?,?,?)",
+                (ts, symbol, rule, ratio, message, price, json.dumps(rules_now), data_ts, owner))
             self._con.commit()
-            self._last[(symbol, rule)] = ts
+            self._last[self._k(symbol, rule)] = ts
             eid = cur.lastrowid
         return {"id": eid, "ts": ts, "symbol": symbol, "rule": rule, "ratio": ratio, "message": message,
-                "price": price, "rules_now": rules_now, "data_ts": data_ts}
+                "price": price, "rules_now": rules_now, "data_ts": data_ts, "uid": owner}
 
     def recent(self, limit: int = 200, symbol: str | None = None) -> list[dict]:
-        q = "SELECT id, ts, symbol, rule, ratio, message, price, rules_now, data_ts FROM events"
-        args: tuple = ()
+        """모두가 보는 신호 + 지금 회원의 신호."""
+        q = "SELECT id, ts, symbol, rule, ratio, message, price, rules_now, data_ts, uid FROM events WHERE (uid IS NULL OR uid = ?)"
+        args: tuple = (uid(),)
         if symbol:
-            q += " WHERE symbol = ?"
-            args = (symbol,)
+            q += " AND symbol = ?"
+            args += (symbol,)
         q += " ORDER BY id DESC LIMIT ?"
         with self._lock:
             rows = self._con.execute(q, args + (limit,)).fetchall()
         return [{"id": r[0], "ts": r[1], "symbol": r[2], "rule": r[3], "ratio": r[4], "message": r[5],
-                 "price": r[6], "rules_now": json.loads(r[7]), "data_ts": r[8]} for r in rows]
+                 "price": r[6], "rules_now": json.loads(r[7]), "data_ts": r[8], "uid": r[9]} for r in rows]
 
     def record_checks(self, rows: list[tuple[int, str, int, str, int]]) -> None:
         if not rows:

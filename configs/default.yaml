@@ -303,6 +303,7 @@ research:
 # 사용자조건: 사용자가 이름 붙여 저장한 종목 찾기 기준. 결과는 관측값 순위이며 확률이 아니다.
 # 실행: python -m app.live.conditions run u1 / run u2 / list / review
 user_conditions:
+  shared_ids: ["u1", "u2"]      # 모든 회원에게 열어 두는 조건(2026-12-14 지시). 나머지는 만든 회원만 보고 쓴다. 바꾸는 것은 만든 사람(관리자)만
   horizons_h: [4, 24]           # review: 뽑힌 뒤 N시간 실제 등락을 본다
   ta_bars: 480                  # 지표 항목(RSI·볼린저·이평·MACD…) 계산에 읽는 확정 1시간봉 수. 지표 기준값은 research.ta
   ta_flow_bars: 12              # "최근 흐름 구간"(등락·양봉 수·거래대금 추세) 길이

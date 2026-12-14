@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 from dataclasses import asdict, dataclass, field
@@ -47,7 +48,7 @@ OVERRIDES = ("trail_pct", "stop_pct", "rebound_pct")
 COLS = ("symbol", "entry_price", "entry_ms", "peak", "peak_ms", "note", "cond", "focus",
         "trail_pct", "stop_pct", "rebound_pct", "trough", "trough_ms", "basis", "closed_ms")
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS watch (
+CREATE TABLE IF NOT EXISTS {t} (
   symbol TEXT PRIMARY KEY,
   entry_price REAL NOT NULL,
   entry_ms INTEGER NOT NULL,
@@ -82,25 +83,29 @@ class Watch:
         return self.focus is None or key in self.focus
 
 
-def migrate(con: sqlite3.Connection) -> None:
-    con.executescript(SCHEMA)
-    have = {r[1] for r in con.execute("PRAGMA table_info(watch)")}
+def migrate(con: sqlite3.Connection, table: str = "watch") -> None:
+    if not re.fullmatch(r"watch(_u\d+)?", table):
+        raise ValueError(table)
+    con.executescript(SCHEMA.replace("{t}", table))
+    have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
     for col, typ in ADDED.items():
         if col not in have:
-            con.execute(f"ALTER TABLE watch ADD COLUMN {col} {typ}")
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     # 해제한 추적을 다시 등록할 때 이전 기록을 옮겨 두는 곳(지우지 않는다)
-    con.execute("CREATE TABLE IF NOT EXISTS watch_closed AS SELECT * FROM watch WHERE 0")
+    con.execute(f"CREATE TABLE IF NOT EXISTS {table}_closed AS SELECT * FROM {table} WHERE 0")
     con.commit()
 
 
 class WatchBook:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, table: str = "watch"):
+        """table: 회원마다 표 하나. 대표 관리자(와 회원제 이전 기록)는 "watch", 다른 회원은 "watch_u<번호>"."""
         path.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(path, check_same_thread=False)
-        migrate(self._con)
+        self.t = table
+        migrate(self._con, table)
         self._lock = threading.Lock()
         self.items: dict[str, Watch] = {}
-        q = f"SELECT {', '.join(COLS[:-1])} FROM watch WHERE closed_ms IS NULL"
+        q = f"SELECT {', '.join(COLS[:-1])} FROM {table} WHERE closed_ms IS NULL"
         for r in self._con.execute(q):
             d = dict(zip(COLS[:-1], r))
             d["note"], d["cond"] = d["note"] or "", d["cond"] or ""
@@ -113,7 +118,7 @@ class WatchBook:
         d["focus"] = None if w.focus is None else json.dumps(w.focus)
         d["basis"] = None if w.basis is None else json.dumps(w.basis, ensure_ascii=False)
         with self._lock:
-            self._con.execute(f"INSERT OR REPLACE INTO watch ({', '.join(COLS)}) VALUES ({', '.join('?' * len(COLS))})",
+            self._con.execute(f"INSERT OR REPLACE INTO {self.t} ({', '.join(COLS)}) VALUES ({', '.join('?' * len(COLS))})",
                               tuple(d[c] for c in COLS[:-1]) + (None,))
             self._con.commit()
 
@@ -124,7 +129,7 @@ class WatchBook:
         w = Watch(symbol, float(entry_price), int(entry_ms), float(entry_price), int(entry_ms), note, cond,
                   clean_focus(focus), **{k: overrides.get(k) for k in OVERRIDES})
         with self._lock:      # 숨겨 둔 이전 기록은 보관 표로 옮긴 뒤 새로 쓴다
-            self._con.execute("INSERT INTO watch_closed SELECT * FROM watch WHERE symbol = ? AND closed_ms IS NOT NULL",
+            self._con.execute(f"INSERT INTO {self.t}_closed SELECT * FROM {self.t} WHERE symbol = ? AND closed_ms IS NOT NULL",
                               (symbol,))
             self._con.commit()
         self.items[symbol] = w
@@ -162,7 +167,7 @@ class WatchBook:
         if symbol not in self.items:
             return False
         with self._lock:
-            self._con.execute("UPDATE watch SET closed_ms = ? WHERE symbol = ?", (now or 1, symbol))
+            self._con.execute(f"UPDATE {self.t} SET closed_ms = ? WHERE symbol = ?", (now or 1, symbol))
             self._con.commit()
         del self.items[symbol]
         return True

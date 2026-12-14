@@ -19,6 +19,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Iterable
 
+from app.common.actor import uid
 from app.common.config import AppConfig, UserCondition, load_config
 from app.common.timeutil import now_ms
 
@@ -526,6 +527,9 @@ class ConditionStore:
         self.db.execute("""CREATE TABLE IF NOT EXISTS conditions (
             id TEXT PRIMARY KEY, spec TEXT NOT NULL, created_ms INTEGER NOT NULL,
             updated_ms INTEGER NOT NULL, hidden_ms INTEGER)""")
+        if "uid" not in {r[1] for r in self.db.execute("PRAGMA table_info(conditions)")}:
+            self.db.execute("ALTER TABLE conditions ADD COLUMN uid INTEGER NOT NULL DEFAULT 0")      # 만든 회원(회원제 이전 것은 대표 관리자 0)
+        self.shared = set(cfg.user_conditions.shared_ids)     # 모든 회원에게 열어 두는 조건(바꾸는 것은 만든 사람만)
         have = {r[0] for r in self.db.execute("SELECT id FROM conditions")}
         for c in cfg.user_conditions.items:
             if c.id not in have:
@@ -535,14 +539,24 @@ class ConditionStore:
     def _put(self, c: UserCondition, ts: int, insert: bool) -> None:
         spec = c.model_dump_json()
         if insert:
-            self.db.execute("INSERT INTO conditions (id, spec, created_ms, updated_ms) VALUES (?,?,?,?)", (c.id, spec, ts, ts))
+            self.db.execute("INSERT INTO conditions (id, spec, created_ms, updated_ms, uid) VALUES (?,?,?,?,?)", (c.id, spec, ts, ts, uid()))
         else:
             self.db.execute("UPDATE conditions SET spec = ?, updated_ms = ? WHERE id = ?", (spec, ts, c.id))
         self.db.commit()
 
     def items(self, include_hidden: bool = False) -> list[UserCondition]:
-        q = "SELECT spec FROM conditions" + ("" if include_hidden else " WHERE hidden_ms IS NULL") + " ORDER BY created_ms, id"
-        return [UserCondition.model_validate_json(r[0]) for r in self.db.execute(q)]
+        """지금 회원이 쓸 수 있는 조건: 자기가 만든 것 + 모두에게 열어 둔 것."""
+        q = "SELECT spec, uid, id FROM conditions" + ("" if include_hidden else " WHERE hidden_ms IS NULL") + " ORDER BY created_ms, id"
+        me = uid()
+        return [UserCondition.model_validate_json(r[0]) for r in self.db.execute(q).fetchall() if r[1] == me or r[2] in self.shared]
+
+    def mine(self, cid: str) -> bool:
+        r = self.db.execute("SELECT uid FROM conditions WHERE id = ?", (cid,)).fetchone()
+        return bool(r) and r[0] == uid()
+
+    def _own(self, cid: str) -> None:
+        if not self.mine(cid):
+            raise PermissionError("함께 쓰는 조건은 만든 사람(관리자)만 바꿀 수 있습니다. 같은 내용으로 새 조건을 만들어 쓰세요")
 
     def get(self, cid: str, include_hidden: bool = True) -> UserCondition:
         """숨긴 조건도 찾는다(그 조건으로 찾아 추적 중인 종목의 대조에 필요)."""
@@ -566,12 +580,14 @@ class ConditionStore:
 
     def update(self, cid: str, spec: dict) -> UserCondition:
         old = self.get(cid, include_hidden=False)
+        self._own(cid)
         c = validate(UserCondition.model_validate(old.model_dump() | spec | {"id": cid, "kind": old.kind, "interval": old.interval}))
         self._put(c, now_ms(), insert=False)
         return c
 
     def hide(self, cid: str) -> None:
         self.get(cid, include_hidden=False)
+        self._own(cid)
         self.db.execute("UPDATE conditions SET hidden_ms = ? WHERE id = ?", (now_ms(), cid))
         self.db.commit()
 
@@ -615,16 +631,23 @@ class CondAutoStore:
         self.db.commit()
 
     def get(self, cid: str) -> dict:
-        d = {"enabled": cid in self.c.ids, "interval_min": self.c.interval_min, "notify_empty": self.c.notify_empty,
+        d = {"enabled": cid in self.c.ids and uid() == 0, "interval_min": self.c.interval_min, "notify_empty": self.c.notify_empty,
              "last_ms": None, "last_found": None, "last_error": None}
         with self._lock:
-            row = self.db.execute(f"SELECT {', '.join(self.KEYS)} FROM cond_auto WHERE cond = ?", (cid,)).fetchone()
+            row = self.db.execute(f"SELECT {', '.join(self.KEYS)} FROM cond_auto WHERE cond = ?", (self._k(cid),)).fetchone()
         for k, v in zip(self.KEYS, row or ()):
             if v is not None:
                 d[k] = bool(v) if k in ("enabled", "notify_empty") else v
         return d
 
+    @staticmethod
+    def _k(cid: str) -> str:
+        """회원별 줄. 대표 관리자는 조건 id 그대로(회원제 이전 줄과 같다), 다른 회원은 "<번호>:<조건 id>"."""
+        u = uid()
+        return f"{u}:{cid}" if u else cid
+
     def _put(self, cid: str, **kv) -> None:
+        cid = self._k(cid)
         with self._lock:
             self.db.execute("INSERT OR IGNORE INTO cond_auto(cond) VALUES (?)", (cid,))
             for k, v in kv.items():
@@ -662,20 +685,22 @@ class PickLog:
             id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, cond TEXT NOT NULL,
             kind TEXT NOT NULL CHECK (kind IN ('scan', 'entry')), symbol TEXT NOT NULL,
             price REAL NOT NULL, rank INTEGER, metrics TEXT)""")
+        if "uid" not in {r[1] for r in self.db.execute("PRAGMA table_info(picks)")}:
+            self.db.execute("ALTER TABLE picks ADD COLUMN uid INTEGER NOT NULL DEFAULT 0")
         self.db.commit()
 
     def add(self, ts: int, cond: str, kind: str, symbol: str, price: float,
             rank: int | None = None, metrics: dict | None = None) -> None:
-        self.db.execute("INSERT INTO picks (ts, cond, kind, symbol, price, rank, metrics) VALUES (?,?,?,?,?,?,?)",
-                        (ts, cond, kind, symbol, price, rank, json.dumps(metrics, ensure_ascii=False) if metrics else None))
+        self.db.execute("INSERT INTO picks (ts, cond, kind, symbol, price, rank, metrics, uid) VALUES (?,?,?,?,?,?,?,?)",
+                        (ts, cond, kind, symbol, price, rank, json.dumps(metrics, ensure_ascii=False) if metrics else None, uid()))
         self.db.commit()
 
     def scanned_since(self, ts: int) -> set[tuple[str, str]]:
         """ts 이후 조건이 뽑은 (조건, 종목)."""
-        return set(self.db.execute("SELECT DISTINCT cond, symbol FROM picks WHERE kind = 'scan' AND ts >= ?", (ts,)))
+        return set(self.db.execute("SELECT DISTINCT cond, symbol FROM picks WHERE kind = 'scan' AND ts >= ? AND uid = ?", (ts, uid())))
 
     def all(self) -> list[dict]:
-        cur = self.db.execute("SELECT id, ts, cond, kind, symbol, price, rank FROM picks ORDER BY ts")
+        cur = self.db.execute("SELECT id, ts, cond, kind, symbol, price, rank FROM picks WHERE uid = ? ORDER BY ts", (uid(),))
         cols = [d[0] for d in cur.description]
         return [dict(zip(cols, r)) for r in cur.fetchall()]
 

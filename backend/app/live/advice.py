@@ -23,7 +23,7 @@ from pathlib import Path
 
 import anthropic
 
-from app.common.actor import ACTOR
+from app.common.actor import ACTOR, uid
 from app.common.config import AdviceCfg
 from app.common.timeutil import now_ms
 from app.live.advisor import FALLBACK_BETA, AdvisorError, AdvisorService
@@ -241,7 +241,7 @@ def clean_plan(d) -> dict:
 class AdviceBook:
     """포지션(advice_pos)과 조언 기록(advice_runs)."""
 
-    POS = ("id", "symbol", "side", "entry_price", "held", "note", "created_ms", "best", "best_ms", "hidden_ms")
+    POS = ("id", "symbol", "side", "entry_price", "held", "note", "created_ms", "best", "best_ms", "hidden_ms", "uid")
 
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -258,6 +258,8 @@ class AdviceBook:
               outcome TEXT, outcome_ms INTEGER, outcome_price REAL);
             CREATE INDEX IF NOT EXISTS advice_runs_pos ON advice_runs(pos_id, id);
         """)
+        if "uid" not in {r[1] for r in self._con.execute("PRAGMA table_info(advice_pos)")}:
+            self._con.execute("ALTER TABLE advice_pos ADD COLUMN uid INTEGER NOT NULL DEFAULT 0")      # 포지션 주인(회원제 이전 것은 대표 관리자 0)
         self._con.commit()
 
     def add(self, symbol: str, side: str, entry_price: float, held: bool, note: str, now: int) -> dict:
@@ -266,8 +268,8 @@ class AdviceBook:
         if not (math.isfinite(entry_price) and entry_price > 0):
             raise ValueError("진입가는 0보다 커야 합니다")
         with self._lock:
-            cur = self._con.execute("INSERT INTO advice_pos(symbol, side, entry_price, held, note, created_ms) VALUES (?,?,?,?,?,?)",
-                                    (symbol, side, entry_price, int(held), note.strip(), now))
+            cur = self._con.execute("INSERT INTO advice_pos(symbol, side, entry_price, held, note, created_ms, uid) VALUES (?,?,?,?,?,?,?)",
+                                    (symbol, side, entry_price, int(held), note.strip(), now, uid()))
             self._con.commit()
             return self._get(int(cur.lastrowid))
 
@@ -292,9 +294,11 @@ class AdviceBook:
         with self._lock:
             return self._get(pid)
 
-    def open(self) -> list[dict]:
+    def open(self, everyone: bool = False) -> list[dict]:
+        """열린 포지션. 기본은 지금 회원 것만, everyone=True 면 전부(감시 루프용)."""
         with self._lock:
-            ids = [r[0] for r in self._con.execute("SELECT id FROM advice_pos WHERE hidden_ms IS NULL ORDER BY id DESC")]
+            ids = [r[0] for r in self._con.execute("SELECT id FROM advice_pos WHERE hidden_ms IS NULL AND (? OR uid = ?) ORDER BY id DESC",
+                                                   (int(everyone), uid()))]
             return [self._get(i) for i in ids]
 
     def update(self, pid: int, **ch) -> dict:
@@ -343,7 +347,8 @@ class AdviceBook:
 
     def used(self, since: int, pid: int | None = None) -> tuple[int, int | None]:
         """since 이후 자동으로 다시 받은 조언 수와 가장 최근 시각(사용료 상한용). 실패한 요청도 센다."""
-        sql, args = "SELECT COUNT(*), MAX(ts) FROM advice_runs WHERE kind = 'auto' AND ts >= ?", [since]
+        sql, args = ("SELECT COUNT(*), MAX(ts) FROM advice_runs WHERE kind = 'auto' AND ts >= ? "
+                     "AND pos_id IN (SELECT id FROM advice_pos WHERE uid = ?)"), [since, uid()]
         if pid is not None:
             sql, args = sql + " AND pos_id = ?", args + [pid]
         with self._lock:
@@ -353,9 +358,10 @@ class AdviceBook:
     def record(self) -> dict:
         """조언의 사후 대조(실측): 1차 익절가·손절가 중 어느 쪽에 먼저 닿았는지. 닫은(숨긴) 포지션의 조언도 센다."""
         with self._lock:
-            rows = dict(self._con.execute("SELECT COALESCE(outcome, 'open'), COUNT(*) FROM advice_runs WHERE plan IS NOT NULL GROUP BY 1"))
+            mine = "pos_id IN (SELECT id FROM advice_pos WHERE uid = ?)"
+            rows = dict(self._con.execute(f"SELECT COALESCE(outcome, 'open'), COUNT(*) FROM advice_runs WHERE plan IS NOT NULL AND {mine} GROUP BY 1", (uid(),)))
             est = [json.loads(p)["win_prob_pct"] for (p,) in self._con.execute(
-                "SELECT plan FROM advice_runs WHERE plan IS NOT NULL AND outcome IN ('tp1', 'sl')")]
+                f"SELECT plan FROM advice_runs WHERE plan IS NOT NULL AND outcome IN ('tp1', 'sl') AND {mine}", (uid(),))]
         tp, sl = rows.get("tp1", 0), rows.get("sl", 0)
         return {"tp1": tp, "sl": sl, "open": rows.get("open", 0), "replaced": rows.get("replaced", 0),
                 "ungraded": rows.get("ungraded", 0), "decided": tp + sl,
@@ -530,7 +536,7 @@ class AdviceService:
     def tick(self, rows: dict[str, dict], now: int) -> list[dict]:
         """가격만으로 보는 빠른 감시: 등록 뒤 최고·최저 갱신, 손절가·1차 익절가 도달. → 알림 [{pos, rule, message, price}]"""
         alerts = []
-        for pos in self.book.open():
+        for pos in self.book.open(everyone=True):
             row = rows.get(pos["symbol"])
             price = (row or {}).get("price")
             if price is None or row.get("stale"):
@@ -557,7 +563,7 @@ class AdviceService:
     def slow_tick(self, bars_fn: Callable[[str], list], now: int) -> list[dict]:
         """5분봉이 필요한 감시: 되밀림 사실을 다시 재고, 새로 '거래 늘며 꺾임'이 된 포지션을 알린다."""
         alerts, open_ids = [], set()
-        for pos in self.book.open():
+        for pos in self.book.open(everyone=True):
             open_ids.add(pos["id"])
             try:
                 f = swing_facts(bars_fn(pos["symbol"])[-self.c.swing_bars_5m:], pos["side"], self.c)

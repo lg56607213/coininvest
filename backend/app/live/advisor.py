@@ -20,7 +20,7 @@ from pathlib import Path
 
 import anthropic
 
-from app.common.actor import ACTOR, key_owner
+from app.common.actor import ACTOR, key_owner, uid
 from app.common.config import AdvisorCfg
 from app.common.timeutil import now_ms
 
@@ -162,6 +162,8 @@ class AdvisorService:
         if "kind" not in {r[1] for r in self._con.execute("PRAGMA table_info(advisor_msgs)")}:
             # kind: '' 직접 물음 | alert 알림 때 자동 | add 추적 등록 때 자동 | review 추적 카드의 [의견 받기] | ta 투자기법 메뉴 분석 의견
             self._con.execute("ALTER TABLE advisor_msgs ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+        if "uid" not in {r[1] for r in self._con.execute("PRAGMA table_info(advisor_msgs)")}:
+            self._con.execute("ALTER TABLE advisor_msgs ADD COLUMN uid INTEGER NOT NULL DEFAULT 0")      # 대화 주인(회원제 이전 것은 대표 관리자 0)
         self._con.execute("CREATE TABLE IF NOT EXISTS advisor_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         self._con.execute("CREATE INDEX IF NOT EXISTS advisor_msgs_sym ON advisor_msgs(symbol, id)")
         self._con.commit()
@@ -221,6 +223,8 @@ class AdvisorService:
         """설정 파일 값 위에 화면에서 바꾼 값을 얹는다."""
         with self._lock:
             saved = dict(self._con.execute("SELECT key, value FROM advisor_settings").fetchall())
+        pre = f"{uid()}:" if uid() else ""                # 설정은 회원별(대표 관리자는 예전 열쇠 그대로)
+        saved = {k[len(pre):]: v for k, v in saved.items() if k.startswith(pre) and ":" not in k[len(pre):]}
         scope = saved.get("auto_scope", self.c.auto.scope)
         return {"enabled": saved["auto_enabled"] == "1" if "auto_enabled" in saved else self.c.auto.enabled,
                 "scope": scope if scope in AUTO_SCOPES else self.c.auto.scope}
@@ -232,13 +236,13 @@ class AdvisorService:
             for k, v in (("auto_enabled", None if enabled is None else "1" if enabled else "0"), ("auto_scope", scope)):
                 if v is not None:
                     self._con.execute("INSERT INTO advisor_settings(key, value) VALUES (?,?) "
-                                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (k, v))
+                                      "ON CONFLICT(key) DO UPDATE SET value = excluded.value", ((f"{uid()}:" if uid() else "") + k, v))
             self._con.commit()
         return self.auto_status()
 
     def auto_used(self, since: int, symbol: str | None = None) -> tuple[int, int | None]:
         """since 이후 자동 의견 요청 수와 가장 최근 시각(숨긴 대화도 센다 — 이미 쓴 사용료이므로)."""
-        sql, args = "SELECT COUNT(*), MAX(ts) FROM advisor_msgs WHERE role = 'user' AND kind IN ('alert','add') AND ts >= ?", [since]
+        sql, args = "SELECT COUNT(*), MAX(ts) FROM advisor_msgs WHERE role = 'user' AND kind IN ('alert','add') AND ts >= ? AND uid = ?", [since, uid()]
         if symbol:
             sql, args = sql + " AND symbol = ?", args + [symbol]
         with self._lock:
@@ -255,9 +259,9 @@ class AdvisorService:
         out: dict[str, dict] = {}
         with self._lock:
             for s in symbols:
-                r = self._con.execute("SELECT id, text, ts, note, kind FROM advisor_msgs WHERE symbol = ? AND role = 'assistant' "
+                r = self._con.execute("SELECT id, text, ts, note, kind FROM advisor_msgs WHERE symbol = ? AND uid = ? AND role = 'assistant' "
                                       "AND hidden_ms IS NULL AND text != '' AND (? IS NULL OR kind = ?) ORDER BY id DESC LIMIT 1",
-                                      (s, kind, kind)).fetchone()
+                                      (s, uid(), kind, kind)).fetchone()
                 if r:
                     out[s] = dict(zip(("id", "text", "ts", "note", "kind"), r))
         return out
@@ -276,22 +280,22 @@ class AdvisorService:
     # ---- 대화 기록 -------------------------------------------------------------------
     def history(self, symbol: str, limit: int = 200) -> list[dict]:
         with self._lock:
-            rows = self._con.execute("SELECT id, role, text, ts, note, kind FROM advisor_msgs WHERE symbol = ? AND hidden_ms IS NULL "
-                                     "ORDER BY id DESC LIMIT ?", (symbol, limit)).fetchall()
+            rows = self._con.execute("SELECT id, role, text, ts, note, kind FROM advisor_msgs WHERE symbol = ? AND uid = ? AND hidden_ms IS NULL "
+                                     "ORDER BY id DESC LIMIT ?", (symbol, uid(), limit)).fetchall()
         return [dict(zip(("id", "role", "text", "ts", "note", "kind"), r)) for r in reversed(rows)]
 
     def _save(self, symbol: str, role: str, text: str, ts: int, note: str = "", kind: str = "") -> int:
         with self._lock:
-            cur = self._con.execute("INSERT INTO advisor_msgs(symbol, role, text, ts, note, kind) VALUES (?,?,?,?,?,?)",
-                                    (symbol, role, text, ts, note, kind))
+            cur = self._con.execute("INSERT INTO advisor_msgs(symbol, role, text, ts, note, kind, uid) VALUES (?,?,?,?,?,?,?)",
+                                    (symbol, role, text, ts, note, kind, uid()))
             self._con.commit()
             return int(cur.lastrowid)
 
     def reset(self, symbol: str, now: int | None = None) -> int:
         """새 대화: 이 종목의 대화를 지우지 않고 숨긴다."""
         with self._lock:
-            cur = self._con.execute("UPDATE advisor_msgs SET hidden_ms = ? WHERE symbol = ? AND hidden_ms IS NULL",
-                                    (now or now_ms(), symbol))
+            cur = self._con.execute("UPDATE advisor_msgs SET hidden_ms = ? WHERE symbol = ? AND uid = ? AND hidden_ms IS NULL",
+                                    (now or now_ms(), symbol, uid()))
             self._con.commit()
             return cur.rowcount
 
@@ -379,13 +383,13 @@ class AutoAdvisor:
         self.svc, self.context_fn, self.on_done, self.watched_fn = svc, context_fn, on_done, watched_fn
         self.labels = labels or {}
         self._q: queue.Queue = queue.Queue()
-        self._pending: set[str] = set()
+        self._pending: set[tuple[int, str]] = set()         # (회원, 종목)
         self._plock = threading.Lock()
         self._thread: threading.Thread | None = None
 
     def pending(self) -> list[str]:
         with self._plock:
-            return sorted(self._pending)
+            return sorted(s for u, s in self._pending if u == uid())
 
     def on_events(self, events: list[dict], now: int | None = None) -> None:
         """에이전트의 새 신호 훅. 알림 대상(notify)만, 종목별로 묶어 한 번 묻는다."""
@@ -425,9 +429,9 @@ class AutoAdvisor:
                 log.warning("advisor auto: daily cap %d reached, skip %s", a.daily_max, symbol)
                 return {"queued": False, "reason": f"최근 24시간 자동 의견 상한({a.daily_max}건)에 닿았습니다"}
         with self._plock:
-            if symbol in self._pending:
+            if (uid(), symbol) in self._pending:
                 return {"queued": False, "reason": "이 종목 의견을 이미 받는 중입니다"}
-            self._pending.add(symbol)
+            self._pending.add((uid(), symbol))
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._run, name="advisor-auto", daemon=True)
                 self._thread.start()
@@ -451,7 +455,7 @@ class AutoAdvisor:
             finally:
                 if item:
                     with self._plock:
-                        self._pending.discard(item[0])
+                        self._pending.discard((int((item[-1] or {}).get("uid") or 0), item[0]))
                 self._q.task_done()
 
     def _do(self, symbol: str, kind: str, question: str, now: int) -> None:
@@ -471,7 +475,7 @@ class AutoAdvisor:
             out["error"] = f"의견을 만들지 못했습니다({type(e).__name__})"
         out["ts"] = now_ms()
         with self._plock:
-            self._pending.discard(symbol)          # 화면이 완료 소식을 받았을 때 '받는 중'이 남아 있지 않게
+            self._pending.discard((uid(), symbol))          # 화면이 완료 소식을 받았을 때 '받는 중'이 남아 있지 않게
         self.on_done(out)
 
     def drain(self) -> None:

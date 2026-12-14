@@ -95,7 +95,7 @@ class Accounts:
         if u is None:
             u = self._row("id = ?", (uid,))
             if u:
-                u["key_owner"] = None if u["id"] == self.primary_admin_id() else f"u{u['id']}"
+                u["uid"] = 0 if u["id"] == self.primary_admin_id() else u["id"]      # 기록의 주인 번호(대표 관리자 = 0)
                 self._cache[uid] = u
         return u
 
@@ -103,6 +103,13 @@ class Accounts:
         with self._lock:
             r = self.db.execute("SELECT MIN(id) FROM users WHERE role = 'admin'").fetchone()
         return r[0] if r else None
+
+    def uids(self) -> list[int]:
+        """감시를 돌릴 회원들의 기록 번호(사용 중인 회원만)."""
+        primary = self.primary_admin_id()
+        with self._lock:
+            ids = [r[0] for r in self.db.execute("SELECT id FROM users WHERE status = 'active' ORDER BY id")]
+        return [0] + [i for i in ids if i != primary]
 
     def list(self) -> list[dict]:
         with self._lock:

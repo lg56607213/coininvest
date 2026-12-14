@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import threading
 import logging
 import math
 import os
@@ -35,6 +36,7 @@ from app.live import conditions as user_conditions
 from app.live.signals import RULE_LABELS, Metrics, describe, evaluate
 from app.live.state import H1, M5, Bar, MarketState
 from app.live.stream import StreamConnection, build_topics, chunk_topics
+from app.common.actor import scope, uid as actor_uid
 from app.live.watch import WatchBook, evaluate_watch, indicators
 from app.storage.parquet_store import ParquetStore
 
@@ -84,6 +86,8 @@ class Agent:
         self._tasks: list[asyncio.Task] = []
         self.rows: dict[str, dict] = {}
         self.subscribers: set[asyncio.Queue] = set()
+        self._sub_uid: dict[asyncio.Queue, int] = {}      # 화면 연결 → 회원 번호(자기 것만 받는다)
+        self.uids_fn: Callable[[], list[int]] = lambda: [0]   # 감시를 돌릴 회원들(서버가 계정 목록으로 바꿔 끼운다)
         self.lags: deque = deque(maxlen=20_000)       # 거래소 시각 → 화면 전송 지연(ms)
         self.msg_count = 0
         self._last_msg_count = 0
@@ -98,16 +102,50 @@ class Agent:
         self.oi_warm = {"done": 0, "total": 0}
         self.clock_offset_ms = 0          # 로컬 시계 - 거래소 시계 (지연·시간창 계산 보정)
         self.clock_rtt_ms: int | None = None
-        self.watch = WatchBook(cfg.resolve(cfg.live.events_db))   # 보유 종목 추적
-        self.watch_view: dict[str, dict] = {}
+        # 보유 종목 추적: 회원마다 따로(장부·화면용 계산값·외부 조회 결과). self.watch 등은 "지금 회원"의 것을 가리킨다
+        self._books: dict[int, WatchBook] = {}
+        self._views: dict[int, dict[str, dict]] = {}
+        self._extras: dict[int, dict[str, dict]] = {}
+        self._books_lock = threading.Lock()
+        _ = self.watch                                    # 대표 관리자 장부는 바로 연다(표 준비)
         self._watch_closes: dict[str, tuple[int, dict[int, float]]] = {}   # 종목 → (읽은 시각, 확정 1h 종가)
         self.conds = user_conditions.ConditionStore(cfg)          # 사용자조건(화면에서 추가·수정)
         self._ta = user_conditions.store_ta(cfg, self._ws_bars, lambda: now_ms() - self.clock_offset_ms, self._ws_bars_5m)
-        self.watch_extra: dict[str, dict] = {}                    # 종목 → {"cond": 조건 대조, "news": 새 공지}
         self.news_fn: Callable[[str, int], list[dict]] | None = None   # (종목, 이 시각 이후) → 거래소 공지
         self.event_hooks: list[Callable[[list[dict]], None]] = []      # 새 신호를 받는 곳(푸시 알림 등)
         self.cond_hooks: list[Callable[[list[dict]], None]] = []       # 조건 자동 확인 결과(조건별 요약)를 받는 곳(푸시만. 자동 의견은 부르지 않는다)
         self.cond_auto = user_conditions.CondAutoStore(cfg)       # 조건별 자동 확인 설정·마지막 결과
+
+    # ---- 회원별 추적 장부 ----------------------------------------------------
+    @property
+    def watch(self) -> WatchBook:
+        u = actor_uid()
+        b = self._books.get(u)
+        if b is None:
+            with self._books_lock:
+                b = self._books.get(u)
+                if b is None:
+                    b = self._books[u] = WatchBook(self.cfg.resolve(self.live.events_db), f"watch_u{u}" if u else "watch")
+        return b
+
+    @property
+    def watch_view(self) -> dict[str, dict]:
+        return self._views.setdefault(actor_uid(), {})
+
+    @watch_view.setter
+    def watch_view(self, v: dict[str, dict]) -> None:
+        self._views[actor_uid()] = v
+
+    @property
+    def watch_extra(self) -> dict[str, dict]:              # 종목 → {"cond": 조건 대조, "news": 새 공지}
+        return self._extras.setdefault(actor_uid(), {})
+
+    def uids(self) -> list[int]:
+        try:
+            return list(self.uids_fn()) or [0]
+        except Exception:
+            log.exception("uids failed")
+            return [0]
 
     # ---- 수명 주기 --------------------------------------------------------
     async def start(self) -> None:
@@ -138,7 +176,8 @@ class Agent:
         if self._http:
             self._http.close()
         self.events.close()
-        self.watch.close()
+        for b in self._books.values():
+            b.close()
         self.conds.close()
 
     def _start_streams(self) -> None:
@@ -202,11 +241,13 @@ class Agent:
             if dt > 0:
                 self.msgs_per_sec = round((self.msg_count - self._last_msg_count) / dt, 1)
         self._last_tick_ms, self._last_msg_count = now, self.msg_count
-        if self.watch.items or self.watch_view:
-            try:
-                self._watch_tick(now, new_events)
-            except Exception:
-                log.exception("watch tick failed")
+        for u in self.uids():
+            with scope(u):
+                if self.watch.items or self.watch_view:
+                    try:
+                        self._watch_tick(now, new_events)
+                    except Exception:
+                        log.exception("watch tick failed")
         if changed:
             self._broadcast("rows", changed)
         if new_events:
@@ -351,11 +392,27 @@ class Agent:
     def cond_auto_check(self, now: int | None = None) -> tuple[list[dict], list[dict]]:
         """확인할 때가 된 조건을 실행한다. 스레드에서 돈다. 거래소 공개 시세와 저장 자료만 쓴다(Anthropic 호출 없음).
         돌려주는 것: (새로 맞은 종목의 신호, 조건별 요약[{cond, picks, new, error, notify_empty, ts}]). 조건 하나가 실패해도 나머지는 본다."""
-        a = self.cfg.user_conditions.auto
         now = now or now_ms()
-        rows, evs, done, book = list(self.rows.values()), [], [], None
         if self.hour_warmup_left_ms(now):          # 판정할 수 없는 시간에는 조회하지 않고 미룬다('조회 없음'으로 잘못 알리지 않는다)
             return [], []
+        evs, done = [], []
+        for u in self.uids():                      # 회원마다 자기 조건·자기 간격으로
+            with scope(u):
+                try:
+                    e, d = self._cond_auto_check(now)
+                except Exception:
+                    log.exception("condition auto check failed: uid %s", u)
+                    continue
+                evs += e
+                done += [x | {"uid": u} for x in d]
+        if done:
+            log.info("condition auto check: %s", ", ".join(
+                f"{'' if not d['uid'] else str(d['uid']) + ':'}{d['cond'].id}={d['error'] or len(d['picks'])}" for d in done))
+        return evs, done
+
+    def _cond_auto_check(self, now: int) -> tuple[list[dict], list[dict]]:
+        a = self.cfg.user_conditions.auto
+        rows, evs, done, book = list(self.rows.values()), [], [], None
         try:
             for c in self.conds.items():
                 st = self.cond_auto.get(c.id)
@@ -384,8 +441,6 @@ class Agent:
         finally:
             if book:
                 book.close()
-        if done:
-            log.info("condition auto check: %s", ", ".join(f"{d['cond'].id}={d['error'] or len(d['picks'])}" for d in done))
         return evs, done
 
     async def _cond_auto(self) -> None:
@@ -412,11 +467,13 @@ class Agent:
 
     async def _watch_slow(self) -> None:
         while True:
-            if self.watch.items:
-                try:
-                    await asyncio.to_thread(self.watch_slow_check)
-                except Exception:
-                    log.exception("watch slow check failed")
+            for u in self.uids():
+                with scope(u):                     # to_thread 는 이 값을 들고 스레드로 간다
+                    if self.watch.items:
+                        try:
+                            await asyncio.to_thread(self.watch_slow_check)
+                        except Exception:
+                            log.exception("watch slow check failed")
             await asyncio.sleep(self.live.watch.slow_check_sec)
 
     def _watch_refresh(self, symbol: str) -> dict:
@@ -461,16 +518,30 @@ class Agent:
 
     def subscribe(self) -> asyncio.Queue:
         q: asyncio.Queue = asyncio.Queue(maxsize=50)
+        self._sub_uid[q] = actor_uid()
         self.subscribers.add(q)
         return q
 
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self.subscribers.discard(q)
+        self._sub_uid.pop(q, None)
 
-    def _broadcast(self, event: str, data: Any) -> None:
+    PRIVATE_EVENTS = frozenset({"watch", "advisor", "advice"})      # 한 회원의 화면에만 보내는 소식
+
+    def _broadcast(self, event: str, data: Any, uid: int | None = None) -> None:
+        """화면으로 보낸다. 추적·의견·조언 소식은 그 회원(uid, 없으면 지금 회원)에게만, 신호는 모두의 것 + 각자 것만."""
+        me = actor_uid() if uid is None else uid
         for q in list(self.subscribers):
+            qu, d = self._sub_uid.get(q, 0), data
+            if event in self.PRIVATE_EVENTS:
+                if qu != me:
+                    continue
+            elif event == "signals":
+                d = [e for e in data if e.get("uid") in (None, qu)]
+                if not d:
+                    continue
             try:
-                q.put_nowait((event, data))
+                q.put_nowait((event, d))
             except asyncio.QueueFull:   # 느린 화면은 이번 묶음을 건너뛴다(다음 스냅샷에서 회복)
                 pass
 

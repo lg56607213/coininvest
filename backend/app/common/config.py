@@ -393,6 +393,7 @@ class CondAutoCfg(BaseModel):
 
 
 class UserConditionsCfg(BaseModel):
+    shared_ids: list[str] = []          # 모든 회원에게 열어 두는 조건 id
     horizons_h: list[int]
     ta_bars: int
     ta_flow_bars: int

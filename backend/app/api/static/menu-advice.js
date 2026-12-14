@@ -7,7 +7,7 @@ import { S, on, openSymbol } from "./state.js";
 import { attach } from "./picker.js";
 import * as advisor from "./advisor.js";
 
-const A = { data: null, side: "long", held: true, err: "", msg: "", timer: null, runs: {}, picker: null };
+const A = { data: null, side: "long", held: null, err: "", msg: "", timer: null, runs: {}, picker: null };
 const SIDE = { long: "롱", short: "숏" };
 const KIND = { new: "등록 때", manual: "직접 요청", auto: "감시가 다시 받음" };
 const OUT = { tp1: "1차 익절가에 먼저 닿음", sl: "손절가에 먼저 닿음", replaced: "결과 전에 새 조언으로 바뀜", ungraded: "대조 불가(제시한 선이 이미 지나 있었음)" };
@@ -20,7 +20,7 @@ function form() {
   $("aNotice").textContent = st ? st.notice + (st.key_hint ? ` (키 ${st.key_hint} · ${st.model})` : "") : "";
   $("aKey").hidden = !st || !st.enabled || st.ready;
   for (const b of document.querySelectorAll("#aSide button")) b.classList.toggle("on", b.dataset.side === A.side);
-  for (const b of document.querySelectorAll("#aHeld button")) b.classList.toggle("on", (b.dataset.held === "1") === A.held);
+  for (const b of document.querySelectorAll("#aHeld button")) b.classList.toggle("on", A.held != null && (b.dataset.held === "1") === A.held);
   $("aNow").textContent = r ? `지금 가격 ${fmtPrice(r.price)} 넣기` : "지금 가격 넣기";
   $("aNow").disabled = !r;
   $("aGo").disabled = !st?.ready;
@@ -55,13 +55,14 @@ function planHtml(p) {
   return `<div class="ascore"><div class="anum ${scoreTone(d.score)}"><b>${d.score.toFixed(1)}</b><span>/ 10</span></div>
       <div class="ahead"><div><span class="pill ${actTone(d.action)}">${esc(d.action)}</span> <span class="dim">포지션 평가: ${esc(d.stance)}</span></div>
         <div class="atitle">${esc(d.headline)}</div><div>${esc(d.action_reason)}</div></div></div>
-    <div class="alevels">${level("손절가", lv.sl, d.stop_loss?.reason, "sl")}${level("1차 익절가", lv.tp1, d.take_profit_1?.reason, "tp")}${
+    ${p.held ? "" : '<p class="dim" style="margin:8px 0 0">아직 진입 전입니다. 아래 손절가·익절가는 <b>들어간다면</b> 쓸 계획입니다.</p>'}
+    <div class="alevels">${level(p.held ? "손절가" : "진입한다면 손절가", lv.sl, d.stop_loss?.reason, "sl")}${level(p.held ? "1차 익절가" : "진입한다면 1차 익절가", lv.tp1, d.take_profit_1?.reason, "tp")}${
       level("2차 익절가", lv.tp2, d.take_profit_2?.reason, "tp")}
       <div class="alv"><span class="dim">AI 추정 확률</span><b>${d.win_prob_pct}%</b>
         <span>손절가보다 1차 익절가에 먼저 닿을 가능성${lv.rr != null ? ` · 지금 기준 손익비 ${lv.rr}` : ""}</span>
         <p>${esc(d.prob_basis)}</p><p class="dim">AI의 추정이며 과거 실측으로 검증된 값이 아닙니다.</p></div></div>
     ${p.swing ? `<div class="aswing ${p.swing.state === "turn" ? "warn" : ""}"><span class="dim">되밀림 관측(5분봉, 실측)</span> ${esc(p.swing.text)}</div>` : ""}
-    <h5>먼저 정리를 생각할 신호</h5>
+    <h5>${p.held ? "먼저 정리를 생각할 신호" : "진입을 미루거나 접을 신호"}</h5>
     <div class="aexit">${(d.early_exit || []).map((e) => `<div>${mark[e.now] || esc(e.now)}<b>${esc(e.signal)}</b><span>${esc(e.detail)}</span></div>`).join("")
       || '<div class="dim">없음</div>'}</div>
     <div class="acols"><div><h5>유리한 근거</h5><ul>${li(d.supports)}</ul></div><div><h5>불리한 근거·위험</h5><ul>${li(d.risks)}</ul></div></div>
@@ -122,10 +123,11 @@ async function submit() {
   A.msg = "";
   if (!sym) { A.err = "코인을 검색해서 목록에서 고르세요."; return form(); }
   if (!(px > 0)) { A.err = "진입가를 숫자로 넣으세요."; return form(); }
+  if (A.held == null) { A.err = "[들어갈지 검토 중]인지 [이미 보유 중]인지 골라 주세요. 검토 중이면 들어가도 되는지와 타이밍을, 보유 중이면 유지·정리를 답합니다."; return form(); }
   try {
     const r = await postJSON("/api/advice", { symbol: sym, side: A.side, entry_price: px, held: A.held, note: $("aNote").value.trim() });
     A.err = r.queued ? "" : r.reason; A.msg = r.queued ? "등록했습니다. 분석이 끝나면 아래 카드에 나옵니다." : "";
-    $("aPx").value = ""; $("aNote").value = ""; A.picker.clear();
+    $("aPx").value = ""; $("aNote").value = ""; A.picker.clear(); A.held = null;
   } catch (e) { A.err = e.message; }
   load();
 }

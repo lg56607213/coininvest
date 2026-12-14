@@ -242,3 +242,23 @@ def test_advice_api(cfg, tmp_path):
     locked = TestClient(create_app(_agent(cfg), start_agent=False, auth=_auth(cfg), advisor=_svc(cfg, tmp_path / "x", fc)))
     assert locked.get("/api/advice").status_code == 401 and locked.post("/api/advice", json={}).status_code == 401
     assert locked.delete("/api/advice/1").status_code == 401
+
+
+def test_entry_question_on_held_position_is_answered_as_pre_entry(cfg, tmp_path):
+    """보유 중으로 등록했어도 답이 진입 판단(진입 가능·보류)이면 진입 전으로 돌리고 그 사실을 알린다. 지시문에도 그 규칙이 있다."""
+    from app.live.advice import SYSTEM
+    assert "진입 전으로 다룹니다" in SYSTEM and "진입한다면" in SYSTEM and "그 질문에 직접 답합니다" in SYSTEM
+    done = []
+    svc, book, fc = _service(cfg, tmp_path, [FakeStream([json.dumps(_plan(action="진입 보류"), ensure_ascii=False)]),
+                                             FakeStream([json.dumps(_plan(action="유지"), ensure_ascii=False)])], done)
+    asked = book.add(SYM, "long", 100.0, True, "지금 롱 들어가려는데 어때", T0)
+    svc.request(asked["id"], "new", now=T0)
+    svc.drain()
+    p = book.get(asked["id"])
+    assert p["held"] is False and p["plan"]["action"] == "진입 보류" and "진입 전(검토)" in p["plan_note"]
+    assert "아직 진입 전(검토 중)" in fc.calls[0]["system"] or "아직 진입 전" in SYSTEM
+    held = book.add(SYM, "long", 100.0, True, "들고 있는데 어때", T0)                        # 보유 조언이면 그대로 둔다
+    svc.request(held["id"], "new", now=T0 + 1000)
+    svc.drain()
+    p = book.get(held["id"])
+    assert p["held"] is True and "진입 전(검토)" not in p["plan_note"]

@@ -129,9 +129,9 @@
       <div class="aRow">
         <input type="search" id="aSym" placeholder="코인 검색" aria-label="조언받을 코인 검색" autocomplete="off">
         <span class="seg" id="aSide" role="group" aria-label="방향"><button type="button" data-side="long">롱</button><button type="button" data-side="short">숏</button></span>
-        <input id="aPx" placeholder="진입가" inputmode="decimal" autocomplete="off" aria-label="진입가">
+        <input id="aPx" placeholder="진입가(검토 중이면 들어가려는 가격)" inputmode="decimal" autocomplete="off" aria-label="진입가">
         <button type="button" id="aNow">지금 가격 넣기</button>
-        <span class="seg" id="aHeld" role="group" aria-label="보유 여부"><button type="button" data-held="1">보유 중</button><button type="button" data-held="0">진입 전(검토)</button></span>
+        <span class="seg" id="aHeld" role="group" aria-label="보유 여부"><button type="button" data-held="0">들어갈지 검토 중</button><button type="button" data-held="1">이미 보유 중</button></span>
       </div>
       <div class="aRow"><textarea id="aNote" rows="2" placeholder="내 생각·진입 근거 (선택) — 예: 고점 뒤 되밀리는데 거래량이 안 늘어서 더 갈 것 같다" aria-label="내 생각"></textarea>
         <button class="primary" id="aGo">분석 받기</button></div>

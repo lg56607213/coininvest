@@ -10,6 +10,7 @@ import * as advice from "./menu-advice.js";
 import * as alerts from "./menu-alerts.js";
 import * as detail from "./detail.js";
 import * as push from "./push.js";
+import * as account from "./account.js";
 
 const VIEWS = { home, radar, ta, conditions, trades, advice, alerts };
 let current = null, lastTab = "#/home", ready = false;
@@ -80,6 +81,7 @@ for (const v of Object.values(VIEWS)) v.init();
 detail.init();
 $("conn").addEventListener("click", () => { $("connPop").hidden = !$("connPop").hidden; });
 document.addEventListener("click", (e) => { if (!e.target.closest("#conn, #connPop")) $("connPop").hidden = true; });
+account.init();
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && current === "detail") location.hash = lastTab; });
 window.addEventListener("hashchange", route);
 route(); connect(); push.init();

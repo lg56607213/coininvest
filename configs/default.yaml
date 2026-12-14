@@ -98,6 +98,15 @@ live:
       max_failures: 5           # 같은 IP 연속 실패 → lockout_min 분 차단
       lockout_min: 15
       global_max_failures_per_hour: 30   # 전체 실패가 1시간에 이만큼이면 모두 차단(IP 바꿔 가며 대입 방지)
+      # 회원 계정(가입 신청 → 관리자 승인). 처음 켤 때 기존 사이트 비밀번호가 관리자 계정의 비밀번호가 된다
+      admin_id: admin           # 처음 만드는 관리자 아이디(환경변수 COIN_RADAR_ADMIN_ID 가 있으면 그것)
+      username_min_len: 4
+      username_max_len: 20
+      password_min_len: 8
+      password_max_len: 100
+      password_iterations: 300000   # 비밀번호 해시 반복 횟수(pbkdf2_sha256)
+      name_max_len: 20
+      max_pending_signups: 20   # 승인 대기가 이만큼 쌓이면 새 가입 신청을 받지 않는다(무더기 신청 방지)
   baseline:
     turnover_days: 14           # 같은 UTC 시간대 1h 거래대금 중앙값 기준 기간
     turnover_min_samples: 5     # 부족하면 전체 시간대 중앙값으로 대체

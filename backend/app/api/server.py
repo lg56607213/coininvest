@@ -22,7 +22,9 @@ GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, �
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
 GET /api/events           최근 신호
 GET /api/health           상태 요약
-GET|POST /login           자체 비밀번호 로그인(운영 서버에서만 켜짐, app.api.auth)
+GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입 신청 · /find 아이디·비밀번호 찾기 · /logout
+GET /api/me · POST /api/me/password   내 계정 · 비밀번호 바꾸기
+GET /admin · GET /api/admin/users · POST /api/admin/users/{id}/{action} · /api/admin/resets/{id}/{action}   관리자(승인·정지)
 """
 from __future__ import annotations
 
@@ -39,7 +41,10 @@ from pydantic import BaseModel, Field, ValidationError
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from app.api.auth import Auth, AuthMiddleware, client_ip, login_page, parse_form
+import os
+
+from app.api.accounts import AccountError, Accounts
+from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, login_page, parse_form, signup_page
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
@@ -109,6 +114,11 @@ class AlertCond(BaseModel):
     notify_empty: bool | None = None
 
 
+class PasswordChange(BaseModel):
+    old: str = Field(min_length=1, max_length=200)
+    new: str = Field(min_length=1, max_length=200)
+
+
 class AdvisorKey(BaseModel):
     key: str = Field(min_length=10, max_length=400)
 
@@ -167,6 +177,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     chart_cfg = agent.live.chart
     coin_info = coin_info or CoinInfoService(agent.live.coin_info, agent.cfg.resolve(agent.live.events_db))
     events_db = agent.cfg.resolve(agent.live.events_db)
+    if auth.enabled and auth.accounts is None:       # 회원 계정. 처음이면 기존 사이트 비밀번호로 관리자 계정을 만든다
+        auth.accounts = Accounts(auth.cfg, events_db, auth.secret)
+        auth.accounts.bootstrap_admin(os.environ.get(ENV_ADMIN) or auth.cfg.admin_id, auth.pw_hash)
+    accounts = auth.accounts
+    app.state.accounts = accounts
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
     advisor = advisor or AdvisorService(agent.live.advisor, events_db, events_db.parent / agent.live.advisor.key_file)
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
@@ -218,24 +233,154 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     async def login_form() -> Response:
         if not auth.enabled:
             return RedirectResponse("/", status_code=303)
-        return HTMLResponse(login_page())
+        return HTMLResponse(login_page(accounts=True))
+
+    LOCKED = "잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"
+
+    def _ip(request: Request) -> str:
+        return client_ip(request.headers, request.client.host if request.client else "")
+
+    def _set_cookie(resp: Response, request: Request, user: dict) -> Response:
+        secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+        resp.set_cookie(auth.cfg.cookie_name, auth.issue(user["id"], user["sver"]), max_age=auth.cfg.session_days * 86400,
+                        httponly=True, secure=secure, samesite="lax")
+        return resp
 
     @app.post("/login", include_in_schema=False)
     async def login_submit(request: Request) -> Response:
         if not auth.enabled:
             return RedirectResponse("/", status_code=303)
-        ip = client_ip(request.headers, request.client.host if request.client else "")
+        ip, form = _ip(request), parse_form(await request.body())
         if auth.locked(ip):
-            return HTMLResponse(login_page("잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"), status_code=429)
-        pw = parse_form(await request.body()).get("password", "")
-        if not auth.attempt(ip, pw):
+            return HTMLResponse(login_page(LOCKED, True), status_code=429)
+        user, msg = await asyncio.to_thread(auth.attempt_user, ip, form.get("username", ""), form.get("password", ""))
+        if user is None:
             await asyncio.sleep(1)
-            return HTMLResponse(login_page("비밀번호가 맞지 않습니다"), status_code=401)
-        resp = RedirectResponse("/", status_code=303)
-        secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
-        resp.set_cookie(auth.cfg.cookie_name, auth.issue(), max_age=auth.cfg.session_days * 86400,
-                        httponly=True, secure=secure, samesite="lax")
+            return HTMLResponse(login_page(msg, True, form=form), status_code=401)
+        return _set_cookie(RedirectResponse("/", status_code=303), request, user)
+
+    @app.api_route("/logout", methods=["GET", "POST"], include_in_schema=False)
+    async def logout() -> Response:
+        resp = RedirectResponse("/login" if auth.enabled else "/", status_code=303)
+        resp.delete_cookie(auth.cfg.cookie_name)
         return resp
+
+    @app.get("/signup", include_in_schema=False)
+    async def signup_form() -> Response:
+        return HTMLResponse(signup_page()) if auth.enabled else RedirectResponse("/", status_code=303)
+
+    @app.post("/signup", include_in_schema=False)
+    async def signup_submit(request: Request) -> Response:
+        if not auth.enabled:
+            return RedirectResponse("/", status_code=303)
+        ip, form = _ip(request), parse_form(await request.body())
+        if auth.locked(ip):
+            return HTMLResponse(signup_page(LOCKED, form), status_code=429)
+        try:
+            if form.get("password", "") != form.get("password2", ""):
+                raise AccountError("비밀번호 확인이 서로 다릅니다")
+            await asyncio.to_thread(accounts.signup, form.get("username", ""), form.get("password", ""),
+                                    form.get("name", ""), form.get("phone", ""))
+        except AccountError as e:
+            return HTMLResponse(signup_page(str(e), form), status_code=422)
+        log.info("signup requested (pending approval)")
+        return HTMLResponse(signup_page(done=True))
+
+    @app.get("/find", include_in_schema=False)
+    async def find_form() -> Response:
+        return HTMLResponse(find_page()) if auth.enabled else RedirectResponse("/", status_code=303)
+
+    @app.post("/find", include_in_schema=False)
+    async def find_submit(request: Request) -> Response:
+        if not auth.enabled:
+            return RedirectResponse("/", status_code=303)
+        ip, form = _ip(request), parse_form(await request.body())
+        if auth.locked(ip):
+            return HTMLResponse(find_page(LOCKED), status_code=429)
+        if form.get("what") == "id":
+            ids = await asyncio.to_thread(accounts.find_ids, form.get("name", ""), form.get("phone", ""))
+            auth.note(ip, bool(ids))
+            if not ids:
+                await asyncio.sleep(1)
+                return HTMLResponse(find_page("맞는 가입 정보가 없습니다", form=form), status_code=404)
+            return HTMLResponse(find_page("아이디: " + ", ".join(ids) + " (뒷부분은 가렸습니다)", ok=True))
+        try:
+            if form.get("password", "") != form.get("password2", ""):
+                raise AccountError("새 비밀번호 확인이 서로 다릅니다")
+            hit = await asyncio.to_thread(accounts.request_reset, form.get("username", ""), form.get("name", ""),
+                                          form.get("phone", ""), form.get("password", ""))
+        except AccountError as e:
+            return HTMLResponse(find_page(str(e), form=form), status_code=422)
+        auth.note(ip, hit)
+        await asyncio.sleep(1)                               # 맞았는지 틀렸는지 걸린 시간으로 드러나지 않게
+        return HTMLResponse(find_page("요청을 받았습니다. 가입 정보가 맞으면 관리자에게 전달되고, 승인된 뒤부터 새 비밀번호로 로그인됩니다.", ok=True))
+
+    def me(request: Request) -> dict | None:
+        return getattr(request.state, "user", None)
+
+    def _pub(u: dict) -> dict:
+        return {k: u[k] for k in ("id", "username", "name", "role")}
+
+    @app.get("/api/me")
+    async def api_me(request: Request) -> dict:
+        u = me(request)
+        return {"accounts": accounts is not None, "user": _pub(u) if u else None}
+
+    @app.post("/api/me/password")
+    async def api_me_password(body: PasswordChange, request: Request) -> Response:
+        u = me(request)
+        if not u:
+            raise HTTPException(404, "계정 기능이 꺼져 있습니다")
+        try:
+            u = await asyncio.to_thread(accounts.change_password, u["id"], body.old, body.new)
+        except AccountError as e:
+            raise HTTPException(422, str(e)) from None
+        return _set_cookie(Response('{"ok":true}', media_type="application/json"), request, u)     # 이 기기만 로그인 유지
+
+    def need_accounts() -> Accounts:
+        if accounts is None:
+            raise HTTPException(404, "계정 기능이 꺼져 있습니다(로그인 잠금이 켜진 서버에서만 씁니다)")
+        return accounts
+
+    @app.get("/admin", include_in_schema=False)
+    async def admin_page() -> Response:
+        need_accounts()
+        return FileResponse(STATIC / "admin.html", headers={"Cache-Control": "private, no-cache"})
+
+    def admin_view() -> dict:
+        users = need_accounts().list()
+        primary = accounts.primary_admin_id()
+        for u in users:
+            u["has_key"] = advisor.has_key(None if u["id"] == primary else f"u{u['id']}")
+        return {"users": users, "resets": accounts.resets()}
+
+    @app.get("/api/admin/users")
+    async def admin_users() -> dict:
+        return await asyncio.to_thread(admin_view)
+
+    @app.post("/api/admin/users/{uid}/{action}")
+    async def admin_user_action(uid: int, action: str, request: Request) -> dict:
+        try:
+            await asyncio.to_thread(need_accounts().decide, uid, action, (me(request) or {}).get("id"))
+        except KeyError:
+            raise HTTPException(404, f"없는 회원: {uid}") from None
+        except AccountError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("admin: user %s %s", uid, action)
+        return await asyncio.to_thread(admin_view)
+
+    @app.post("/api/admin/resets/{rid}/{action}")
+    async def admin_reset_action(rid: int, action: str) -> dict:
+        if action not in ("approve", "reject"):
+            raise HTTPException(422, f"할 수 없는 처리: {action}")
+        try:
+            await asyncio.to_thread(need_accounts().decide_reset, rid, action == "approve")
+        except KeyError:
+            raise HTTPException(404, f"없는 요청: {rid}") from None
+        except AccountError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("admin: password reset %s %s", rid, action)
+        return await asyncio.to_thread(admin_view)
 
     def snapshot() -> dict:
         return {"rows": list(agent.rows.values()), "status": agent.status(), "events": agent.events.recent(200),

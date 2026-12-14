@@ -41,8 +41,8 @@ def test_requires_login_and_keeps_session(cfg):
     r = c.get("/", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
     assert c.get("/login").status_code == 200
-    assert c.post("/login", data={"password": "wrong"}).status_code == 401
-    r = c.post("/login", data={"password": PW}, follow_redirects=False)
+    assert c.post("/login", data={"username": "admin", "password": "wrong"}).status_code == 401
+    r = c.post("/login", data={"username": "admin", "password": PW}, follow_redirects=False)
     assert r.status_code == 303 and "cr_session" in r.cookies
     assert c.get("/api/watch").status_code == 200 and c.get("/").status_code == 200
 

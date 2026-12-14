@@ -38,6 +38,13 @@ header h1 { font-size: 17px; margin: 0; color: var(--accent); white-space: nowra
 #conn.ok i { background: var(--up); } #conn.warn i { background: var(--warn); } #conn.bad i { background: var(--down); }
 #connPop { position: absolute; right: 10px; top: calc(var(--head) + 4px); width: 340px; z-index: 30; padding: 12px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 16px 40px #000a; }
+#acctPop { position: absolute; right: 10px; top: calc(var(--head) + 4px); width: 300px; max-width: calc(100vw - 20px); z-index: 31; padding: 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 16px 40px #000a; }
+#acct { white-space: nowrap; }
+#acctPop .poprow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#acctPw { display: grid; gap: 6px; margin-top: 10px; }
+#acctPw input { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; color: var(--text); padding: 7px 9px; font: inherit; }
+.btnlink { display: inline-block; padding: 5px 10px; border: 1px solid var(--accent); border-radius: 6px; font-size: 13px; }
 #connPop .pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
 .pill { padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel2);
   font-family: var(--mono); font-size: 12px; color: var(--dim); white-space: nowrap; }

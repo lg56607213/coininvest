@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#151a21">
+<link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
+<title>Coin Radar · 관리자</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+  html, body { height: auto; overflow: auto; }
+  .adm { max-width: 860px; margin: 0 auto; padding: 14px; }
+  .adm h2 { font-size: 15px; margin: 22px 0 8px; }
+  .adm .top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .adm .top h1 { font-size: 18px; margin: 0; color: var(--accent); }
+  .urow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line);
+    border-radius: 8px; background: var(--panel2); margin-bottom: 6px; }
+  .urow .who { flex: 1 1 220px; min-width: 0; }
+  .urow .who b { font-size: 14px; }
+  .urow .meta { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .tag { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .tag.pending { color: var(--warn); border-color: var(--warn); } .tag.active { color: var(--up); border-color: var(--up); }
+  .tag.suspended, .tag.rejected { color: var(--down); border-color: var(--down); }
+  .urow .acts { display: flex; gap: 6px; }
+  #admMsg { color: var(--down); min-height: 18px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="adm">
+  <div class="top"><h1>관리자 페이지</h1><a href="/">← 화면으로</a><button id="admReload">새로 고침</button></div>
+  <p class="dim" style="margin:8px 0 0">가입 신청을 승인해야 그 사람이 로그인할 수 있습니다. 회원은 지우지 않고 정지만 합니다(되돌릴 수 있음).
+    AI 사용료 키는 회원마다 따로이며, 여기에는 등록 여부만 보입니다.</p>
+  <p id="admMsg"></p>
+  <h2>가입 신청 <span class="dim" id="admPendN"></span></h2>
+  <div id="admPending"></div>
+  <h2>비밀번호 재설정 요청 <span class="dim" id="admResetN"></span></h2>
+  <div id="admResets"></div>
+  <h2>회원 <span class="dim" id="admUserN"></span></h2>
+  <div id="admUsers"></div>
+</div>
+<script type="module" src="/static/admin.js"></script>
+</body>
+</html>

@@ -76,7 +76,7 @@ def test_new_paths_are_behind_password_lock(cfg):
     assert c.post("/api/conditions/u1/run").status_code == 401
     for path in ("/static/app.js", "/static/style.css", "/static/vendor/lightweight-charts.standalone.production.js"):
         assert c.get(path).status_code == 303, path
-    assert c.post("/login", content=f"password={PW}").status_code == 303
+    assert c.post("/login", content=f"username=admin&password={PW}").status_code == 303
     assert c.get("/static/app.js").status_code == 200
     assert c.get("/api/klines?symbol=" + SYM).status_code == 200
 

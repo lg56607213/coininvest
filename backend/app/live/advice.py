@@ -23,6 +23,7 @@ from pathlib import Path
 
 import anthropic
 
+from app.common.actor import ACTOR
 from app.common.config import AdviceCfg
 from app.common.timeutil import now_ms
 from app.live.advisor import FALLBACK_BETA, AdvisorError, AdvisorService
@@ -412,7 +413,7 @@ class AdviceService:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._run, name="advice", daemon=True)
                 self._thread.start()
-        self._q.put((pid, kind, reason, now))
+        self._q.put((pid, kind, reason, now, ACTOR.get()))           # 부른 회원의 키로 받는다
         return {"queued": True, "reason": ""}
 
     def _run(self) -> None:
@@ -421,7 +422,11 @@ class AdviceService:
             try:
                 if item is None:
                     return
-                self._do(*item)
+                tok = ACTOR.set(item[-1])
+                try:
+                    self._do(*item[:-1])
+                finally:
+                    ACTOR.reset(tok)
             except Exception:
                 log.exception("advice failed")
             finally:

@@ -18,6 +18,7 @@ def cfg(tmp_path):
     c.live.events_db = str(tmp_path / "data" / "state" / "events.sqlite")
     c.live.advisor.auto.enabled = True      # 운영 기본값은 끔(사용료 절약). 테스트는 켠 상태의 간격·상한 동작을 본다
     c.live.advice.auto_refresh = True
+    c.live.server.auth.password_iterations = 1000      # 테스트는 빠르게(운영 값은 설정 파일)
     return c
 
 

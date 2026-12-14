@@ -96,6 +96,14 @@ class AuthCfg(BaseModel):
     max_failures: int
     lockout_min: int
     global_max_failures_per_hour: int
+    admin_id: str
+    username_min_len: int
+    username_max_len: int
+    password_min_len: int
+    password_max_len: int
+    password_iterations: int
+    name_max_len: int
+    max_pending_signups: int
 
 
 class ServerCfg(BaseModel):

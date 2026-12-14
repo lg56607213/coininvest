@@ -141,7 +141,7 @@ def test_push_api_locked_but_install_files_open(cfg, tmp_path):
     # 그 밖의 화면 파일은 여전히 잠겨 있다
     assert c.get("/static/app.js", follow_redirects=False).status_code == 303
     assert c.get("/static/icons/../app.js", follow_redirects=False).status_code in (303, 404)
-    c.post("/login", data={"password": PW})
+    c.post("/login", data={"username": "admin", "password": PW})
     assert c.get("/api/push").status_code == 200
 
 

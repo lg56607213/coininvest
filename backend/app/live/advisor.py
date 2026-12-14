@@ -20,6 +20,7 @@ from pathlib import Path
 
 import anthropic
 
+from app.common.actor import ACTOR, key_owner
 from app.common.config import AdvisorCfg
 from app.common.timeutil import now_ms
 
@@ -166,26 +167,43 @@ class AdvisorService:
         self._con.commit()
 
     # ---- 키 ------------------------------------------------------------------------
-    def _key(self) -> tuple[str | None, str]:
-        k = (self._env.get("ANTHROPIC_API_KEY") or "").strip()
-        if k:
-            return k, "env"
+    def _path(self, owner: str | None) -> Path:
+        """회원별 키 파일. 주인이 없으면(대표 관리자·서버 자체 작업) 기본 파일."""
+        return self.key_path.with_name(f"{self.key_path.name}.{owner}") if owner else self.key_path
+
+    def _key(self, owner: str | None = None) -> tuple[str | None, str]:
+        owner = owner or key_owner()
+        if not owner:                                     # 환경변수 키는 기본 주인에게만 적용한다(다른 회원이 같이 쓰지 않게)
+            k = (self._env.get("ANTHROPIC_API_KEY") or "").strip()
+            if k:
+                return k, "env"
         try:
-            k = self.key_path.read_text(encoding="utf-8").strip()
+            k = self._path(owner).read_text(encoding="utf-8").strip()
         except FileNotFoundError:
             return None, ""
         return (k, "file") if k else (None, "")
+
+    def has_key(self, owner: str | None) -> bool:
+        return bool(self._key(owner)[0]) if owner else bool(self._key_default()[0])
+
+    def _key_default(self) -> tuple[str | None, str]:
+        tok = ACTOR.set(None)
+        try:
+            return self._key()
+        finally:
+            ACTOR.reset(tok)
 
     def set_key(self, key: str) -> None:
         key = key.strip()
         if not re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,300}", key):
             raise ValueError("Anthropic API 키 형식이 아닙니다 (sk-ant- 로 시작)")
-        self.key_path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        path = self._path(key_owner())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(key)
         try:
-            os.chmod(self.key_path, 0o600)
+            os.chmod(path, 0o600)
         except OSError:                                   # Windows 는 권한 비트를 쓰지 않는다
             pass
 
@@ -414,7 +432,7 @@ class AutoAdvisor:
                 self._thread = threading.Thread(target=self._run, name="advisor-auto", daemon=True)
                 self._thread.start()
         question = {"alert": a.alert_question, "add": a.add_question, "review": a.review_question, "ta": a.ta_question}[kind].replace("{alerts}", alerts)
-        self._q.put((symbol, kind, question, now))
+        self._q.put((symbol, kind, question, now, ACTOR.get()))      # 부른 회원의 키로 받는다
         return {"queued": True, "reason": ""}
 
     def _run(self) -> None:
@@ -423,7 +441,11 @@ class AutoAdvisor:
             try:
                 if item is None:
                     return
-                self._do(*item)
+                tok = ACTOR.set(item[-1])
+                try:
+                    self._do(*item[:-1])
+                finally:
+                    ACTOR.reset(tok)
             except Exception:
                 log.exception("advisor auto failed")
             finally:

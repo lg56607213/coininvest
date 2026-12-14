@@ -28,6 +28,20 @@
   </nav>
   <div id="holdStrip"></div>
   <button id="conn" title="연결 상태 자세히"><i></i><span id="connText">연결 중…</span></button>
+  <button id="acct" hidden title="내 계정"></button>
+  <div id="acctPop" hidden>
+    <p id="acctWho" style="margin:0 0 10px"></p>
+    <div class="poprow"><a id="acctAdmin" class="btnlink" href="/admin" hidden>관리자 페이지</a><button id="acctPwBtn">비밀번호 바꾸기</button>
+      <form method="post" action="/logout" style="margin:0"><button type="submit">로그아웃</button></form></div>
+    <form id="acctPw" hidden>
+      <input id="acctOld" type="password" autocomplete="current-password" placeholder="지금 비밀번호" required>
+      <input id="acctNew" type="password" autocomplete="new-password" placeholder="새 비밀번호" required>
+      <input id="acctNew2" type="password" autocomplete="new-password" placeholder="새 비밀번호 확인" required>
+      <button type="submit">바꾸기</button>
+    </form>
+    <p class="dim" id="acctMsg" style="margin:8px 0 0"></p>
+    <p class="dim" style="margin:10px 0 0">AI 사용료 키(Anthropic API 키)는 계정마다 따로 등록합니다. 코인 화면의 [논의]나 AI투자조언에서 등록하세요.</p>
+  </div>
   <div id="connPop" hidden>
     <div class="pills" id="pills"></div>
     <div class="poprow"><button id="notifyBtn">알림 켜기</button><button id="installBtn" hidden>홈 화면에 아이콘 만들기</button></div>

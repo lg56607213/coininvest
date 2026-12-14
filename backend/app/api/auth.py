@@ -1,8 +1,11 @@
-"""자체 비밀번호 잠금 (운영 서버용). 비밀번호 원문은 어디에도 저장하지 않는다.
+"""로그인 잠금 (운영 서버용). 비밀번호 원문은 어디에도 저장하지 않는다.
+
+회원 계정(app.api.accounts)이 붙으면 아이디+비밀번호로 로그인하고, 쿠키에 회원 번호를 담는다.
+처음 켤 때 환경변수의 기존 사이트 비밀번호(해시)가 관리자 계정의 비밀번호가 된다.
 
 - 환경변수 COIN_RADAR_PASSWORD_HASH(pbkdf2_sha256$반복$salt$hash)와 COIN_RADAR_SESSION_SECRET 가 있을 때만 켜진다.
   없으면(로컬 PC, 127.0.0.1) 잠금 없이 동작한다.
-- 로그인하면 서명 쿠키를 session_days 동안 유지한다.
+- 로그인하면 서명 쿠키를 session_days 동안 유지한다. 비밀번호를 바꾸거나 정지되면 그 회원의 쿠키는 모두 무효가 된다.
 - 같은 IP 가 max_failures 번 틀리면 lockout_min 분 차단, 전체 실패가 global_max_failures_per_hour 를 넘으면 전체 차단.
 해시 만들기: echo -n '<비밀번호>' | python -m app.api.auth hash
 """
@@ -19,12 +22,15 @@ from dataclasses import dataclass, field
 from typing import Callable
 from urllib.parse import parse_qs
 
+from app.common.actor import ACTOR
 from app.common.config import AuthCfg
 
 ENV_HASH = "COIN_RADAR_PASSWORD_HASH"
 ENV_SECRET = "COIN_RADAR_SESSION_SECRET"
-# 로그인 없이 열리는 경로: 로그인 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
-OPEN_PATHS = {"/login", "/favicon.ico", "/manifest.webmanifest", "/sw.js"}
+ENV_ADMIN = "COIN_RADAR_ADMIN_ID"
+# 로그인 없이 열리는 경로: 로그인·가입·찾기 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
+OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js"}
+ADMIN_PREFIXES = ("/admin", "/api/admin/")
 OPEN_PREFIXES = ("/static/icons/",)
 
 
@@ -51,6 +57,7 @@ class Auth:
     pw_hash: str | None
     secret: bytes | None
     clock: Callable[[], float] = time.time
+    accounts: object | None = None                   # app.api.accounts.Accounts (없으면 비밀번호 하나로 잠그는 옛 방식)
     _fail: dict = field(default_factory=dict)        # ip -> (연속 실패 수, 차단 해제 시각)
     _global: list = field(default_factory=list)      # 최근 1시간 실패 시각
 
@@ -67,15 +74,31 @@ class Auth:
     def _sign(self, payload: str) -> str:
         return hmac.new(self.secret, payload.encode(), hashlib.sha256).hexdigest()
 
-    def issue(self) -> str:
+    def issue(self, uid: int = 0, sver: int = 0) -> str:
         exp = int(self.clock()) + self.cfg.session_days * 86400
-        return f"{exp}.{self._sign(str(exp))}"
+        payload = f"{uid}.{sver}.{exp}"
+        return f"{payload}.{self._sign(payload)}"
+
+    def parse(self, token: str | None) -> tuple[int, int] | None:
+        """(회원 번호, 로그인 판) 또는 None. 서명이 틀리거나 기한이 지났으면 None."""
+        parts = (token or "").split(".")
+        if len(parts) != 4 or not all(x.isdigit() for x in parts[:3]):
+            return None
+        uid, sver, exp, sig = parts
+        if not hmac.compare_digest(sig, self._sign(f"{uid}.{sver}.{exp}")) or int(exp) <= self.clock():
+            return None
+        return int(uid), int(sver)
 
     def valid(self, token: str | None) -> bool:
-        if not token or "." not in token:
-            return False
-        exp, sig = token.split(".", 1)
-        return exp.isdigit() and hmac.compare_digest(sig, self._sign(exp)) and int(exp) > self.clock()
+        return self.parse(token) is not None
+
+    def user(self, token: str | None) -> dict | None:
+        """쿠키의 주인. 계정이 없거나 승인 전·정지 상태이거나, 비밀번호를 바꾼 뒤의 옛 쿠키면 None."""
+        got = self.parse(token)
+        if got is None or self.accounts is None:
+            return None
+        u = self.accounts.get(got[0])
+        return u if u and u["status"] == "active" and u["sver"] == got[1] else None
 
     # ---- 로그인 시도 제한
     def locked(self, ip: str) -> bool:
@@ -88,7 +111,18 @@ class Auth:
     def attempt(self, ip: str, pw: str) -> bool:
         if self.locked(ip):
             return False
-        if verify_password(pw, self.pw_hash):
+        return self.note(ip, verify_password(pw, self.pw_hash))
+
+    def attempt_user(self, ip: str, username: str, pw: str) -> tuple[dict | None, str]:
+        if self.locked(ip):
+            return None, "잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"
+        u, msg = self.accounts.login(username, pw)
+        self.note(ip, u is not None or msg != self.accounts.BAD)      # 비밀번호가 맞았으면(승인 대기 등) 틀린 횟수로 세지 않는다
+        return u, msg
+
+    def note(self, ip: str, ok: bool) -> bool:
+        """시도 결과를 적는다(로그인·아이디 찾기·재설정 요청 공통). 틀린 횟수가 쌓이면 잠근다."""
+        if ok:
             self._fail.pop(ip, None)
             return True
         now = self.clock()
@@ -125,8 +159,21 @@ class AuthMiddleware:
         if (scope["type"] != "http" or not self.auth.enabled or scope["path"] in OPEN_PATHS
                 or scope["path"].startswith(OPEN_PREFIXES)):
             return await self.app(scope, receive, send)
-        if self.auth.valid(_cookies(scope).get(self.auth.cfg.cookie_name)):
-            return await self.app(scope, receive, send)
+        token = _cookies(scope).get(self.auth.cfg.cookie_name)
+        if self.auth.accounts is None:
+            if self.auth.valid(token):
+                return await self.app(scope, receive, send)
+        elif (user := self.auth.user(token)) is not None:
+            if scope["path"].startswith(ADMIN_PREFIXES) and user["role"] != "admin":
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [(b"content-type", b"application/json; charset=utf-8")]})
+                return await send({"type": "http.response.body", "body": '{"detail":"관리자만 볼 수 있습니다"}'.encode()})
+            scope.setdefault("state", {})["user"] = user
+            tok = ACTOR.set(user)
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                ACTOR.reset(tok)
         if scope["path"].startswith("/api/"):
             body = '{"detail":"로그인이 필요합니다"}'.encode()
             await send({"type": "http.response.start", "status": 401,
@@ -141,28 +188,83 @@ def parse_form(body: bytes) -> dict[str, str]:
     return {k: v[0] for k, v in parse_qs(body.decode("utf-8", "replace")).items()}
 
 
-def login_page(msg: str = "") -> str:
-    m = f'<p class="err">{html.escape(msg)}</p>' if msg else ""
+_CSS = """
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e6e8ec;
+font:16px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}
+main{width:min(340px,88vw);padding:24px 0}
+form{display:grid;gap:10px;margin:0 0 22px}
+h1{font-size:20px;margin:0 0 14px}h2{font-size:15px;margin:0 0 2px;color:#aab2c0}
+label{font-size:13px;color:#aab2c0;display:grid;gap:4px}
+input{font:inherit;padding:11px 12px;border-radius:8px;border:1px solid #2c313a;background:#171a20;color:inherit}
+button{font:inherit;padding:12px;border:0;border-radius:8px;background:#3b82f6;color:#fff;cursor:pointer}
+a{color:#7fb0ff;text-decoration:none}.links{display:flex;gap:16px;font-size:14px;flex-wrap:wrap}
+.err{color:#f87171;margin:0 0 10px;font-size:14px}.ok{color:#4ade80;margin:0 0 10px;font-size:14px}
+.dim{color:#8b93a1;font-size:13px;margin:0 0 12px}
+"""
+
+
+def _page(title: str, body: str) -> str:
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Coin Radar · 로그인</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Coin Radar · {html.escape(title)}</title>
 <meta name="theme-color" content="#151a21"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/static/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Coin Radar">
-<style>
-body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0f1115;color:#e6e8ec;
-font:16px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}}
-form{{width:min(320px,88vw);display:grid;gap:12px}}
-h1{{font-size:20px;margin:0 0 4px}}
-input{{font:inherit;padding:12px;border-radius:8px;border:1px solid #2c313a;background:#171a20;color:inherit;
-letter-spacing:.2em}}
-button{{font:inherit;padding:12px;border:0;border-radius:8px;background:#3b82f6;color:#fff;cursor:pointer}}
-.err{{color:#f87171;margin:0;font-size:14px}}
-</style></head><body><form method="post" action="/login">
-<h1>Coin Radar</h1>{m}
-<input name="password" type="password" inputmode="numeric" autocomplete="current-password"
- placeholder="비밀번호" autofocus required>
-<button type="submit">들어가기</button></form></body></html>"""
+<style>{_CSS}</style></head><body><main>{body}</main></body></html>"""
+
+
+def _msg(msg: str, ok: bool = False) -> str:
+    return f'<p class="{"ok" if ok else "err"}">{html.escape(msg)}</p>' if msg else ""
+
+
+def _val(form: dict | None, k: str) -> str:
+    return html.escape((form or {}).get(k, ""), quote=True)
+
+
+def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: dict | None = None) -> str:
+    if not accounts:                                       # 계정 없이 비밀번호 하나로 잠그는 옛 방식
+        return _page("로그인", f"""<form method="post" action="/login"><h1>Coin Radar</h1>{_msg(msg)}
+<input name="password" type="password" autocomplete="current-password" placeholder="비밀번호" autofocus required>
+<button type="submit">들어가기</button></form>""")
+    return _page("로그인", f"""<h1>Coin Radar</h1>{_msg(msg, ok)}<form method="post" action="/login">
+<label>아이디<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" autofocus required></label>
+<label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">로그인</button></form>
+<p class="links"><a href="/signup">회원가입</a><a href="/find">아이디·비밀번호 찾기</a></p>""")
+
+
+def signup_page(msg: str = "", form: dict | None = None, done: bool = False) -> str:
+    if done:
+        return _page("회원가입", """<h1>가입 신청을 받았습니다</h1>
+<p class="dim">관리자가 승인하면 로그인할 수 있습니다. 승인 여부는 로그인 화면에서 아이디·비밀번호를 넣으면 알려 줍니다.</p>
+<p class="links"><a href="/login">로그인 화면으로</a></p>""")
+    return _page("회원가입", f"""<h1>회원가입</h1>{_msg(msg)}
+<p class="dim">신청 뒤 관리자 승인이 있어야 쓸 수 있습니다. 이름과 휴대폰 번호는 아이디·비밀번호를 찾을 때 본인 확인에만 씁니다(번호는 끝 4자리만 남깁니다).</p>
+<form method="post" action="/signup">
+<label>아이디 (영문 소문자·숫자)<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" required></label>
+<label>비밀번호<input name="password" type="password" autocomplete="new-password" required></label>
+<label>비밀번호 확인<input name="password2" type="password" autocomplete="new-password" required></label>
+<label>이름<input name="name" autocomplete="name" value="{_val(form, 'name')}" required></label>
+<label>휴대폰 번호<input name="phone" type="tel" inputmode="numeric" autocomplete="tel" value="{_val(form, 'phone')}" required></label>
+<button type="submit">가입 신청</button></form>
+<p class="links"><a href="/login">로그인 화면으로</a></p>""")
+
+
+def find_page(msg: str = "", ok: bool = False, form: dict | None = None) -> str:
+    return _page("아이디·비밀번호 찾기", f"""<h1>아이디·비밀번호 찾기</h1>{_msg(msg, ok)}
+<form method="post" action="/find"><h2>아이디 찾기</h2><input type="hidden" name="what" value="id">
+<label>이름<input name="name" autocomplete="name" value="{_val(form, 'name')}" required></label>
+<label>휴대폰 번호<input name="phone" type="tel" inputmode="numeric" autocomplete="tel" value="{_val(form, 'phone')}" required></label>
+<button type="submit">아이디 찾기</button></form>
+<form method="post" action="/find"><h2>비밀번호 다시 정하기</h2><input type="hidden" name="what" value="pw">
+<p class="dim">가입 때 적은 정보가 맞으면 요청이 관리자에게 가고, 관리자가 승인한 뒤부터 새 비밀번호로 로그인됩니다.</p>
+<label>아이디<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" required></label>
+<label>이름<input name="name" autocomplete="name" value="{_val(form, 'name')}" required></label>
+<label>휴대폰 번호<input name="phone" type="tel" inputmode="numeric" autocomplete="tel" value="{_val(form, 'phone')}" required></label>
+<label>새 비밀번호<input name="password" type="password" autocomplete="new-password" required></label>
+<label>새 비밀번호 확인<input name="password2" type="password" autocomplete="new-password" required></label>
+<button type="submit">재설정 요청</button></form>
+<p class="links"><a href="/login">로그인 화면으로</a></p>""")
 
 
 def main(argv: list[str] | None = None) -> int:

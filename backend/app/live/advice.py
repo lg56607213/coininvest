@@ -613,20 +613,37 @@ class AdviceService:
         return alerts
 
     def slow_tick(self, bars_fn: Callable[[str], list], now: int) -> list[dict]:
-        """5분봉이 필요한 감시: 되밀림 사실을 다시 재고, 새로 '거래 늘며 꺾임'이 된 포지션을 알린다."""
+        """5분봉이 필요한 감시: 되밀림 사실을 다시 재고, 새로 '거래 늘며 꺾임'이 된 포지션을 알린다.
+
+        같은 회원·같은 종목·같은 방향 포지션이 여러 개면 알림은 하나만 낸다(2026-12-16: 같은 종목을 14개 등록해 둔 탓에 같은 순간 알림이 14건씩 나갔다)."""
         alerts, open_ids = [], set()
+        bars: dict[str, list | None] = {}                   # 이번 판정에서 종목마다 한 번만 받는다
+        seen: dict[tuple, dict] = {}
         for pos in self.book.open(everyone=True):
             open_ids.add(pos["id"])
-            try:
-                f = swing_facts(bars_fn(pos["symbol"])[-self.c.swing_bars_5m:], pos["side"], self.c)
-            except Exception as e:                          # 봉 조회 실패는 '판단 불가'로 두고 다음에 다시 본다
-                log.warning("advice bars %s: %r", pos["symbol"], e)
+            sym = pos["symbol"]
+            if sym not in bars:
+                try:
+                    bars[sym] = bars_fn(sym)[-self.c.swing_bars_5m:]
+                except Exception as e:                      # 봉 조회 실패는 '판단 불가'로 두고 다음에 다시 본다
+                    log.warning("advice bars %s: %r", sym, e)
+                    bars[sym] = None
+            if bars[sym] is None:
                 continue
+            f = swing_facts(bars[sym], pos["side"], self.c)
             self.facts[pos["id"]] = f
             before, self._turn[pos["id"]] = self._turn.get(pos["id"], "?"), f["state"]
             if f["state"] == "turn" and before not in ("turn", "?"):      # 가동 직후 첫 판정은 알리지 않는다
-                alerts.append({"pos": pos, "rule": "advice_turn", "price": None,
-                               "message": f"{SIDE_SHORT[pos['side']]} {_g(pos['entry_price'])} · {swing_text(f, pos['side'])}"})
+                key = (pos.get("uid") or 0, sym, pos["side"])
+                if key in seen:
+                    seen[key]["count"] += 1
+                    continue
+                seen[key] = {"pos": pos, "rule": "advice_turn", "price": None, "count": 1,
+                             "message": f"{SIDE_SHORT[pos['side']]} {_g(pos['entry_price'])} · {swing_text(f, pos['side'])}"}
+                alerts.append(seen[key])
+        for a in alerts:
+            if a["count"] > 1:
+                a["message"] = f"{SIDE_SHORT[a['pos']['side']]} 포지션 {a['count']}개 · {swing_text(self.facts[a['pos']['id']], a['pos']['side'])}"
         for k in [k for k in self.facts if k not in open_ids]:
             self.facts.pop(k, None)
             self._turn.pop(k, None)

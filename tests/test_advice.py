@@ -181,10 +181,15 @@ def test_monitor_alerts_on_levels_and_new_turn(cfg, tmp_path):
     quiet = _bars(rise + [109.2, 108.6, 108.0], [1000.0] * 21 + [400.0] * 3)
     loud = _bars(rise + [109.2, 108.6, 108.0, 107.5], [1000.0] * 21 + [400.0] * 3 + [9000.0])
     book.hide(sh["id"], T0)
+    twins = [book.add(SYM, "long", 101.0 + i, True, "", T0) for i in range(2)]            # 같은 종목·같은 방향을 더 등록해 둔 경우
+    other = book.add(SYM, "short", 100.0, True, "", T0)
     assert svc.slow_tick(lambda s: loud, T0) == []                                        # 가동 직후 첫 판정은 알리지 않는다
     assert svc.slow_tick(lambda s: quiet, T0) == [] and svc.facts[lo["id"]]["state"] == "dip"
-    al = svc.slow_tick(lambda s: loud, T0)
+    calls = []
+    al = svc.slow_tick(lambda s: calls.append(s) or loud, T0)
     assert [a["rule"] for a in al] == ["advice_turn"] and "거래가 늘며 꺾이는" in al[0]["message"]
+    assert al[0]["count"] == 3 and "롱 포지션 3개 ·" in al[0]["message"] and calls == [SYM]      # 같은 종목·방향은 한 번만 알리고, 봉도 한 번만 받는다
+    assert all(svc.facts[p["id"]]["state"] == "turn" for p in twins) and svc.facts[other["id"]]["state"] != "turn"
     assert svc.slow_tick(lambda s: loud, T0) == []                                        # 이어지는 동안 되풀이하지 않는다
 
     def boom(s):

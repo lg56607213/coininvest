@@ -1,7 +1,7 @@
 """AI투자조언 (/api/advice). 사용자의 2026-12-12 지시: "투자조언을 조금 더 적극적으로 하는 카테고리",
 "롱·숏 포지션을 얼마에 잡는지 입력하면 전체 분석, 10점 만점 점수, 손절가·익절가", "추세가 완전히 꺾이기 전에 먼저 1차 정리 제안".
 
-- 사용자가 코인·방향(롱/숏)·진입가를 넣으면 관측 자료(실시간 값·기법 분석·최근 5분봉/1시간봉·되밀림 사실)를 모델에 넘겨
+- 사용자가 코인·방향(롱/숏)·진입가를 넣으면 관측 자료(실시간 값·기법 분석·최근 5분봉/1시간봉·되밀림 사실·선행 관측 app.live.leading)를 모델에 넘겨
   점수·판단·손절가·익절가·AI 추정 확률·먼저 정리할 신호를 정해진 형식(JSON)으로 받는다.
 - 점수와 확률은 모델의 추정이다. 과거 실측 빈도가 아니므로 화면·알림에 항상 "AI 추정"이라고 적는다(임의의 숫자를 실측처럼 보이게 하지 않는다).
   대신 조언마다 익절가·손절가 중 어느 쪽에 먼저 닿았는지 기록해, 조언이 실제로 얼마나 맞았는지를 실측으로 쌓는다.
@@ -27,6 +27,7 @@ from app.common.actor import ACTOR, uid
 from app.common.config import AdviceCfg
 from app.common.timeutil import now_ms
 from app.live.advisor import FALLBACK_BETA, AdvisorError, AdvisorService
+from app.live.leading import record_text
 
 log = logging.getLogger(__name__)
 KST = timezone(timedelta(hours=9))
@@ -43,7 +44,7 @@ _LEVEL = {"type": "object", "additionalProperties": False, "required": ["price",
           "properties": {"price": {"type": "number"}, "reason": {"type": "string"}}}
 SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["score", "stance", "headline", "action", "action_reason", "win_prob_pct", "prob_basis", "stop_loss",
+    "required": ["score", "stance", "headline", "action", "action_reason", "entry_suggest", "win_prob_pct", "prob_basis", "stop_loss",
                  "take_profit_1", "take_profit_2", "early_exit", "supports", "risks", "analysis", "unknowns"],
     "properties": {
         "score": {"type": "number", "description": "이 포지션의 질. 0~10, 소수 첫째 자리까지"},
@@ -51,6 +52,9 @@ SCHEMA = {
         "headline": {"type": "string", "description": "한 줄 총평"},
         "action": {"type": "string", "enum": ACTIONS},
         "action_reason": {"type": "string"},
+        "entry_suggest": {"type": "object", "additionalProperties": False, "required": ["price", "reason"], "properties": {
+            "price": {"type": "number", "description": "미리 걸어 둘 진입 가격. 지금 가격에 들어가도 되면 지금 가격. 제안할 자리가 없으면 0"},
+            "reason": {"type": "string"}}},
         "win_prob_pct": {"type": "number", "description": "손절가보다 1차 익절가에 먼저 닿을 가능성에 대한 추정(0~100)"},
         "prob_basis": {"type": "string"},
         "stop_loss": _LEVEL, "take_profit_1": _LEVEL, "take_profit_2": _LEVEL,
@@ -69,7 +73,7 @@ SYSTEM = """당신은 한 개인 투자자의 포지션 조언자입니다. 사�
 "지켜보세요" 같은 말로 물러서지 말고, 점수·손절가·익절가·가능성 추정·먼저 정리할 조건을 구체적인 숫자로 내놓으세요. \
 틀릴 수 있다는 것은 사용자도 압니다. 필요한 것은 근거가 보이는 분명한 판단입니다.
 
-질문에는 [관측 자료]와 [포지션], 최근 5분봉·1시간봉 표가 함께 옵니다. 감시 엔진이 방금 계산한 값이며 당신이 가진 유일한 시장 정보입니다.
+질문에는 [관측 자료]와 [포지션], [선행 관측], 최근 5분봉·1시간봉 표가 함께 옵니다. 감시 엔진이 방금 계산한 값이며 당신이 가진 유일한 시장 정보입니다.
 - 가격과 수치는 자료에 있는 것만 근거로 씁니다. 뉴스, 온체인, 다른 거래소, 거시 일정, 자료 시각 이후의 움직임은 모릅니다. 모르는 것은 unknowns 에 적습니다.
 - 자료의 "통념"은 그 기법이 보통 어떻게 읽히는지일 뿐입니다. 기법끼리, 주기끼리 엇갈리면 어느 쪽에 무게를 두는지와 이유를 말합니다.
 - 값이 없거나 '판단 불가'인 항목은 추측으로 채우지 않습니다.
@@ -79,6 +83,20 @@ SYSTEM = """당신은 한 개인 투자자의 포지션 조언자입니다. 사�
 - [포지션]이 "아직 진입 전(검토 중)"이면 사용자는 아직 사지 않았고, 들어갈지와 언제 들어갈지를 묻는 것입니다. 표시가 "보유 중"이어도 메모가 "들어가려 한다", "진입 타이밍을 추천해 달라"처럼 아직 들어가지 않았음을 분명히 뜻하면 진입 전으로 다룹니다.
 - 진입 전일 때: action 은 "진입 가능" 또는 "진입 보류"만 씁니다. action_reason 에는 지금 가격에 들어가도 되는지, 아니라면 어느 가격대에서 또는 어떤 관측 조건이 보일 때 들어가는 편이 나은지를 숫자로 먼저 답합니다. stop_loss 와 take_profit 은 "들어간다면" 쓸 계획이므로 reason 을 "진입한다면"으로 시작합니다. "정리", "줄이기", "회복 여부를 보라"처럼 이미 가진 사람에게 하는 말은 쓰지 않습니다. early_exit 에는 정리 신호 대신 "이것이 보이면 진입을 미루거나 접는다"는 관측 조건을 적습니다.
 - 보유 중일 때만 "유지", "1차 정리 고려", "전부 정리 고려"를 씁니다.
+
+먼저 오는 신호를 씁니다(사용자의 2026-12-16 요청):
+- 사용자의 불만은 조언이 늦다는 것입니다. "○○를 넘는 것을 확인하고", "○○ 지지를 확인한 뒤"처럼 가격이 이미 움직인 뒤를 기다리라는 말이 많았고, 확인했을 때는 이미 늦은 경우가 많았습니다. \
+확인 조건만 내놓고 끝내지 않습니다. 가격이 그 자리에 닿기 전에 걸어 둘 수 있는 가격을 entry_suggest 에 숫자로 냅니다.
+- [선행 관측]은 가격이 크게 움직이기 전에 먼저 보이는 것들을 감시 엔진이 확정봉에서 센 값입니다. 이동평균·전환점보다 먼저 읽고, 판단의 첫 근거로 삼습니다.
+  · 짧은 봉 흐름: 거래가 늘며 오르고(내리고) 있으면 그 방향으로 힘이 붙는 중입니다. 거래가 줄며 가는 움직임은 믿음이 덜합니다.
+  · 밀릴 때와 오를 때의 거래대금: 밀릴 때 거래가 더 크면 파는 쪽이 적극적이고, 오를 때 더 크면 사는 쪽이 적극적입니다.
+  · 거래가 몰린 가격대: 큰 거래와 함께 내린 가격대는 다시 오면 저항이 두꺼운 자리(숏 진입 후보·롱의 익절 후보), 큰 거래와 함께 오른 가격대는 지지 후보(롱 진입 후보·숏의 익절 후보)입니다. \
+"그 뒤 다시 닿은 봉"이 많을수록 그 자리의 힘은 닳았다고 봅니다.
+- entry_suggest: 진입 전이면 미리 걸어 둘 진입 가격입니다. 롱은 지지 후보의 위쪽 가장자리 근처, 숏은 저항 후보의 아래쪽 가장자리 근처처럼 자료에 있는 자리에서 고르고, \
+선행 흐름이 이미 이 방향이고 지금 가격이 그 자리에서 멀지 않으면 지금 가격을 그대로 적습니다. reason 에는 왜 그 가격인지와 그 가격에 닿지 않고 가 버리면 어떻게 볼지를 적습니다. \
+보유 중이면 더 들어가거나 정리 뒤 다시 들어간다면 볼 가격을 적고, 그런 자리가 없으면 price 를 0으로 둡니다.
+- [선행 관측 사후 대조]가 있으면 이 사용자의 지난 조언에서 선행 흐름별로 실제 결과가 어땠는지입니다. 건수가 적으면 참고만 하고, 건수가 쌓였으면 win_prob_pct 를 잡을 때 반영하고 prob_basis 에 적습니다.
+- [선행 관측]이 '판단할 수 없습니다'이면 그 항목은 쓰지 않고 unknowns 에 적습니다.
 
 분석하는 방법:
 - 단기 매매이므로 5분봉·15분봉의 구조(고점·저점의 높낮이, 직전 전환점)를 먼저 보고, 1시간봉·4시간봉으로 큰 흐름과 가까운 저항·지지를 확인합니다.
@@ -182,10 +200,13 @@ def swing_text(f: dict, side: str) -> str:
 
 def level_view(side: str, entry: float, price: float | None, plan: dict | None) -> dict:
     """조언의 손절가·익절가를 진입가·지금 가격에 견준 값(코드가 계산한다 — 모델이 낸 숫자를 그대로 믿지 않는다)."""
-    out: dict = {"sl": None, "tp1": None, "tp2": None, "rr": None}
+    out: dict = {"sl": None, "tp1": None, "tp2": None, "rr": None, "entry": None}
     if not plan:
         return out
     sign = 1 if side == "long" else -1
+    e = (plan.get("entry_suggest") or {}).get("price")       # 미리 걸어 둘 진입가(예전 조언에는 없다). 0 = 제안 없음
+    if isinstance(e, (int, float)) and math.isfinite(e) and e > 0:
+        out["entry"] = {"price": e, "from_now_pct": None if price is None else round((e / price - 1) * 100, 2)}
     for key, name, want in (("stop_loss", "sl", -1), ("take_profit_1", "tp1", 1), ("take_profit_2", "tp2", 1)):
         p = (plan.get(key) or {}).get("price")
         if not isinstance(p, (int, float)) or not math.isfinite(p) or p <= 0:
@@ -200,8 +221,9 @@ def level_view(side: str, entry: float, price: float | None, plan: dict | None) 
     return out
 
 
-def position_context(pos: dict, price: float | None, facts: dict, bars5: list, bars60: list, c: AdviceCfg) -> str:
-    """모델에 넘기는 [포지션] 글과 최근 봉 표."""
+def position_context(pos: dict, price: float | None, facts: dict, bars5: list, bars60: list, c: AdviceCfg,
+                     lead: dict | None = None, lead_record: dict | None = None) -> str:
+    """모델에 넘기는 [포지션] 글, [선행 관측], 최근 봉 표."""
     side = pos["side"]
     out = [f"\n[포지션] {SIDES[side]} · 진입가 {_g(pos['entry_price'])} · {'보유 중' if pos['held'] else '아직 진입 전(검토 중)'}"
            f" · 등록 {_kst(pos['created_ms'])} · 지금 가격 {_g(price)} · 평가 손익 {_g(pnl_pct(side, pos['entry_price'], price))}%"]
@@ -211,6 +233,12 @@ def position_context(pos: dict, price: float | None, facts: dict, bars5: list, b
         out.append(f"사용자 메모: {pos['note']}")
     out.append(f"평균 변동폭(ATR {c.atr_len}): 5분봉 {_g(facts.get('atr_pct'))}% · 1시간봉 {_g(atr_pct(bars60, c.atr_len))}%")
     out.append(f"[되밀림] {swing_text(facts, side)}")
+    if lead:
+        out.append("[선행 관측 — 감시 엔진이 확정봉에서 센 값]")
+        out += [f"- {x}" for x in lead["lines"]]
+        past = record_text(lead_record)
+        if past:
+            out.append(f"[선행 관측 사후 대조 — 이 사용자의 지난 조언 실측] {past}")
     prev = pos.get("plan")
     if prev:
         out.append("[직전 조언 {}] 점수 {} · {} · 손절가 {} · 1차 익절가 {} · 2차 익절가 {}".format(
@@ -237,6 +265,8 @@ def clean_plan(d) -> dict:
         p = d[k].get("price") if isinstance(d[k], dict) else None
         if isinstance(p, bool) or not isinstance(p, (int, float)) or not math.isfinite(p) or p <= 0:
             raise ValueError(f"{k} 가격이 없습니다")
+    if not isinstance(d["entry_suggest"], dict):
+        raise ValueError("entry_suggest 형식이 아닙니다")
     if d["stance"] not in STANCES or d["action"] not in ACTIONS:
         raise ValueError("판단 값이 정해진 선택지 밖입니다")
     d["score"] = round(min(max(float(d["score"]), 0.0), 10.0), 1)
@@ -264,6 +294,8 @@ class AdviceBook:
               outcome TEXT, outcome_ms INTEGER, outcome_price REAL);
             CREATE INDEX IF NOT EXISTS advice_runs_pos ON advice_runs(pos_id, id);
         """)
+        if "lead" not in {r[1] for r in self._con.execute("PRAGMA table_info(advice_runs)")}:
+            self._con.execute("ALTER TABLE advice_runs ADD COLUMN lead TEXT")      # 조언 때의 선행 관측(JSON). 예전 조언은 NULL
         if "uid" not in {r[1] for r in self._con.execute("PRAGMA table_info(advice_pos)")}:
             self._con.execute("ALTER TABLE advice_pos ADD COLUMN uid INTEGER NOT NULL DEFAULT 0")      # 포지션 주인(회원제 이전 것은 대표 관리자 0)
         self._con.commit()
@@ -284,16 +316,17 @@ class AdviceBook:
         if not r:
             raise KeyError(pid)
         d = dict(zip(self.POS, r)) | {"held": bool(r[4])}
-        run = self._con.execute("SELECT id, ts, kind, price, plan, note, model, outcome, outcome_ms, outcome_price FROM advice_runs "
+        run = self._con.execute("SELECT id, ts, kind, price, plan, note, model, outcome, outcome_ms, outcome_price, lead FROM advice_runs "
                                 "WHERE pos_id = ? AND plan IS NOT NULL ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
         last = self._con.execute("SELECT ts, error FROM advice_runs WHERE pos_id = ? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
         d |= {"run_id": None, "plan": None, "plan_ms": None, "plan_kind": None, "plan_price": None, "plan_note": "", "plan_model": None,
-              "outcome": None, "outcome_ms": None, "outcome_price": None,
+              "outcome": None, "outcome_ms": None, "outcome_price": None, "lead": None,
               "error": last[1] if last else None, "error_ms": last[0] if last and last[1] else None,
               "runs": self._con.execute("SELECT COUNT(*) FROM advice_runs WHERE pos_id = ? AND plan IS NOT NULL", (pid,)).fetchone()[0]}
         if run:
             d |= {"run_id": run[0], "plan_ms": run[1], "plan_kind": run[2], "plan_price": run[3], "plan": json.loads(run[4]),
-                  "plan_note": run[5], "plan_model": run[6], "outcome": run[7], "outcome_ms": run[8], "outcome_price": run[9]}
+                  "plan_note": run[5], "plan_model": run[6], "outcome": run[7], "outcome_ms": run[8], "outcome_price": run[9],
+                  "lead": json.loads(run[10]) if run[10] else None}
         return d
 
     def get(self, pid: int) -> dict:
@@ -330,11 +363,13 @@ class AdviceBook:
             self._con.commit()
 
     def add_run(self, pid: int, ts: int, kind: str, price: float | None, plan: dict | None, error: str | None = None,
-                note: str = "", model: str | None = None, tokens: tuple[int | None, int | None] = (None, None)) -> int:
+                note: str = "", model: str | None = None, tokens: tuple[int | None, int | None] = (None, None),
+                lead: dict | None = None) -> int:
         with self._lock:
             cur = self._con.execute(
-                "INSERT INTO advice_runs(pos_id, ts, kind, price, plan, error, note, model, tokens_in, tokens_out) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (pid, ts, kind, price, json.dumps(plan, ensure_ascii=False) if plan else None, error, note, model, *tokens))
+                "INSERT INTO advice_runs(pos_id, ts, kind, price, plan, error, note, model, tokens_in, tokens_out, lead) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (pid, ts, kind, price, json.dumps(plan, ensure_ascii=False) if plan else None, error, note, model, *tokens,
+                 json.dumps(lead, ensure_ascii=False) if lead else None))
             self._con.commit()
             return int(cur.lastrowid)
 
@@ -368,11 +403,17 @@ class AdviceBook:
             rows = dict(self._con.execute(f"SELECT COALESCE(outcome, 'open'), COUNT(*) FROM advice_runs WHERE plan IS NOT NULL AND {mine} GROUP BY 1", (uid(),)))
             est = [json.loads(p)["win_prob_pct"] for (p,) in self._con.execute(
                 f"SELECT plan FROM advice_runs WHERE plan IS NOT NULL AND outcome IN ('tp1', 'sl') AND {mine}", (uid(),))]
+            lead: dict = {k: {"tp1": 0, "sl": 0} for k in ("with", "against", "none")}      # 선행 흐름별 실제 결과(선행 관측이 저장된 조언만)
+            for o, l in self._con.execute(
+                    f"SELECT outcome, lead FROM advice_runs WHERE lead IS NOT NULL AND outcome IN ('tp1', 'sl') AND {mine}", (uid(),)):
+                k = json.loads(l).get("align")
+                if k in lead:
+                    lead[k][o] += 1
         tp, sl = rows.get("tp1", 0), rows.get("sl", 0)
         return {"tp1": tp, "sl": sl, "open": rows.get("open", 0), "replaced": rows.get("replaced", 0),
                 "ungraded": rows.get("ungraded", 0), "decided": tp + sl,
                 "tp1_pct": round(100 * tp / (tp + sl), 1) if tp + sl else None,
-                "avg_est_pct": round(sum(est) / len(est), 1) if est else None}
+                "avg_est_pct": round(sum(est) / len(est), 1) if est else None, "lead": lead}
 
     def close(self) -> None:
         with self._lock:
@@ -453,7 +494,8 @@ class AdviceService:
         try:
             pos = self.book.get(pid)
             out["symbol"] = pos["symbol"]
-            context, price = self.context_fn(pos)
+            context, price, *more = self.context_fn(pos)
+            lead = more[0] if more else None                # 조언 때의 선행 관측 — 결과와 함께 남겨 선행 흐름별 실측을 쌓는다
             plan, note, usage = self.ask(pos, context, reason)
             prev = pos.get("plan")
             if pos.get("run_id") and pos.get("outcome") is None:
@@ -468,7 +510,7 @@ class AdviceService:
                 self.book.update(pid, held=False)
                 note = (f"{note} 메모가 아직 들어가기 전의 질문으로 보여 '진입 전(검토)'으로 바꾸고 그 기준으로 답했습니다. "
                         "이미 보유 중이면 [보유 중으로]를 누르고 다시 분석을 받으세요.").strip()
-            rid = self.book.add_run(pid, now, kind, price, plan, None, note, usage["model"], (usage["input"], usage["output"]))
+            rid = self.book.add_run(pid, now, kind, price, plan, None, note, usage["model"], (usage["input"], usage["output"]), lead)
             if price is None or bad:
                 self.book.set_outcome(rid, "ungraded", now, price)
             out["plan"] = plan

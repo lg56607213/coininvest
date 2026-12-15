@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from app.api.server import create_app
 from app.live.advice import (SCHEMA, SYSTEM, AdviceBook, AdviceService, atr_pct, clean_plan, level_view, pnl_pct,
                              position_context, swing_facts, swing_text)
+from app.live.leading import align, flow_facts, lead_facts, run_facts, zones
 
 from conftest import T0
 from test_advisor import KEY, FakeClient, FakeStream, _svc
@@ -29,6 +30,7 @@ def _bars(closes, vols, start=T0):
 
 def _plan(**over):
     p = {"score": 6.5, "stance": "다소 유리", "headline": "눌림 뒤 재상승 자리", "action": "유지", "action_reason": "직전 저점 위",
+         "entry_suggest": {"price": 98.5, "reason": "매수 거래가 몰린 가격대 위쪽"},
          "win_prob_pct": 55, "prob_basis": "거리와 방향 근거", "stop_loss": {"price": 95.0, "reason": "직전 저점"},
          "take_profit_1": {"price": 106.0, "reason": "매물대"}, "take_profit_2": {"price": 112.0, "reason": "7일 고점"},
          "early_exit": [{"signal": "거래 늘며 꺾임", "now": "해당 아님", "detail": "되밀림 거래 0.6배"}],
@@ -111,7 +113,8 @@ def test_request_runs_model_saves_plan_and_reports_errors(cfg, tmp_path):
     svc.drain()
     assert done[2]["changed"] == {"from": "유지", "to": "1차 정리 고려"} and book.get(pos["id"])["error"] is None
     assert [r["outcome"] for r in book.runs(pos["id"])] == [None, None, "replaced"]      # 결과 전에 바뀐 조언은 따로 센다
-    assert book.record() == {"tp1": 0, "sl": 0, "open": 1, "replaced": 1, "ungraded": 0, "decided": 0, "tp1_pct": None, "avg_est_pct": None}
+    assert book.record() == {"tp1": 0, "sl": 0, "open": 1, "replaced": 1, "ungraded": 0, "decided": 0, "tp1_pct": None, "avg_est_pct": None,
+                             "lead": {k: {"tp1": 0, "sl": 0} for k in ("with", "against", "none")}}
 
 
 def test_levels_already_passed_are_not_graded_or_alerted(cfg, tmp_path):
@@ -262,3 +265,78 @@ def test_entry_question_on_held_position_is_answered_as_pre_entry(cfg, tmp_path)
     svc.drain()
     p = book.get(held["id"])
     assert p["held"] is True and "진입 전(검토)" not in p["plan_note"]
+
+
+# ---- 선행 관측(app.live.leading, 2026-12-16 지시) ------------------------------------------------
+M3 = 180_000
+
+
+def _kb(closes, vols, step):
+    out, prev = [], closes[0]
+    for i, (c, v) in enumerate(zip(closes, vols)):
+        out.append([T0 + i * step, prev, max(prev, c) * 1.001, min(prev, c) * 0.999, c, v])
+        prev = c
+    return out
+
+
+def test_run_facts_reads_direction_with_turnover_and_refuses_gaps(cfg):
+    c = cfg.live.advice
+    quiet = [100, 100.1, 100, 100.1, 100]
+    up = _kb(quiet + [100.2, 100.4, 100.6, 100.8, 101], [100.0] * 5 + [150.0, 160.0, 170.0, 180.0, 190.0], M3)
+    r = run_facts(up, c)
+    assert r["state"] == "up_more" and (r["up"], r["down"], r["vol_ratio"], r["vol_steps"], r["chg_pct"]) == (5, 0, 1.7, 4, 1.0)
+    assert r["end_ms"] == T0 + 10 * M3 and align("long", r) == "with" and align("short", r) == "against"
+    thin = run_facts(_kb(quiet + [100.2, 100.4, 100.6, 100.8, 101], [100.0] * 5 + [50.0] * 5, M3), c)
+    assert thin["state"] == "up_less" and align("long", thin) == "none"            # 거래가 줄며 오르면 같은 방향으로 세지 않는다
+    down = run_facts(_kb(quiet + [99.8, 99.6, 99.4, 99.2, 99], [100.0] * 5 + [200.0] * 5, M3), c)
+    assert down["state"] == "down_more" and align("short", down) == "with"
+    gap = [b for i, b in enumerate(up) if i != 7]                                     # 빠진 봉이 있으면 판단하지 않는다
+    assert run_facts(gap, c)["state"] is None and run_facts(up[:9], c)["state"] is None and align("long", run_facts(gap, c)) is None
+
+
+def test_flow_and_zones_find_where_turnover_piled_up(cfg):
+    c = cfg.live.advice
+    n = c.lead_flow_bars
+    f = flow_facts(_kb([100 + i % 2 for i in range(n)], [300.0 if i % 2 == 0 else 100.0 for i in range(n)], M3), c)
+    assert f["state"] == "down_heavy" and f["ratio"] == 3.0 and (f["up_bars"], f["down_bars"]) == (n // 2, n // 2 - 1)
+    assert flow_facts(_kb([100.0] * n, [1.0] * n, M3), c)["state"] is None            # 오른 봉·내린 봉이 없으면 판단 불가
+
+    bars = [[T0 + i * M5, 100.0, 100.2, 99.8, 100.0, 1000.0] for i in range(40)]
+    bars[10] = [T0 + 10 * M5, 104.0, 104.5, 102.0, 102.5, 5000.0]                   # 큰 거래와 함께 내린 봉 → 저항 후보
+    bars[20] = [T0 + 20 * M5, 97.0, 98.5, 96.5, 98.0, 6000.0]                       # 큰 거래와 함께 오른 봉 → 지지 후보
+    zs = {z["kind"]: z for z in zones(bars, 100.0, c)}
+    assert (zs["supply"]["lo"], zs["supply"]["hi"], zs["supply"]["dist_pct"], zs["supply"]["x_median"], zs["supply"]["retests"]) == (102.5, 104.0, 2.5, 5.0, 0)
+    assert (zs["demand"]["edge"], zs["demand"]["dist_pct"], zs["demand"]["turnover"]) == (98.0, -2.0, 6000)
+    twin = bars[:30] + [[T0 + 30 * M5, 103.8, 104.2, 103.0, 103.2, 4000.0]] + bars[31:]      # 겹치는 큰 봉은 넓히지 않고 세기만 한다
+    assert [(z["lo"], z["hi"], z["bars"]) for z in zones(twin, 100.0, c) if z["kind"] == "supply"] == [(102.5, 104.0, 2)]
+    assert zones(bars, 103.0, c)[0]["dist_pct"] == 0.0                                # 지금 가격이 그 안
+    broken = bars + [[T0 + 40 * M5, 100.0, 105.5, 100.0, 105.0, 1000.0]]             # 종가로 넘어선 저항 후보는 뺀다
+    assert [z["kind"] for z in zones(broken, 105.0, c)] == ["demand"]
+    assert zones(bars[:10], 100.0, c) == [] and zones(bars, None, c) == []            # 봉이 모자라거나 가격을 모르면 찾지 않는다
+
+    lead = lead_facts(None, bars, 100.0, "short", c, "ConnectError")
+    assert lead["align"] is None and "받지 못했습니다(ConnectError)" in lead["lines"][0] and "저항 후보) 102.5~104" in "\n".join(lead["lines"])
+
+
+def test_lead_snapshot_is_saved_with_advice_and_counted_by_outcome(cfg, tmp_path):
+    """조언 때의 선행 관측을 함께 남기고, 결과(익절·손절 먼저)를 선행 흐름별로 센다 → 다음 조언 문맥에 실측으로 들어간다."""
+    done = []
+    svc, book, fc = _service(cfg, tmp_path, [FakeStream([json.dumps(_plan(), ensure_ascii=False)])], done)
+    lead = {"align": "with", "lines": ["3분봉 최근 5개: 거래 늘며 상승"], "run": {}, "flow": {}, "zones": []}
+    svc.context_fn = lambda pos: ("[관측 자료]", 100.0, lead)
+    pos = book.add(SYM, "long", 100.0, False, "", T0)
+    svc.request(pos["id"], "new", now=T0)
+    svc.drain()
+    p = book.get(pos["id"])
+    assert p["lead"] == lead and svc.view(p, {"price": 100.0})["levels"]["entry"] == {"price": 98.5, "from_now_pct": -1.5}
+    assert [a["rule"] for a in svc.tick({SYM: {"price": 106.5}}, T0 + 1000)] == ["advice_tp1"]
+    rec = book.record()["lead"]
+    assert rec == {"with": {"tp1": 1, "sl": 0}, "against": {"tp1": 0, "sl": 0}, "none": {"tp1": 0, "sl": 0}}
+    bars = _bars([100 + i * 0.5 for i in range(21)], [1000.0] * 21)
+    text = position_context(book.get(pos["id"]), 101.0, swing_facts(bars, "long", cfg.live.advice), bars, bars[:3], cfg.live.advice, lead, rec)
+    assert "[선행 관측 — 감시 엔진이 확정봉에서 센 값]\n- 3분봉 최근 5개: 거래 늘며 상승" in text
+    assert "[선행 관측 사후 대조 — 이 사용자의 지난 조언 실측] 선행 흐름이 포지션 방향과 같음 1건 중 1차 익절가 먼저 1건·손절가 먼저 0건" in text
+    assert "entry_suggest" in SCHEMA["required"] and "확인했을 때는 이미 늦은" in SYSTEM
+    with pytest.raises(ValueError):
+        clean_plan(_plan(entry_suggest=None))
+    assert level_view("long", 100.0, 100.0, _plan(entry_suggest={"price": 0, "reason": ""}))["entry"] is None      # 0 = 제안 없음

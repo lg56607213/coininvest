@@ -48,9 +48,11 @@ from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, 
 from app.common import actor
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
+from app.live.leading import lead_facts
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
+from app.live.klines import COLS as KLINE_COLS
 from app.live.klines import KlineService
 from app.research import cond_history
 from datetime import datetime, timedelta, timezone
@@ -576,14 +578,30 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     acfg = agent.live.advice
     advice_book = AdviceBook(events_db)
 
-    def _advice_context(pos: dict) -> tuple[str, float | None]:
+    def _lead_bars(sym: str) -> tuple[list | None, str]:
+        """선행 관측용 짧은 확정봉(기본 3분봉). 받지 못하면 (None, 이유) — 지어내지 않고 판단 불가로 넘긴다."""
+        iv = acfg.lead_interval_ms
+        last = (user_conditions.now_ms() - agent.clock_offset_ms) // iv * iv - iv      # 마지막 확정봉의 시작 시각
+        if agent.provider is None:
+            return None, "거래소 조회 불가"
+        try:
+            df = agent.provider.kline_interval(sym, last - (acfg.lead_bars - 1) * iv, last, acfg.lead_interval, iv)
+            return [list(r) for r in df.sort("open_time").select(KLINE_COLS).rows() if r[0] <= last], ""
+        except Exception as e:
+            log.warning("lead bars %s: %r", sym, e)
+            return None, type(e).__name__
+
+    def _advice_context(pos: dict) -> tuple[str, float | None, dict]:
         sym = pos["symbol"]
-        b5 = klines.get(sym, "5", max(acfg.bars_5m, acfg.swing_bars_5m))["bars"]
+        b5 = klines.get(sym, "5", max(acfg.bars_5m, acfg.swing_bars_5m, acfg.zone_bars_5m))["bars"]
         b60 = klines.get(sym, "60", acfg.bars_1h)["bars"]
         price = (agent.rows.get(sym) or {}).get("price")
         facts = swing_facts(b5[-acfg.swing_bars_5m:], pos["side"], acfg)
         advice.facts[pos["id"]] = facts
-        return _advisor_context(sym) + "\n" + position_context(pos, price, facts, b5, b60, acfg), price
+        b3, why = _lead_bars(sym)
+        lead = lead_facts(b3, b5, price, pos["side"], acfg, why)
+        text = position_context(pos, price, facts, b5, b60, acfg, lead, advice_book.record()["lead"])
+        return _advisor_context(sym) + "\n" + text, price, lead
 
     def _threadsafe(fn, *args) -> None:
         loop = getattr(app.state, "loop", None)

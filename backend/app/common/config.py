@@ -249,6 +249,17 @@ class AdviceCfg(BaseModel):
     swing_bars_5m: int
     turn_min_atr: float
     turn_vol_ratio: float
+    lead_interval: str
+    lead_interval_ms: int
+    lead_bars: int
+    lead_run_bars: int
+    lead_run_min: int
+    lead_vol_ratio: float
+    lead_flow_bars: int
+    zone_bars_5m: int
+    zone_min_bars: int
+    zone_vol_mult: float
+    zone_max: int
     monitor_sec: float
     facts_sec: float
     auto_refresh: bool

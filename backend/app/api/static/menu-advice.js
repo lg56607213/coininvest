@@ -37,8 +37,18 @@ function record() {
       (r.avg_est_pct != null ? ` · 그 조언들에서 AI가 추정한 확률 평균 ${r.avg_est_pct}%` : "")
     : "아직 결과가 난 조언이 없습니다. 조언의 익절가·손절가 중 어느 쪽에 먼저 닿는지 여기에 쌓입니다.";
   $("aRecord").innerHTML = `<h4>조언 사후 대조 (실측)</h4><div>${body}</div>
+    ${leadRecord(r.lead)}
     <div class="dim" style="margin-top:4px">진행 중 ${r.open}건 · 결과 전에 새 조언으로 바뀐 것 ${r.replaced}건${r.ungraded ? ` · 대조 불가 ${r.ungraded}건` : ""}${
       st ? ` · 자동 재분석 최근 24시간 ${st.auto_used_24h}/${st.auto_daily_max}건(같은 포지션 ${st.auto_cooldown_min}분 간격)` : ""}</div>`;
+}
+
+// 선행 흐름별 실제 결과(실측). 조언 때의 3분봉 흐름이 포지션 방향과 같았는지에 따라 나눠 센다
+function leadRecord(l) {
+  const names = { with: "선행 흐름이 포지션 방향과 같았던 조언", against: "반대였던 조언", none: "뚜렷하지 않았던 조언" };
+  const parts = Object.keys(names).map((k) => { const v = l?.[k], n = v ? v.tp1 + v.sl : 0;
+    return n ? `${names[k]} ${n}건 중 익절 먼저 <b>${v.tp1}건</b>·손절 먼저 ${v.sl}건` : ""; }).filter(Boolean);
+  return `<div style="margin-top:4px"><span class="dim">선행 관측별 결과(실측):</span> ${parts.length ? parts.join(" / ")
+    : "아직 없습니다. 조언마다 그때의 선행 관측을 함께 저장하고, 결과가 나면 여기에 쌓여 다음 조언에 반영됩니다."}</div>`;
 }
 
 function level(name, lv, reason, cls) {
@@ -56,12 +66,17 @@ function planHtml(p) {
       <div class="ahead"><div><span class="pill ${actTone(d.action)}">${esc(d.action)}</span> <span class="dim">포지션 평가: ${esc(d.stance)}</span></div>
         <div class="atitle">${esc(d.headline)}</div><div>${esc(d.action_reason)}</div></div></div>
     ${p.held ? "" : '<p class="dim" style="margin:8px 0 0">아직 진입 전입니다. 아래 손절가·익절가는 <b>들어간다면</b> 쓸 계획입니다.</p>'}
+    ${lv.entry ? `<div class="aswing"><span class="dim">${p.held ? "더 들어가거나 다시 들어간다면 볼 가격" : "미리 걸어 둘 진입가"}(AI 추정)</span>
+      <b class="mono">${fmtPrice(lv.entry.price)}</b>${lv.entry.from_now_pct != null ? ` <span class="mono dim">지금에서 ${sign(lv.entry.from_now_pct)}%</span>` : ""}
+      <div>${esc(d.entry_suggest?.reason || "")}</div></div>` : ""}
     <div class="alevels">${level(p.held ? "손절가" : "진입한다면 손절가", lv.sl, d.stop_loss?.reason, "sl")}${level(p.held ? "1차 익절가" : "진입한다면 1차 익절가", lv.tp1, d.take_profit_1?.reason, "tp")}${
       level("2차 익절가", lv.tp2, d.take_profit_2?.reason, "tp")}
       <div class="alv"><span class="dim">AI 추정 확률</span><b>${d.win_prob_pct}%</b>
         <span>손절가보다 1차 익절가에 먼저 닿을 가능성${lv.rr != null ? ` · 지금 기준 손익비 ${lv.rr}` : ""}</span>
         <p>${esc(d.prob_basis)}</p><p class="dim">AI의 추정이며 과거 실측으로 검증된 값이 아닙니다.</p></div></div>
     ${p.swing ? `<div class="aswing ${p.swing.state === "turn" ? "warn" : ""}"><span class="dim">되밀림 관측(5분봉, 실측)</span> ${esc(p.swing.text)}</div>` : ""}
+    ${p.lead ? `<div class="aswing ${p.lead.align === "against" ? "warn" : ""}"><span class="dim">선행 관측(조언 때 · 3분봉·5분봉, 실측)</span>
+      <ul class="alead">${p.lead.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     <h5>${p.held ? "먼저 정리를 생각할 신호" : "진입을 미루거나 접을 신호"}</h5>
     <div class="aexit">${(d.early_exit || []).map((e) => `<div>${mark[e.now] || esc(e.now)}<b>${esc(e.signal)}</b><span>${esc(e.detail)}</span></div>`).join("")
       || '<div class="dim">없음</div>'}</div>

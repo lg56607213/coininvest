@@ -15,7 +15,7 @@ from app.live.agent import Agent
 from app.live.baseline import compute_baselines
 from app.live.events import EventLog
 from app.live.signals import describe, evaluate
-from app.live.state import H1, M5, MarketState
+from app.live.state import H1, M3, M5, MarketState
 from app.live.stream import StreamConnection, args_chars, build_topics, chunk_topics
 from app.storage.parquet_store import ParquetStore
 
@@ -53,7 +53,7 @@ def test_chunk_topics_respects_limit_and_keeps_all(cfg):
     syms = [f"SYM{i:04d}USDT" for i in range(516)]
     topics = build_topics(syms, cfg.live.topics)
     chunks = chunk_topics(topics, cfg.live.max_args_chars_per_conn)
-    assert sum(len(c) for c in chunks) == len(topics) == 516 * 4
+    assert sum(len(c) for c in chunks) == len(topics) == 516 * len(cfg.live.topics)
     assert [t for c in chunks for t in c] == topics
     assert all(args_chars(c) <= cfg.live.max_args_chars_per_conn for c in chunks)
     assert all(args_chars(c) <= 21000 for c in chunks)   # 공식 한도
@@ -420,6 +420,48 @@ def test_climb_5m_missing_bar_is_not_judged(cfg):
     steady = [(100.0, 100.3), (100.3, 100.6), (100.6, 100.9), (100.9, 101.2), (101.2, 101.5), (101.5, 101.8)]
     m = evaluate(_climb_state(cfg, now, steady, 1e9, skip=2).get(SYM), B(), cfg.live, now)
     assert m.climb_pct is None and "climb_5m" in m.warming and "climb_5m" not in m.ratios
+
+
+def _run3_state(cfg, now, steps, vols, skip=None):
+    """확정 3분봉을 차례로 넣는다. steps = 봉마다 (시가, 종가), vols = 봉마다 거래대금. 마지막 봉이 now 직전 확정봉이다."""
+    ms = _state(cfg, now)
+    last = (now // M3) * M3 - M3
+    for i, ((o, c), v) in enumerate(zip(steps, vols)):
+        start = last - (len(steps) - 1 - i) * M3
+        if skip is not None and i == skip:
+            continue
+        msg = kline("3", start, v, confirm=True, close=c, ts=start + M3)
+        msg["data"][0]["open"] = str(o)
+        ms.apply(msg, start + M3)
+    return ms
+
+
+def test_run3_rules_need_same_direction_bars_and_more_turnover(cfg):
+    """3분봉 5개가 모두 같은 방향이고 거래대금이 직전 5개보다 늘었을 때만 넘는다(상승·하락 각각)."""
+    now = T0 + 2 * H1 + 30_000
+    r = cfg.live.rules
+    flat = [(100.0, 100.0)] * 5
+    up = [(100.0, 100.2), (100.2, 100.4), (100.4, 100.6), (100.6, 100.8), (100.8, 101.0)]
+    more = [1000.0] * 5 + [1000.0 * r.run3_vol_mult * 1.2] * 5
+    m = evaluate(_run3_state(cfg, now, flat + up, more).get(SYM), B(), cfg.live, now)
+    assert "run3_up" in m.triggered and "run3_down" not in m.triggered and m.ratios["run3_down"] == 0
+    assert (m.run3_up, m.run3_down, m.run3_bars) == (5, 0, 5) and m.run3_pct == pytest.approx(1.0) and m.run3_vol == pytest.approx(r.run3_vol_mult * 1.2)
+    text = describe("run3_up", m)
+    assert "15분(3분봉 5개)" in text and "양봉 5개" in text and "매수" not in text and "진입" not in text
+    # 거래대금이 늘지 않았으면 넘지 않는다
+    m = evaluate(_run3_state(cfg, now, flat + up, [1000.0] * 10).get(SYM), B(), cfg.live, now)
+    assert "run3_up" not in m.triggered and m.ratios["run3_up"] < 1
+    # 한 봉이라도 반대 방향이면 넘지 않는다
+    mixed = up[:2] + [(100.4, 100.3)] + [(100.3, 100.8), (100.8, 101.2)]
+    m = evaluate(_run3_state(cfg, now, flat + mixed, more).get(SYM), B(), cfg.live, now)
+    assert "run3_up" not in m.triggered and m.run3_up == 4 and m.ratios["run3_up"] == 0.99
+    # 하락은 뒤집어서
+    down = [(o, c) for c, o in reversed(up)]
+    m = evaluate(_run3_state(cfg, now, flat + down, more).get(SYM), B(), cfg.live, now)
+    assert "run3_down" in m.triggered and "run3_up" not in m.triggered and m.run3_down == 5 and "음봉 5개" in describe("run3_down", m)
+    # 빠진 봉이 있으면 판단하지 않는다(메우지 않음)
+    m = evaluate(_run3_state(cfg, now, flat + up, more, skip=3).get(SYM), B(), cfg.live, now)
+    assert m.run3_pct is None and "run_3m" in m.warming and "run3_up" not in m.ratios
 
 
 def test_condition_auto_check_runs_each_condition_on_its_own_interval(cfg):

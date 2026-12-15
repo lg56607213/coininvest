@@ -20,6 +20,8 @@ RULE_LABELS = {
     "funding": "펀딩비 극단값",
     "liq_5m": "대량 청산(5분)",
     "climb_5m": "꾸준한 상승(5분봉)",
+    "run3_up": "연속 상승·거래 증가(3분봉)",
+    "run3_down": "연속 하락·거래 증가(3분봉)",
 }
 
 
@@ -48,6 +50,11 @@ class Metrics:
     climb_bars: int | None = None
     climb_share: float | None = None     # 가장 많이 오른 한 봉이 전체 상승폭에서 차지하는 비율
     climb_vol: float | None = None       # 그 구간 거래대금 ÷ 최근 24시간 같은 길이 평소
+    run3_pct: float | None = None        # 최근 확정 3분봉 run3_bars 개의 등락 %(첫 봉 시가 → 마지막 봉 종가)
+    run3_up: int | None = None           # 그중 양봉 수
+    run3_down: int | None = None         # 그중 음봉 수
+    run3_bars: int | None = None
+    run3_vol: float | None = None        # 그 봉들의 거래대금 ÷ 바로 앞 같은 개수 봉의 거래대금
     ratios: dict[str, float] = field(default_factory=dict)
     triggered: list[str] = field(default_factory=list)
     score: float = 0.0
@@ -131,6 +138,19 @@ def evaluate(st: SymbolState, base: SymbolBaseline | None, cfg: LiveCfg, now: in
         if recent:
             m.climb_vol = sum(b.turnover for b in cb) / (recent / 12.0 * len(cb))
 
+    rb = st.recent_3m(2 * r.run3_bars, now)
+    if rb is None:
+        m.warming.append("run_3m")
+    else:
+        prev, cur = rb[:r.run3_bars], rb[r.run3_bars:]
+        pv = sum(b.turnover for b in prev)
+        if cur[0].open > 0 and pv > 0:
+            m.run3_bars = len(cur)
+            m.run3_pct = (cur[-1].close / cur[0].open - 1.0) * 100.0
+            m.run3_up = sum(b.close > b.open for b in cur)
+            m.run3_down = sum(b.close < b.open for b in cur)
+            m.run3_vol = sum(b.turnover for b in cur) / pv
+
     ratios: dict[str, float] = {}
     # 거래대금: 평소 대비와 최근 대비 중 작은 쪽 → 둘 다 넘어야 ratio >= 1
     if m.rvol_1h is not None:
@@ -160,6 +180,12 @@ def evaluate(st: SymbolState, base: SymbolBaseline | None, cfg: LiveCfg, now: in
         cr = min(m.climb_pct / r.climb_rise_min_pct, m.climb_vol / r.climb_vol_mult)
         steady = m.climb_up >= r.climb_min_up_bars and m.climb_share is not None and m.climb_share <= r.climb_max_bar_share
         ratios["climb_5m"] = max(cr, 0.0) if steady else max(min(cr, 0.99), 0.0)
+    if m.run3_pct is not None and m.run3_vol is not None:
+        # 변화폭·거래대금 증가 중 작은 쪽. 같은 방향 봉 수가 모자라면 기준 아래로 둔다
+        v = m.run3_vol / r.run3_vol_mult
+        for rule, move, same in (("run3_up", m.run3_pct, m.run3_up), ("run3_down", -m.run3_pct, m.run3_down)):
+            x = max(min(move / r.run3_min_pct, v), 0.0)
+            ratios[rule] = x if same >= r.run3_min_same else min(x, 0.99)
     if m.liq_ratio is not None and m.liq_5m is not None:
         lr = m.liq_ratio / r.liq_5m_ratio
         ratios["liq_5m"] = lr if m.liq_5m >= r.liq_5m_min_usdt else min(lr, 0.99)
@@ -202,4 +228,8 @@ def describe(rule: str, m: Metrics) -> str:
     if rule == "climb_5m":
         return (f"최근 {m.climb_bars * 5}분(5분봉 {m.climb_bars}개) 동안 {m.climb_pct:+.2f}%, 양봉 {m.climb_up}개, "
                 f"거래대금 최근 24시간 평소의 {m.climb_vol:.1f}배")
+    if rule in ("run3_up", "run3_down"):
+        same = f"양봉 {m.run3_up}개" if rule == "run3_up" else f"음봉 {m.run3_down}개"
+        return (f"최근 {m.run3_bars * 3}분(3분봉 {m.run3_bars}개) 동안 {m.run3_pct:+.2f}%, {same}, "
+                f"거래대금 직전 {m.run3_bars * 3}분의 {m.run3_vol:.1f}배")
     return rule

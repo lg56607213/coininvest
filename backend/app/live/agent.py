@@ -34,7 +34,7 @@ from app.live.baseline import SymbolBaseline, compute_baselines
 from app.live.events import EventLog
 from app.live import conditions as user_conditions
 from app.live.signals import RULE_LABELS, Metrics, describe, evaluate
-from app.live.state import H1, M5, Bar, MarketState
+from app.live.state import H1, M3, M5, Bar, MarketState
 from app.live.stream import StreamConnection, build_topics, chunk_topics
 from app.common.actor import scope, uid as actor_uid
 from app.live.watch import WatchBook, evaluate_watch, indicators
@@ -42,7 +42,7 @@ from app.storage.parquet_store import ParquetStore
 
 log = logging.getLogger("live.agent")
 ROW_ROUND = {"chg_5m": 2, "chg_1h": 2, "chg_24h": 2, "rvol_1h": 2, "rvol_5m": 2, "oi_chg_1h": 2,
-             "rvol_1h_recent": 2, "rvol_5m_recent": 2, "climb_pct": 2, "climb_share": 2, "climb_vol": 2,
+             "rvol_1h_recent": 2, "rvol_5m_recent": 2, "climb_pct": 2, "climb_share": 2, "climb_vol": 2, "run3_pct": 2, "run3_vol": 2,
              "liq_ratio": 2, "score": 2}
 
 
@@ -163,6 +163,7 @@ class Agent:
         self._tasks += [asyncio.create_task(self._pusher(), name="pusher"),
                         asyncio.create_task(self._scheduler(), name="scheduler"),
                         asyncio.create_task(self._warm_5m(), name="warm_5m"),
+                        asyncio.create_task(self._warm_3m(), name="warm_3m"),
                         asyncio.create_task(self._warm_oi(), name="warm_oi"),
                         asyncio.create_task(self._watch_slow(), name="watch_slow"),
                         asyncio.create_task(self._cond_auto(), name="cond_auto")]
@@ -600,6 +601,22 @@ class Agent:
                 return
             except Exception as e:
                 log.warning("5m warmup %s: %s", sym, e)
+
+    async def _warm_3m(self) -> None:
+        """가동 직후 '연속 상승·하락(3분봉)' 판정에 쓸 최근 확정 3분봉을 REST로 채운다(없으면 봉이 쌓일 때까지 준비 중)."""
+        n = 2 * self.live.rules.run3_bars + 2
+        for sym in list(self.symbols):
+            try:
+                now = now_ms() - self.clock_offset_ms
+                df = await asyncio.to_thread(self.provider.kline_interval, sym, now - n * M3, now, "3", M3)
+                self.state.warm_3m(sym, [Bar(start=x["open_time"], interval_ms=M3, open=x["open"], high=x["high"], low=x["low"],
+                                             close=x["close"], volume=x["volume"], turnover=x["turnover"], confirm=True,
+                                             ts=x["close_time"]) for x in df.to_dicts()])
+            except RateLimitBanned:
+                log.error("3m warmup stopped: IP rate limit")
+                return
+            except Exception as e:
+                log.warning("3m warmup %s: %s", sym, e)
 
     async def _warm_oi(self) -> None:
         self.oi_warm["total"] = len(self.symbols)

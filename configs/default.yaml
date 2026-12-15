@@ -75,7 +75,7 @@ storage:
 # 실시간 감시 에이전트 (Phase 2). 모든 신호 기준값은 여기서 조정한다.
 live:
   ws_url: "wss://stream.bybit.com/v5/public/linear"
-  topics: ["tickers", "kline.5", "kline.60", "allLiquidation"]
+  topics: ["tickers", "kline.3", "kline.5", "kline.60", "allLiquidation"]      # kline.3 = 연속 상승·하락(3분봉) 판정용(2026-12-16)
   # 공식 한도: 연결당 args 문자열 21,000자. 여유를 두고 나눈다
   max_args_chars_per_conn: 18000
   subscribe_batch: 200          # 구독 요청 1회당 토픽 수. 실패하면 반으로 나눠 재시도
@@ -136,6 +136,11 @@ live:
     climb_rise_min_pct: 1.0     # 첫 봉 시가 → 마지막 봉 종가 상승폭이 이 이상
     climb_max_bar_share: 0.6    # 한 봉의 상승이 전체 상승폭의 이 비율을 넘으면 '한 방 급등'으로 보고 제외
     climb_vol_mult: 1.5         # 그 구간 거래대금 ÷ 최근 24시간 같은 길이 평소 거래대금이 이 배수 이상
+    # 연속 상승·거래 증가 / 연속 하락·거래 증가(3분봉, 2026-12-16 지시 "3분봉 정배열 5개랑 거래대금 증가가 동시"): 최근 확정 3분봉 run3_bars 개가 아래를 모두 채우면 기준 넘음
+    run3_bars: 5                # 5개 = 15분
+    run3_min_same: 5            # 같은 방향 봉(상승이면 양봉, 하락이면 음봉)이 이 개수 이상. 5 = 5개 모두
+    run3_min_pct: 0.5           # 첫 봉 시가 → 마지막 봉 종가 변화폭(절댓값)이 이 이상
+    run3_vol_mult: 1.5          # 그 봉들의 거래대금 ÷ 바로 앞 같은 개수 봉의 거래대금이 이 배수 이상
     moved_24h_pct: 20.0         # 이 이상 움직였으면 "이미 움직인 종목" 표시(신호 아님)
     min_turnover_24h_usdt: 300000   # 24h 거래대금이 이보다 작은 종목은 신호를 내지 않음(표시는 함)
     score_clip: 5.0             # 정렬 점수에서 한 지표가 기여하는 최대 배수

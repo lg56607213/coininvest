@@ -13,6 +13,7 @@ from typing import Any
 
 from app.common.config import LiveCfg
 
+M3 = 180_000
 M5 = 300_000
 H1 = 3_600_000
 
@@ -63,6 +64,7 @@ class SymbolState:
     liq: deque = field(default_factory=lambda: deque(maxlen=5000))         # (ts, notional_usdt, side)
     confirmed_60: dict[int, Bar] = field(default_factory=dict)              # REST 대조용 최근 확정 1h봉
     confirmed_5: dict[int, Bar] = field(default_factory=dict)               # 최근 확정 5분봉(꾸준한 상승 판정용)
+    confirmed_3: dict[int, Bar] = field(default_factory=dict)               # 최근 확정 3분봉(연속 상승·하락 판정용)
 
     # ---- 파생 값 -------------------------------------------------------
     def num(self, key: str) -> float | None:
@@ -100,6 +102,20 @@ class SymbolState:
         last = (now // M5) * M5 - M5
         for end in (last, last - M5):
             bars = [self.confirmed_5.get(end - i * M5) for i in range(n - 1, -1, -1)]
+            if all(b is not None for b in bars):
+                return bars
+        return None
+
+    def add_3m(self, bar: Bar, keep: int = 24) -> None:
+        self.confirmed_3[bar.start] = bar
+        for k in sorted(self.confirmed_3)[:-keep]:
+            del self.confirmed_3[k]
+
+    def recent_3m(self, n: int, now: int) -> list[Bar] | None:
+        """가장 최근 확정 3분봉 n개(오래된→최신). recent_5m 과 같은 규칙: 빠진 봉이 있으면 None, 확정 알림 지연은 한 봉까지 받는다."""
+        last = (now // M3) * M3 - M3
+        for end in (last, last - M3):
+            bars = [self.confirmed_3.get(end - i * M3) for i in range(n - 1, -1, -1)]
             if all(b is not None for b in bars):
                 return bars
         return None
@@ -186,6 +202,9 @@ class MarketState:
                 if bar.confirm:
                     self.pending_5m[(sym, bar.start)] = bar
                     st.add_5m(bar)
+            elif iv_ms == M3:
+                if bar.confirm:
+                    st.add_3m(bar)
             elif iv_ms == H1:
                 if st.bar60 is None or bar.start >= st.bar60.start:
                     st.bar60 = bar
@@ -221,6 +240,12 @@ class MarketState:
         for b in bars:
             if b.start not in st.confirmed_5:
                 st.add_5m(b)
+
+    def warm_3m(self, symbol: str, bars: list[Bar]) -> None:
+        st = self.get(symbol)
+        for b in bars:
+            if b.start not in st.confirmed_3:
+                st.add_3m(b)
 
     def warm_oi(self, symbol: str, points: list[tuple[int, float]]) -> None:
         """REST 5분 OI 표본을 앞에 채운다(실시간 표본보다 이른 것만)."""

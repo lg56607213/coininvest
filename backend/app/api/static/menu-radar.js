@@ -3,7 +3,7 @@ import { $, base, fmtPrice, fmtUsd, pct, kst } from "./util.js";
 import { S, on, evHtml, openSymbol } from "./state.js";
 
 const ALL = [["symbol", "종목"], ["price", "가격"], ["chg_24h", "24시간%"], ["chg_1h", "1시간%"], ["chg_5m", "5분%"],
-  ["climb_pct", "30분 상승(5분봉)"],
+  ["climb_pct", "30분 상승(5분봉)"], ["run3_pct", "15분 흐름(3분봉)"],
   ["rvol_1h", "거래대금 배수(1시간)"], ["rvol_5m", "배수(5분)"], ["oi_chg_1h", "미결제약정 1시간%"], ["funding", "펀딩비"],
   ["liq_5m", "5분 청산"], ["turnover_24h", "24시간 거래대금"], ["score", "점수"], ["triggered", "넘은 기준"]];
 const SIMPLE = new Set(["symbol", "price", "chg_24h", "chg_1h", "rvol_1h", "oi_chg_1h", "triggered"]);
@@ -13,6 +13,8 @@ const VIEWS = {
   top: ["주목 상위 30", "score", true, false, 30, null],
   hit: ["기준 넘음", "score", true, false, 0, (r) => r.triggered.length > 0],
   climb: ["꾸준한 상승(5분봉)", "climb_pct", true, false, 0, (r) => r.triggered.includes("climb_5m")],
+  runup: ["연속 상승·거래 증가(3분봉)", "run3_pct", true, false, 0, (r) => r.triggered.includes("run3_up")],
+  rundown: ["연속 하락·거래 증가(3분봉)", "run3_pct", false, false, 0, (r) => r.triggered.includes("run3_down")],
   up: ["상승률", "chg_24h", true, false, 30, (r) => r.chg_24h != null],
   down: ["하락률", "chg_24h", false, false, 30, (r) => r.chg_24h != null],
   vol: ["거래대금 급증", "rvol_1h", true, false, 30, (r) => r.rvol_1h != null],
@@ -23,7 +25,7 @@ const R = { view: localStorage.getItem("cr.view") || "top", sort: null, desc: tr
   full: localStorage.getItem("cr.cols") === "1", tl: localStorage.getItem("cr.tl") !== "0" };
 if (!VIEWS[R.view]) R.view = "top";
 
-function cols() { return R.full ? ALL : ALL.filter(([k]) => SIMPLE.has(k) || (k === "climb_pct" && R.view === "climb")); }
+function cols() { return R.full ? ALL : ALL.filter(([k]) => SIMPLE.has(k) || (k === "climb_pct" && R.view === "climb") || (k === "run3_pct" && (R.view === "runup" || R.view === "rundown"))); }
 function ratioCls(r) { return r == null ? "" : r >= 1.5 ? "r2" : r >= 1 ? "r1" : ""; }
 function cell(r, key) {
   const c = ratioCls(r.ratios ? r.ratios[RULE_OF[key]] : null);
@@ -34,6 +36,9 @@ function cell(r, key) {
       return r[key] == null ? '<span class="dim">…</span>' : `<span class="${c}">${pct(r[key])}</span>`;
     case "climb_pct": return r.climb_pct == null ? '<span class="dim">…</span>'
       : `<span class="${c}" title="거래대금 최근 24시간 평소의 ${r.climb_vol != null ? r.climb_vol.toFixed(1) + "배" : "-"}">${pct(r.climb_pct)} · 양봉 ${r.climb_up}/${r.climb_bars}</span>`;
+    case "run3_pct": { if (r.run3_pct == null) return '<span class="dim">…</span>';
+      const rc = ratioCls(Math.max(r.ratios?.run3_up ?? 0, r.ratios?.run3_down ?? 0));
+      return `<span class="${rc}" title="3분봉 ${r.run3_bars}개 · 거래대금 직전 ${r.run3_bars * 3}분의 ${r.run3_vol.toFixed(1)}배">${pct(r.run3_pct)} · 양봉 ${r.run3_up}·음봉 ${r.run3_down} · 거래 ${r.run3_vol.toFixed(1)}×</span>`; }
     case "rvol_1h": case "rvol_5m": { const rec = r[key + "_recent"];
       return r[key] == null ? '<span class="dim">…</span>' : `<span class="${c}" title="최근 24시간 대비 ${rec != null ? rec.toFixed(1) + "×" : "-"}">${r[key].toFixed(1)}×</span>`; }
     case "funding": return r.funding == null ? "-" : `<span class="${c}">${(r.funding * 100).toFixed(4)}%</span>`;

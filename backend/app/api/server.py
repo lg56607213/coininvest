@@ -315,6 +315,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         try:
             if form.get("password", "") != form.get("password2", ""):
                 raise AccountError("비밀번호 확인이 서로 다릅니다")
+            if not form.get("agree"):
+                raise AccountError("이용약관과 개인정보처리방침에 동의해 주세요")
             user = await asyncio.to_thread(accounts.signup, form.get("username", ""), form.get("password", ""),
                                            form.get("name", ""), form.get("phone", ""))
         except AccountError as e:

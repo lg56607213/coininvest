@@ -15,7 +15,7 @@ from app.live.advisor import AdvisorService
 from test_auth import PW, _auth
 from test_live_agent import _agent
 
-NEW = {"username": "tester1", "password": "pw-12345678", "password2": "pw-12345678", "name": "시험 회원", "phone": "010-0000-1234"}
+NEW = {"username": "tester1", "password": "pw-12345678", "password2": "pw-12345678", "name": "시험 회원", "phone": "010-0000-1234", "agree": "1"}
 KEY = "sk-ant-" + "a" * 30
 
 
@@ -34,6 +34,9 @@ def test_signup_logs_in_right_away(cfg, tmp_path):
     admin, user = TestClient(app), TestClient(app)
     assert user.get("/signup").status_code == 200 and user.get("/find").status_code == 200      # 로그인 없이 열린다
     assert user.post("/signup", data=NEW | {"password2": "x"}).status_code == 422
+    r = user.post("/signup", data={k: v for k, v in NEW.items() if k != "agree"})
+    assert r.status_code == 422 and "동의" in r.text                                    # 약관 동의 없이는 가입하지 않는다
+    assert "/terms" in user.get("/signup").text and "/privacy" in user.get("/signup").text
     assert user.post("/signup", data=NEW | {"username": "A b"}).status_code == 422
     assert user.post("/signup", data=NEW | {"password": "short", "password2": "short"}).status_code == 422
     assert user.get("/api/watch").status_code == 401

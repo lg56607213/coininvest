@@ -107,7 +107,9 @@ def subscribe_page() -> str:
 <section class="card"><h2>AI 충전금</h2><p id="credit" class="big">…</p><p class="dim" id="creditNote"></p>
 <div id="creditBtns" class="grid3"></div></section>
 <section class="card" id="methodBox"><h2>결제수단</h2><div id="methods" class="grid3"></div>
-<p class="dim">자동으로 결제되지 않습니다. 결제는 키움페이 결제창에서 진행됩니다.</p></section>
+<p class="dim">자동으로 결제되지 않습니다. 결제는 키움페이 결제창에서 진행됩니다.</p>
+<label class="agree"><input type="checkbox" id="payAgree"> <span>(필수) 상품 내용과 가격을 확인했고, <a href="/terms" target="_blank">이용약관</a>·<a href="/refund" target="_blank">환불정책</a>에 동의합니다.
+이용권은 결제 즉시 이용이 시작되어 환불되지 않으며, 충전금은 쓰지 않은 금액만 환불됩니다(요청 후 1영업일).</span></label></section>
 <section class="card" id="refundBox" hidden><h2>충전금 환불</h2><p id="refundAmt" class="big">…</p>
 <p class="dim" id="refundNote"></p><button id="refundBtn">충전금 환불 요청</button></section>
 <section class="card"><h2>최근 내역</h2><div id="ledger" class="dim">…</div></section>
@@ -156,6 +158,7 @@ async function load() {
   return b;
 }
 async function buy(code) {
+  if (!$("payAgree").checked) { show("err", "결제 전에 아래 [결제수단]의 동의 칸에 체크해 주세요."); $("payAgree").focus(); return; }
   const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
   show();
   try {

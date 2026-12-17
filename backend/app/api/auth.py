@@ -35,7 +35,8 @@ OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifes
 # 이용 기간이 끝난 회원에게도 열리는 경로: 결제 화면과 그 화면이 쓰는 것, 내 계정
 FREE_PATHS = {"/subscribe", "/api/me", "/api/me/password"}
 FREE_PREFIXES = ("/api/billing", "/static/")
-FOOTER = ""                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)
+FOOTER = ""
+AGREE_SOCIAL = '<p class="dim" style="margin-top:10px">구글·카카오로 시작하면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보처리방침</a>에 동의한 것으로 봅니다.</p>'                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)
 ADMIN_PREFIXES = ("/admin", "/api/admin/")
 OPEN_PREFIXES = ("/static/icons/", "/auth/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
 
@@ -217,6 +218,8 @@ a{color:#7fb0ff;text-decoration:none}.links{display:flex;gap:16px;font-size:14px
 .err{color:#f87171;margin:0 0 10px;font-size:14px}.ok{color:#4ade80;margin:0 0 10px;font-size:14px}
 .dim{color:#8b93a1;font-size:13px;margin:0 0 12px}
 main.wide{width:min(720px,92vw)}
+label.agree{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:#c5cbd6;margin:4px 0 12px}label.agree input{width:auto;margin:2px 0 0}
+label.agree a,.doc a,footer a{color:#7cb7ff}
 .doc h2{font-size:16px;margin:22px 0 6px;color:#e6e8ec}.doc p,.doc li{font-size:14px;color:#c5cbd6}.doc ul{padding-left:18px;margin:6px 0}
 .doc table{border-collapse:collapse;width:100%;font-size:13px;color:#c5cbd6}.doc th,.doc td{border:1px solid #2c313a;padding:6px 8px;text-align:left;vertical-align:top}
 footer{margin-top:28px;padding-top:14px;border-top:1px solid #2c313a;font-size:12px;color:#8b93a1}footer p{margin:0 0 6px}
@@ -280,7 +283,8 @@ def signup_page(msg: str = "", form: dict | None = None, social=()) -> str:
 <label>비밀번호 확인<input name="password2" type="password" autocomplete="new-password" required></label>
 <label>이름<input name="name" autocomplete="name" value="{_val(form, 'name')}" required></label>
 <label>휴대폰 번호<input name="phone" type="tel" inputmode="numeric" autocomplete="tel" value="{_val(form, 'phone')}" required></label>
-<button type="submit">가입하기</button></form>{_social(social, "시작하기")}
+<label class="agree"><input type="checkbox" name="agree" value="1" required{' checked' if _val(form, 'agree') else ''}> <span>(필수) <a href="/terms" target="_blank">이용약관</a>과 <a href="/privacy" target="_blank">개인정보처리방침</a>에 동의하며 만 14세 이상입니다</span></label>
+<button type="submit">가입하기</button></form>{_social(social, "시작하기")}{AGREE_SOCIAL if social else ""}
 <p class="links"><a href="/login">로그인 화면으로</a></p>""")
 
 

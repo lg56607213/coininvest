@@ -103,7 +103,9 @@ class AuthCfg(BaseModel):
     password_max_len: int
     password_iterations: int
     name_max_len: int
-    max_pending_signups: int
+    max_signups_per_hour: int = Field(ge=1)
+    oauth_state_min: int = Field(ge=1)
+    oauth_timeout_sec: float = Field(gt=0)
 
 
 class ServerCfg(BaseModel):

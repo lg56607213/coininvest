@@ -32,3 +32,7 @@ cd ~/coin-radar-lab/backend && ../.venv/bin/python -m app.live.conditions run u2
 4. `sudo systemctl enable --now coin-radar`
 5. cloudflared 설치 → 터널 생성·DNS 연결 → `cloudflared service install`
 6. 비밀번호 설정: `echo -n '<비밀번호>' | .venv/bin/python -m app.api.auth hash` 결과를 `/etc/coin-radar.env` 의 `COIN_RADAR_PASSWORD_HASH=` 에, `COIN_RADAR_SESSION_SECRET=` 에는 임의 긴 문자열 → `sudo systemctl restart coin-radar`
+7. 간편 로그인(선택, 없으면 버튼이 안 보임): `/etc/coin-radar.env` 에 아래를 넣고 다시 시작
+   - `COIN_RADAR_PUBLIC_URL=https://www.coininvest.co.kr`
+   - 구글: Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션). 승인된 리디렉션 URI `https://www.coininvest.co.kr/auth/google/callback` → `COIN_RADAR_GOOGLE_CLIENT_ID=`, `COIN_RADAR_GOOGLE_CLIENT_SECRET=`
+   - 카카오: Kakao Developers → 앱 만들기 → 카카오 로그인 켬, Redirect URI `https://www.coininvest.co.kr/auth/kakao/callback` → `COIN_RADAR_KAKAO_CLIENT_ID=`(REST API 키), Client Secret 을 켰으면 `COIN_RADAR_KAKAO_CLIENT_SECRET=`. 동의 항목은 닉네임만(선택)

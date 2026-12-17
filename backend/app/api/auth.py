@@ -31,7 +31,7 @@ ENV_ADMIN = "COIN_RADAR_ADMIN_ID"
 # 로그인 없이 열리는 경로: 로그인·가입·찾기 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
 OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js"}
 ADMIN_PREFIXES = ("/admin", "/api/admin/")
-OPEN_PREFIXES = ("/static/icons/",)
+OPEN_PREFIXES = ("/static/icons/", "/auth/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
 
 
 def hash_password(pw: str, iterations: int = 300_000, salt: bytes | None = None) -> str:
@@ -93,7 +93,7 @@ class Auth:
         return self.parse(token) is not None
 
     def user(self, token: str | None) -> dict | None:
-        """쿠키의 주인. 계정이 없거나 승인 전·정지 상태이거나, 비밀번호를 바꾼 뒤의 옛 쿠키면 None."""
+        """쿠키의 주인. 계정이 없거나 정지 상태이거나, 비밀번호를 바꾼 뒤의 옛 쿠키면 None."""
         got = self.parse(token)
         if got is None or self.accounts is None:
             return None
@@ -117,7 +117,7 @@ class Auth:
         if self.locked(ip):
             return None, "잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"
         u, msg = self.accounts.login(username, pw)
-        self.note(ip, u is not None or msg != self.accounts.BAD)      # 비밀번호가 맞았으면(승인 대기 등) 틀린 횟수로 세지 않는다
+        self.note(ip, u is not None or msg != self.accounts.BAD)      # 비밀번호가 맞았으면(정지 등) 틀린 횟수로 세지 않는다
         return u, msg
 
     def note(self, ip: str, ok: bool) -> bool:
@@ -200,6 +200,11 @@ button{font:inherit;padding:12px;border:0;border-radius:8px;background:#3b82f6;c
 a{color:#7fb0ff;text-decoration:none}.links{display:flex;gap:16px;font-size:14px;flex-wrap:wrap}
 .err{color:#f87171;margin:0 0 10px;font-size:14px}.ok{color:#4ade80;margin:0 0 10px;font-size:14px}
 .dim{color:#8b93a1;font-size:13px;margin:0 0 12px}
+.social{display:grid;gap:10px;margin:0 0 22px}
+.social a{display:block;text-align:center;padding:12px;border-radius:8px;font-weight:600}
+.social .google{background:#fff;color:#1f1f1f}.social .kakao{background:#fee500;color:#191919}
+.or{display:flex;align-items:center;gap:10px;color:#8b93a1;font-size:13px;margin:0 0 14px}
+.or::before,.or::after{content:"";flex:1;border-top:1px solid #2c313a}
 """
 
 
@@ -221,7 +226,15 @@ def _val(form: dict | None, k: str) -> str:
     return html.escape((form or {}).get(k, ""), quote=True)
 
 
-def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: dict | None = None) -> str:
+def _social(social, verb: str) -> str:
+    """간편 로그인 버튼. social = [(제공자 id, 화면 이름)] — 앱 키가 등록된 제공자만 넘어온다."""
+    if not social:
+        return ""
+    links = "".join(f'<a class="{html.escape(p)}" href="/auth/{html.escape(p)}">{html.escape(n)}로 {verb}</a>' for p, n in social)
+    return f'<p class="or">또는</p><div class="social">{links}</div>'
+
+
+def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: dict | None = None, social=()) -> str:
     if not accounts:                                       # 계정 없이 비밀번호 하나로 잠그는 옛 방식
         return _page("로그인", f"""<form method="post" action="/login"><h1>Coin Radar</h1>{_msg(msg)}
 <input name="password" type="password" autocomplete="current-password" placeholder="비밀번호" autofocus required>
@@ -229,24 +242,20 @@ def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: di
     return _page("로그인", f"""<h1>Coin Radar</h1>{_msg(msg, ok)}<form method="post" action="/login">
 <label>아이디<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" autofocus required></label>
 <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
-<button type="submit">로그인</button></form>
+<button type="submit">로그인</button></form>{_social(social, "로그인")}
 <p class="links"><a href="/signup">회원가입</a><a href="/find">아이디·비밀번호 찾기</a></p>""")
 
 
-def signup_page(msg: str = "", form: dict | None = None, done: bool = False) -> str:
-    if done:
-        return _page("회원가입", """<h1>가입 신청을 받았습니다</h1>
-<p class="dim">관리자가 승인하면 로그인할 수 있습니다. 승인 여부는 로그인 화면에서 아이디·비밀번호를 넣으면 알려 줍니다.</p>
-<p class="links"><a href="/login">로그인 화면으로</a></p>""")
+def signup_page(msg: str = "", form: dict | None = None, social=()) -> str:
     return _page("회원가입", f"""<h1>회원가입</h1>{_msg(msg)}
-<p class="dim">신청 뒤 관리자 승인이 있어야 쓸 수 있습니다. 이름과 휴대폰 번호는 아이디·비밀번호를 찾을 때 본인 확인에만 씁니다(번호는 끝 4자리만 남깁니다).</p>
+<p class="dim">가입하면 바로 쓸 수 있습니다. 이름과 휴대폰 번호는 아이디·비밀번호를 찾을 때 본인 확인에만 씁니다(번호는 끝 4자리만 남깁니다).</p>
 <form method="post" action="/signup">
 <label>아이디 (영문 소문자·숫자)<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" required></label>
 <label>비밀번호<input name="password" type="password" autocomplete="new-password" required></label>
 <label>비밀번호 확인<input name="password2" type="password" autocomplete="new-password" required></label>
 <label>이름<input name="name" autocomplete="name" value="{_val(form, 'name')}" required></label>
 <label>휴대폰 번호<input name="phone" type="tel" inputmode="numeric" autocomplete="tel" value="{_val(form, 'phone')}" required></label>
-<button type="submit">가입 신청</button></form>
+<button type="submit">가입하기</button></form>{_social(social, "시작하기")}
 <p class="links"><a href="/login">로그인 화면으로</a></p>""")
 
 

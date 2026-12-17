@@ -22,9 +22,9 @@ GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, �
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
 GET /api/events           최근 신호
 GET /api/health           상태 요약
-GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입 신청 · /find 아이디·비밀번호 찾기 · /logout
+GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입(바로 로그인) · GET /auth/{google|kakao}[/callback] 간편 로그인 · /find 아이디·비밀번호 찾기 · /logout
 GET /api/me · POST /api/me/password   내 계정 · 비밀번호 바꾸기
-GET /admin · GET /api/admin/users · POST /api/admin/users/{id}/{action} · /api/admin/resets/{id}/{action}   관리자(승인·정지)
+GET /admin · GET /api/admin/users · POST /api/admin/users/{id}/{action} · /api/admin/resets/{id}/{action}   관리자(정지·비밀번호 재설정 승인)
 """
 from __future__ import annotations
 
@@ -41,9 +41,12 @@ from pydantic import BaseModel, Field, ValidationError
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
+import hmac
 import os
+import secrets
 
 from app.api.accounts import AccountError, Accounts
+from app.api.oauth import OAuth, OAuthError
 from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, login_page, parse_form, signup_page
 from app.common import actor
 from app.live import conditions as user_conditions
@@ -159,7 +162,7 @@ class PushEndpoint(BaseModel):
 
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                coin_info: CoinInfoService | None = None, push: PushService | None = None,
-               advisor: AdvisorService | None = None) -> FastAPI:
+               advisor: AdvisorService | None = None, oauth: OAuth | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.loop = asyncio.get_running_loop()
@@ -185,6 +188,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         auth.accounts.bootstrap_admin(os.environ.get(ENV_ADMIN) or auth.cfg.admin_id, auth.pw_hash)
     accounts = auth.accounts
     app.state.accounts = accounts
+    oauth = oauth or OAuth(auth.cfg.oauth_timeout_sec)
     if accounts is not None:
         agent.uids_fn = accounts.uids                # 추적·조건 자동 조회를 회원마다 돌린다
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
@@ -239,7 +243,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     async def login_form() -> Response:
         if not auth.enabled:
             return RedirectResponse("/", status_code=303)
-        return HTMLResponse(login_page(accounts=True))
+        return HTMLResponse(login_page(accounts=True, social=oauth.providers()))
 
     LOCKED = "잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"
 
@@ -258,11 +262,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             return RedirectResponse("/", status_code=303)
         ip, form = _ip(request), parse_form(await request.body())
         if auth.locked(ip):
-            return HTMLResponse(login_page(LOCKED, True), status_code=429)
+            return HTMLResponse(login_page(LOCKED, True, social=oauth.providers()), status_code=429)
         user, msg = await asyncio.to_thread(auth.attempt_user, ip, form.get("username", ""), form.get("password", ""))
         if user is None:
             await asyncio.sleep(1)
-            return HTMLResponse(login_page(msg, True, form=form), status_code=401)
+            return HTMLResponse(login_page(msg, True, form=form, social=oauth.providers()), status_code=401)
         return _set_cookie(RedirectResponse("/", status_code=303), request, user)
 
     @app.api_route("/logout", methods=["GET", "POST"], include_in_schema=False)
@@ -273,7 +277,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.get("/signup", include_in_schema=False)
     async def signup_form() -> Response:
-        return HTMLResponse(signup_page()) if auth.enabled else RedirectResponse("/", status_code=303)
+        return HTMLResponse(signup_page(social=oauth.providers())) if auth.enabled else RedirectResponse("/", status_code=303)
 
     @app.post("/signup", include_in_schema=False)
     async def signup_submit(request: Request) -> Response:
@@ -281,16 +285,61 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             return RedirectResponse("/", status_code=303)
         ip, form = _ip(request), parse_form(await request.body())
         if auth.locked(ip):
-            return HTMLResponse(signup_page(LOCKED, form), status_code=429)
+            return HTMLResponse(signup_page(LOCKED, form, oauth.providers()), status_code=429)
         try:
             if form.get("password", "") != form.get("password2", ""):
                 raise AccountError("비밀번호 확인이 서로 다릅니다")
-            await asyncio.to_thread(accounts.signup, form.get("username", ""), form.get("password", ""),
-                                    form.get("name", ""), form.get("phone", ""))
+            user = await asyncio.to_thread(accounts.signup, form.get("username", ""), form.get("password", ""),
+                                           form.get("name", ""), form.get("phone", ""))
         except AccountError as e:
-            return HTMLResponse(signup_page(str(e), form), status_code=422)
-        log.info("signup requested (pending approval)")
-        return HTMLResponse(signup_page(done=True))
+            return HTMLResponse(signup_page(str(e), form, oauth.providers()), status_code=422)
+        log.info("signup: user %s", user["id"])
+        return _set_cookie(RedirectResponse("/", status_code=303), request, user)     # 승인 없이 바로 로그인된다
+
+    # ---- 간편 로그인(구글·카카오). 앱 키가 서버에 등록된 제공자만 열린다
+    state_cookie = auth.cfg.cookie_name + "_oauth"
+
+    def _redirect_uri(request: Request, provider: str) -> str:
+        base = oauth.public_url or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', '')}"
+        return f"{base}/auth/{provider}/callback"
+
+    def _social_fail(msg: str, status: int = 401) -> Response:
+        resp = HTMLResponse(login_page(msg, True, social=oauth.providers()), status_code=status)
+        resp.delete_cookie(state_cookie)
+        return resp
+
+    @app.get("/auth/{provider}", include_in_schema=False)
+    async def social_start(provider: str, request: Request) -> Response:
+        if not auth.enabled or not oauth.enabled(provider):
+            raise HTTPException(404, "쓸 수 없는 로그인 방식입니다")
+        state = secrets.token_urlsafe(24)                    # 돌아올 때 같은 브라우저인지 확인하는 값
+        resp = RedirectResponse(oauth.authorize_url(provider, _redirect_uri(request, provider), state), status_code=303)
+        resp.set_cookie(state_cookie, f"{provider}.{state}", max_age=auth.cfg.oauth_state_min * 60, httponly=True,
+                        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https", samesite="lax")
+        return resp
+
+    @app.get("/auth/{provider}/callback", include_in_schema=False)
+    async def social_callback(provider: str, request: Request, code: str = "", state: str = "") -> Response:
+        if not auth.enabled or not oauth.enabled(provider):
+            raise HTTPException(404, "쓸 수 없는 로그인 방식입니다")
+        ip = _ip(request)
+        if auth.locked(ip):
+            return _social_fail(LOCKED, 429)
+        want = request.cookies.get(state_cookie, "")
+        if not code or not state or not hmac.compare_digest(want.encode(), f"{provider}.{state}".encode()):
+            return _social_fail("간편 로그인을 끝내지 못했습니다(취소했거나 시간이 지났습니다). 다시 시도해 주세요")
+        try:
+            sub_id, name = await oauth.identity(provider, code, _redirect_uri(request, provider))
+        except OAuthError as e:
+            log.warning("social login failed: %s", provider)
+            return _social_fail(str(e), 502)
+        user, msg = await asyncio.to_thread(accounts.social_login, provider, sub_id, name)
+        if user is None:
+            return _social_fail(msg, 403)
+        log.info("social login: %s user %s", provider, user["id"])
+        resp = _set_cookie(RedirectResponse("/", status_code=303), request, user)
+        resp.delete_cookie(state_cookie)
+        return resp
 
     @app.get("/find", include_in_schema=False)
     async def find_form() -> Response:

@@ -98,7 +98,7 @@ live:
       max_failures: 5           # 같은 IP 연속 실패 → lockout_min 분 차단
       lockout_min: 15
       global_max_failures_per_hour: 30   # 전체 실패가 1시간에 이만큼이면 모두 차단(IP 바꿔 가며 대입 방지)
-      # 회원 계정(가입 신청 → 관리자 승인). 처음 켤 때 기존 사이트 비밀번호가 관리자 계정의 비밀번호가 된다
+      # 회원 계정(가입하면 바로 사용, 관리자는 정지만). 처음 켤 때 기존 사이트 비밀번호가 관리자 계정의 비밀번호가 된다
       admin_id: admin           # 처음 만드는 관리자 아이디(환경변수 COIN_RADAR_ADMIN_ID 가 있으면 그것)
       username_min_len: 4
       username_max_len: 20
@@ -106,7 +106,10 @@ live:
       password_max_len: 100
       password_iterations: 300000   # 비밀번호 해시 반복 횟수(pbkdf2_sha256)
       name_max_len: 20
-      max_pending_signups: 20   # 승인 대기가 이만큼 쌓이면 새 가입 신청을 받지 않는다(무더기 신청 방지)
+      max_signups_per_hour: 20  # 최근 1시간 새 가입(간편 로그인 첫 가입 포함)이 이만큼이면 더 받지 않는다(무더기 가입 방지)
+      # 간편 로그인(구글·카카오). 앱 키는 서버 환경변수에만(COIN_RADAR_GOOGLE_CLIENT_ID/SECRET, COIN_RADAR_KAKAO_CLIENT_ID/SECRET), 없으면 버튼이 안 보임
+      oauth_state_min: 10       # 간편 로그인을 시작한 뒤 이 시간 안에 돌아와야 한다
+      oauth_timeout_sec: 10     # 구글·카카오 서버 응답을 기다리는 시간
   baseline:
     turnover_days: 14           # 같은 UTC 시간대 1h 거래대금 중앙값 기준 기간
     turnover_min_samples: 5     # 부족하면 전체 시간대 중앙값으로 대체

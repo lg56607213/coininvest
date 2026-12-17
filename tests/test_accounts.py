@@ -1,4 +1,4 @@
-"""회원 계정 테스트: 가입 신청 → 관리자 승인 → 로그인, 아이디 찾기, 비밀번호 재설정, 관리자 권한, 회원별 AI 키.
+"""회원 계정 테스트: 가입 → 바로 로그인, 구글·카카오 간편 로그인, 아이디 찾기, 비밀번호 재설정, 관리자 권한, 회원별 AI 키.
 
 아이디·비밀번호·이름·전화번호는 모두 테스트용 임의 값이다.
 """
@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.accounts import AccountError, Accounts
+from app.api.oauth import OAuth, OAuthError, parse_identity
 from app.api.server import create_app
 from app.live.advisor import AdvisorService
 
@@ -28,27 +29,25 @@ def _login(c, username="admin", password=PW):
     return c.post("/login", data={"username": username, "password": password}, follow_redirects=False)
 
 
-def test_signup_needs_admin_approval(cfg, tmp_path):
+def test_signup_logs_in_right_away(cfg, tmp_path):
     app, _ = _app(cfg, tmp_path)
     admin, user = TestClient(app), TestClient(app)
     assert user.get("/signup").status_code == 200 and user.get("/find").status_code == 200      # 로그인 없이 열린다
     assert user.post("/signup", data=NEW | {"password2": "x"}).status_code == 422
     assert user.post("/signup", data=NEW | {"username": "A b"}).status_code == 422
     assert user.post("/signup", data=NEW | {"password": "short", "password2": "short"}).status_code == 422
-    r = user.post("/signup", data=NEW)
-    assert r.status_code == 200 and "가입 신청을 받았습니다" in r.text
-    assert "이미 쓰고 있는 아이디" in user.post("/signup", data=NEW).text
-    r = _login(user, NEW["username"], NEW["password"])
-    assert r.status_code == 401 and "승인을 기다리는" in r.text                                  # 승인 전에는 못 들어온다
     assert user.get("/api/watch").status_code == 401
+    r = user.post("/signup", data=NEW, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/" and "cr_session" in r.cookies   # 승인 없이 바로 로그인된다
+    assert user.get("/api/watch").status_code == 200
+    assert "이미 쓰고 있는 아이디" in TestClient(app).post("/signup", data=NEW).text
+    assert _login(TestClient(app), NEW["username"], NEW["password"]).status_code == 303          # 다른 기기에서도 바로 로그인
 
     assert _login(admin).status_code == 303
     d = admin.get("/api/admin/users").json()
     u = next(x for x in d["users"] if x["username"] == NEW["username"])
-    assert u["status"] == "pending" and u["phone_tail"] == "1234" and "pw_hash" not in u and "phone_mac" not in u
-    d = admin.post(f"/api/admin/users/{u['id']}/approve").json()
-    assert next(x for x in d["users"] if x["id"] == u["id"])["status"] == "active"
-    assert _login(user, NEW["username"], NEW["password"]).status_code == 303
+    assert u["status"] == "active" and u["via"] is None and u["phone_tail"] == "1234" and "pw_hash" not in u and "phone_mac" not in u
+    assert admin.post(f"/api/admin/users/{u['id']}/approve").status_code == 422                 # 승인할 것이 없다
     assert user.get("/api/watch").status_code == 200
     assert user.get("/api/me").json()["user"] == {"id": u["id"], "username": "tester1", "name": "시험 회원", "role": "user"}
 
@@ -128,21 +127,125 @@ def test_accounts_store_rules(cfg, tmp_path):
     adm = a.bootstrap_admin("admin", "x")
     assert a.bootstrap_admin("other", "y")["id"] == adm["id"]                                   # 관리자는 한 번만 만든다
     u = a.signup("Tester1", "pw-12345678", " 시험  회원 ", "010 0000 1234")
-    assert u["username"] == "tester1" and u["name"] == "시험 회원" and u["status"] == "pending"
+    assert u["username"] == "tester1" and u["name"] == "시험 회원" and u["status"] == "active"
     row = a.db.execute("SELECT pw_hash, phone_mac, phone_tail FROM users WHERE id = ?", (u["id"],)).fetchone()
     assert "pw-12345678" not in row[0] and "0000" not in row[1] and row[2] == "1234"           # 원문을 두지 않는다
     with pytest.raises(AccountError):
         a.decide(adm["id"], "suspend")
-    with pytest.raises(AccountError):
-        a.decide(u["id"], "suspend")                                                            # 승인 전 회원은 정지 대상이 아니다
-    a.decide(u["id"], "reject")
-    assert a.login("tester1", "pw-12345678")[0] is None
-    a.decide(u["id"], "approve")
+    a.decide(u["id"], "suspend")
+    assert a.login("tester1", "pw-12345678") == (None, "사용이 정지된 계정입니다")
+    a.decide(u["id"], "restore")
     assert a.login("tester1", "pw-12345678")[0]["id"] == u["id"] and a.login("tester1", "bad") == (None, "아이디 또는 비밀번호가 맞지 않습니다")
-    cfg.live.server.auth.max_pending_signups = 1
+    # 무더기 가입 방지: 최근 1시간 가입 수(관리자 포함 지금 2명)가 상한이면 받지 않고, 시간이 지나면 다시 받는다
+    cfg.live.server.auth.max_signups_per_hour = 3
     a.signup("second1", "pw-12345678", "둘", "01011112222")
     with pytest.raises(AccountError):
         a.signup("third11", "pw-12345678", "셋", "01011113333")
+    assert a.social_login("google", "g-9", "넷")[0] is None
+    a._clock = lambda: int(__import__("time").time() * 1000) + 3_600_001
+    assert a.signup("third11", "pw-12345678", "셋", "01011113333")["status"] == "active"
+
+
+def test_old_pending_signups_become_active(cfg, tmp_path):
+    a = Accounts(cfg.live.server.auth, tmp_path / "u.sqlite", b"s")
+    a.db.execute("INSERT INTO users (username, name, pw_hash, created_ms) VALUES ('waiting1', '대기', 'x', 1)")     # 승인제 때의 신청
+    a.db.execute("INSERT INTO users (username, name, pw_hash, status, created_ms) VALUES ('refused1', '거절', 'x', 'rejected', 1)")
+    a.db.commit()
+    b = Accounts(cfg.live.server.auth, tmp_path / "u.sqlite", b"s")
+    assert {u["username"]: u["status"] for u in b.list()} == {"waiting1": "active", "refused1": "rejected"}
+
+
+class FakeOAuth(OAuth):
+    """구글·카카오 서버를 부르지 않는다. 인가 코드가 곧 그 사람의 고유 번호인 것으로 친다."""
+
+    async def identity(self, provider, code, redirect_uri):
+        if code == "bad":
+            raise OAuthError("로그인을 확인하지 못했습니다")
+        self.seen = (provider, redirect_uri)
+        return code, "간편 회원"
+
+
+def _social_app(cfg, tmp_path, env=None):
+    env = {"COIN_RADAR_GOOGLE_CLIENT_ID": "gid", "COIN_RADAR_GOOGLE_CLIENT_SECRET": "gsec", "COIN_RADAR_KAKAO_CLIENT_ID": "kid",
+           "COIN_RADAR_PUBLIC_URL": "https://example.test/"} if env is None else env
+    oauth = FakeOAuth(cfg.live.server.auth.oauth_timeout_sec, env)
+    svc = AdvisorService(cfg.live.advisor, tmp_path / "adv.sqlite", tmp_path / "advisor_key", env={})
+    return create_app(_agent(cfg), start_agent=False, auth=_auth(cfg), advisor=svc, oauth=oauth), oauth
+
+
+def _start(c, provider):
+    """간편 로그인 시작 → 제공자 화면으로 보내는 주소에서 state 를 꺼낸다."""
+    from urllib.parse import parse_qs, urlsplit
+    r = c.get(f"/auth/{provider}", follow_redirects=False)
+    assert r.status_code == 303
+    return urlsplit(r.headers["location"]), parse_qs(urlsplit(r.headers["location"]).query)
+
+
+def test_social_login_signs_up_and_logs_in(cfg, tmp_path):
+    app, oauth = _social_app(cfg, tmp_path)
+    c = TestClient(app)
+    page = c.get("/login").text
+    assert 'href="/auth/google"' in page and 'href="/auth/kakao"' in page and 'href="/auth/kakao"' in c.get("/signup").text
+    url, q = _start(c, "google")
+    assert url.netloc == "accounts.google.com" and q["client_id"] == ["gid"] and q["response_type"] == ["code"]
+    assert q["redirect_uri"] == ["https://example.test/auth/google/callback"] and "client_secret" not in q
+    state = q["state"][0]
+    # 다른 브라우저(쿠키 없음)나 틀린 state 로는 끝낼 수 없다
+    assert TestClient(app).get(f"/auth/google/callback?code=g-1&state={state}", follow_redirects=False).status_code == 401
+    assert c.get("/auth/google/callback?code=g-1&state=nope", follow_redirects=False).status_code == 401
+    _, q = _start(c, "google")
+    r = c.get(f"/auth/google/callback?code=g-1&state={q['state'][0]}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/" and "cr_session" in r.cookies
+    assert oauth.seen == ("google", "https://example.test/auth/google/callback")
+    me = c.get("/api/me").json()["user"]
+    assert me["name"] == "간편 회원" and me["role"] == "user" and me["username"].startswith("googl_")
+    assert c.get("/api/watch").status_code == 200 and c.get("/admin").status_code == 403
+
+    # 같은 구글 계정으로 다시 들어오면 같은 회원, 카카오는 다른 회원
+    c2 = TestClient(app)
+    _, q = _start(c2, "google")
+    c2.get(f"/auth/google/callback?code=g-1&state={q['state'][0]}", follow_redirects=False)
+    assert c2.get("/api/me").json()["user"]["id"] == me["id"]
+    c3 = TestClient(app)
+    url, q = _start(c3, "kakao")
+    assert url.netloc == "kauth.kakao.com" and q["client_id"] == ["kid"] and "scope" not in q
+    c3.get(f"/auth/kakao/callback?code=g-1&state={q['state'][0]}", follow_redirects=False)
+    assert c3.get("/api/me").json()["user"]["id"] != me["id"]
+    # state 는 시작한 제공자에만 맞는다
+    _, q = _start(c3, "kakao")
+    assert c3.get(f"/auth/google/callback?code=g-1&state={q['state'][0]}", follow_redirects=False).status_code == 401
+
+    # 간편 로그인 회원은 비밀번호가 없다: 아이디·비밀번호 로그인 불가, 관리자 화면에 경로 표시, 정지하면 못 들어온다
+    assert _login(TestClient(app), me["username"], "").status_code == 401
+    assert c.post("/api/me/password", json={"old": "x", "new": "new-pw-12345678"}).status_code == 422
+    admin = TestClient(app)
+    _login(admin)
+    assert {u["username"][:5]: u["via"] for u in admin.get("/api/admin/users").json()["users"]} == {"admin": None, "googl": "google", "kakao": "kakao"}
+    admin.post(f"/api/admin/users/{me['id']}/suspend")
+    assert c.get("/api/watch").status_code == 401
+    _, q = _start(c, "google")
+    r = c.get(f"/auth/google/callback?code=g-1&state={q['state'][0]}", follow_redirects=False)
+    assert r.status_code == 403 and "정지된" in r.text
+    # 제공자 확인 실패
+    _, q = _start(c, "google")
+    assert c.get(f"/auth/google/callback?code=bad&state={q['state'][0]}", follow_redirects=False).status_code == 502
+
+
+def test_social_login_off_without_keys(cfg, tmp_path):
+    app, _ = _social_app(cfg, tmp_path, env={"COIN_RADAR_GOOGLE_CLIENT_ID": "gid"})          # 구글은 비밀값까지 있어야 켜진다
+    c = TestClient(app)
+    assert "/auth/" not in c.get("/login").text
+    assert c.get("/auth/google", follow_redirects=False).status_code == 404
+    assert c.get("/auth/kakao/callback?code=x&state=y", follow_redirects=False).status_code == 404
+    assert c.get("/auth/naver", follow_redirects=False).status_code == 404
+
+
+def test_parse_identity():
+    assert parse_identity("google", {"sub": "108", "name": "홍길동"}) == ("108", "홍길동")
+    assert parse_identity("kakao", {"id": 42, "kakao_account": {"profile": {"nickname": "길동"}}}) == ("42", "길동")
+    assert parse_identity("kakao", {"id": 42}) == ("42", "")                                 # 별명 동의가 없어도 된다
+    with pytest.raises(OAuthError):
+        parse_identity("google", {"name": "x"})
 
 
 def test_local_without_lock_has_no_accounts(cfg, monkeypatch):

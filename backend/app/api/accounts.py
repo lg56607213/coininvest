@@ -1,7 +1,8 @@
-"""회원 계정: 가입 신청 → 관리자 승인 → 로그인. 아이디 찾기, 비밀번호 재설정 요청(관리자 승인 뒤 적용).
+"""회원 계정: 가입하면 바로 로그인(2026-12-17 지시로 관리자 승인 없음). 구글·카카오 간편 로그인. 아이디 찾기, 비밀번호 재설정 요청(관리자 승인 뒤 적용).
 
 - 비밀번호 원문은 저장하지 않는다(pbkdf2 해시만). 휴대폰 번호도 원문을 두지 않고, 대조용 HMAC 과 끝 4자리만 둔다.
-- 회원은 지우지 않는다. 거절·정지는 상태만 바꾼다(되돌릴 수 있음).
+- 회원은 지우지 않는다. 정지는 상태만 바꾼다(되돌릴 수 있음).
+- 간편 로그인 회원은 제공자가 준 고유 번호(표 `oauth_ids`)로만 알아본다. 비밀번호가 없어 아이디·비밀번호로는 로그인되지 않는다.
 - 메일·문자 발송이 없으므로 본인 확인은 "가입 때 적은 이름 + 휴대폰 번호"와 관리자 승인으로 한다.
 """
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -21,6 +23,7 @@ STATUS = {"pending": "승인 대기", "active": "사용 중", "rejected": "거�
 # 관리자가 할 수 있는 일 → (바꿀 수 있는 현재 상태, 새 상태)
 ACTIONS = {"approve": (("pending", "rejected"), "active"), "reject": (("pending",), "rejected"),
            "suspend": (("active",), "suspended"), "restore": (("suspended",), "active")}
+HOUR_MS = 3_600_000
 COLS = ("id", "username", "name", "phone_tail", "role", "status", "created_ms", "decided_ms", "last_login_ms", "sver")
 
 
@@ -48,7 +51,12 @@ class Accounts:
             CREATE TABLE IF NOT EXISTS pw_resets (
               id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, pw_hash TEXT NOT NULL, created_ms INTEGER NOT NULL,
               status TEXT NOT NULL DEFAULT 'pending', decided_ms INTEGER);
+            CREATE TABLE IF NOT EXISTS oauth_ids (
+              provider TEXT NOT NULL, sub TEXT NOT NULL, user_id INTEGER NOT NULL, created_ms INTEGER NOT NULL,
+              PRIMARY KEY (provider, sub));
         """)
+        # 승인제를 없앴다(2026-12-17): 승인을 기다리던 신청은 바로 쓸 수 있게 한다. 거절·정지는 그대로 둔다
+        self.db.execute("UPDATE users SET status = 'active', decided_ms = ? WHERE status = 'pending'", (clock(),))
         self.db.commit()
         self._cache: dict[int, dict] = {}
 
@@ -114,7 +122,8 @@ class Accounts:
     def list(self) -> list[dict]:
         with self._lock:
             rows = self.db.execute(f"SELECT {', '.join(COLS)} FROM users ORDER BY id").fetchall()
-        return [dict(zip(COLS, r)) | {"status_name": STATUS.get(r[5], r[5])} for r in rows]
+            via = dict(self.db.execute("SELECT user_id, provider FROM oauth_ids").fetchall())
+        return [dict(zip(COLS, r)) | {"status_name": STATUS.get(r[5], r[5]), "via": via.get(r[0])} for r in rows]
 
     def resets(self, pending_only: bool = True) -> list[dict]:
         q = ("SELECT r.id, r.user_id, u.username, u.name, r.created_ms, r.status, r.decided_ms FROM pw_resets r "
@@ -142,19 +151,61 @@ class Accounts:
     def signup(self, username: str, password: str, name: str, phone: str) -> dict:
         username, name, phone = self._username(username), self._name(name), self._phone(phone)
         pw_hash = self._hash(self._password(password))
-        with self._lock:
-            n = self.db.execute("SELECT COUNT(*) FROM users WHERE status = 'pending'").fetchone()[0]
-        if n >= self.c.max_pending_signups:
-            raise AccountError("승인을 기다리는 가입 신청이 많아 지금은 받을 수 없습니다. 관리자에게 알려 주세요")
+        self._room()
+        now = self._clock()
         try:
-            cur = self._exec("INSERT INTO users (username, name, pw_hash, phone_mac, phone_tail, created_ms) VALUES (?,?,?,?,?,?)",
-                             (username, name, pw_hash, self._mac(phone), phone[-4:], self._clock()))
+            cur = self._exec("INSERT INTO users (username, name, pw_hash, phone_mac, phone_tail, status, created_ms, decided_ms) "
+                             "VALUES (?,?,?,?,?,?,?,?)", (username, name, pw_hash, self._mac(phone), phone[-4:], "active", now, now))
         except sqlite3.IntegrityError:
             raise AccountError("이미 쓰고 있는 아이디입니다") from None
         return self.get(cur.lastrowid)
 
+    def _room(self) -> None:
+        """승인 없이 바로 가입되므로, 짧은 시간에 가입이 몰리면 잠시 받지 않는다."""
+        with self._lock:
+            n = self.db.execute("SELECT COUNT(*) FROM users WHERE created_ms > ?", (self._clock() - HOUR_MS,)).fetchone()[0]
+        if n >= self.c.max_signups_per_hour:
+            raise AccountError("지금 가입이 몰려 잠시 받지 않습니다. 조금 뒤에 다시 시도해 주세요")
+
+    def social_login(self, provider: str, sub: str, name: str = "") -> tuple[dict | None, str]:
+        """(회원, 안내). 구글·카카오가 확인해 준 고유 번호(sub)로 회원을 찾고, 처음이면 바로 가입시킨다."""
+        sub = str(sub or "")
+        if not sub:
+            return None, "간편 로그인 정보를 받지 못했습니다"
+        with self._lock:
+            r = self.db.execute("SELECT user_id FROM oauth_ids WHERE provider = ? AND sub = ?", (provider, sub)).fetchone()
+        if r:
+            u = self.get(r[0])
+            if not u or u["status"] != "active":
+                return None, "사용이 정지된 계정입니다" if u and u["status"] == "suspended" else "쓸 수 없는 계정입니다"
+            self._exec("UPDATE users SET last_login_ms = ? WHERE id = ?", (self._clock(), u["id"]))
+            return self.get(u["id"]), ""
+        try:
+            self._room()
+        except AccountError as e:
+            return None, str(e)
+        now = self._clock()
+        name = " ".join((name or "").split())[: self.c.name_max_len] or "회원"
+        with self._lock:                                   # 회원과 연결 기록을 한 번에 만든다(같은 사람이 동시에 두 번 들어와도 하나만)
+            try:
+                for _ in range(5):
+                    username = f"{provider[:5]}_{secrets.token_hex(4)}"
+                    if not self.db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+                        break
+                cur = self.db.execute("INSERT INTO users (username, name, pw_hash, status, created_ms, decided_ms) VALUES (?,?,?,?,?,?)",
+                                      (username, name, "", "active", now, now))
+                self.db.execute("INSERT INTO oauth_ids (provider, sub, user_id, created_ms) VALUES (?,?,?,?)",
+                                (provider, sub, cur.lastrowid, now))
+                self.db.execute("UPDATE users SET last_login_ms = ? WHERE id = ?", (now, cur.lastrowid))
+                self.db.commit()
+            except sqlite3.IntegrityError:
+                self.db.rollback()
+                return None, "잠시 후 다시 시도해 주세요"
+        self._cache.clear()
+        return self.get(cur.lastrowid), ""
+
     def login(self, username: str, password: str) -> tuple[dict | None, str]:
-        """(회원, 안내). 틀린 아이디와 틀린 비밀번호는 같은 안내를 준다. 비밀번호가 맞을 때만 승인 상태를 알려 준다."""
+        """(회원, 안내). 틀린 아이디와 틀린 비밀번호는 같은 안내를 준다. 비밀번호가 맞을 때만 정지 여부를 알려 준다."""
         bad = self.BAD
         uname = (username or "").strip().lower()
         with self._lock:
@@ -234,7 +285,7 @@ class Accounts:
         with self._lock:
             r = self.db.execute("SELECT pw_hash FROM users WHERE id = ?", (uid,)).fetchone()
         if not r or not verify_password(old or "", r[0]):
-            raise AccountError("지금 비밀번호가 맞지 않습니다")
+            raise AccountError("지금 비밀번호가 맞지 않습니다" if not r or r[0] else "간편 로그인 계정은 비밀번호가 없습니다")
         self._exec("UPDATE users SET pw_hash = ?, sver = sver + 1 WHERE id = ?", (self._hash(self._password(new)), uid))
         return self.get(uid)
 

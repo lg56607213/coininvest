@@ -171,7 +171,7 @@ async function buy(code) {
   try {
     const d = await api("/api/billing/order", { product: code, method, mobile });
     const f = $("pay"); f.action = d.action; f.innerHTML = "";
-    f.acceptCharset = d.action.includes("/pay/linkEnc") ? "EUC-KR" : "UTF-8";      // 통합결제창(네이버페이 등)만 EUC-KR 로 읽는다
+    f.acceptCharset = "EUC-KR";      // 키움페이 결제창은 EUC-KR 로 읽는다(UTF-8 로 보내면 카드 결제창 상품명이 깨짐, 2026-12-17 실제 확인)
     for (const [k, v] of Object.entries(d.fields)) { const i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; f.appendChild(i); }
     if (mobile) { f.target = "_self"; f.submit(); return; }
     try { w.resizeTo(d.popup.w + 20, d.popup.h + 60); } catch { /* 막혀도 그대로 */ }

@@ -42,4 +42,4 @@ cd ~/coin-radar-lab/backend && ../.venv/bin/python -m app.live.conditions run u2
 - 서명 키 `data/state/billing_ed25519.pem` 은 처음 쓸 때 서버가 만든다(600). 이 키의 공개키가 결제 서버(StoryAI `storyai.coin.sign-public-key`)에 들어 있어야 결제창이 열린다. 키를 새로 만들면 공개키도 바꿔야 한다:
   `cd backend && ../.venv/bin/python -c "from app.common.config import load_config as L; from app.api.billing import StoryPay as S; c=L(); print(S(c.live.server.billing, c.resolve(c.live.events_db).parent/c.live.server.billing.key_file).public_key())"`
 - 결제 서버는 결제가 끝나면 `https://www.coininvest.co.kr/api/billing/notify` 를 부른다(이 서버는 결제 서버에 다시 물어 확인한 뒤에만 지급).
-- 환불: 결제 서버 관리자 기능으로 결제를 취소한 뒤, 관리자 페이지의 [기간·충전금]에서 직접 뺀다.
+- 충전금 환불: 회원이 요청하면 결제 서버가 jdgp@jdgp.co.kr 로 메일을 보낸다(결제 서버에 Resend 또는 SMTP 가 설정돼 있어야 함). 결제 서버 관리자 화면에서 결제를 취소한 뒤 관리자 페이지 [충전금 환불 요청]에서 [환불 완료]를 누른다.

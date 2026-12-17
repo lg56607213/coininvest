@@ -47,7 +47,7 @@ def terms_page(c: CompanyCfg, b: BillingCfg) -> str:
                                     f"논의 창 질문·의견 받기 1회 {_won(b.ai_price_won['ask'])}. 답을 받지 못한 호출은 차감하지 않습니다(돌려 드립니다). "
                                     "자신의 Anthropic API 키를 등록한 회원은 그 키로 이용하며 충전금이 차감되지 않습니다.</li>"
                                     "<li>가격을 바꿀 때는 시행 7일 전에 화면에 알립니다. 이미 결제한 이용권·충전금에는 영향이 없습니다.</li></ul>"),
-        ("제6조 (청약철회와 환불)", '<p>환불은 <a href="/refund">환불정책</a>에 따릅니다.</p>'),
+        ("제6조 (청약철회와 환불)", f'<p>결제해서 충전한 AI 충전금 중 쓰지 않은 금액만 환불하며, 이용권은 결제 뒤 환불되지 않습니다. 환불은 요청 후 {b.refund_business_days}영업일 소요됩니다. 자세한 내용은 <a href="/refund">환불정책</a>에 따릅니다.</p>'),
         ("제7조 (이용 제한)", "<p>다음의 경우 회사는 계정을 정지할 수 있습니다: 다른 사람의 정보 도용, 서비스나 다른 회원의 이용을 방해하는 행위, "
                               "자동화 수단으로 과도하게 요청하는 행위, 서비스 내용을 무단으로 복제·재판매하는 행위, 법령 위반.</p>"),
         ("제8조 (서비스의 변경·중단)", "<p>거래소 공개 자료·AI 제공사의 사정, 점검, 장애로 서비스의 전부 또는 일부가 바뀌거나 멈출 수 있습니다. "
@@ -83,18 +83,18 @@ def privacy_page(c: CompanyCfg) -> str:
 
 
 def refund_page(c: CompanyCfg, b: BillingCfg) -> str:
-    day = round(b.pass_won / b.pass_days)
     return _doc("환불정책", c, [
-        (f"1. {b.pass_days}일 이용권 ({_won(b.pass_won)})", "<ul><li>결제한 날부터 7일 안에 요청하면 환불합니다.</li>"
-                                                           f"<li>이용권은 결제 즉시 이용이 시작되는 디지털 서비스이므로, 결제 뒤 지난 날수만큼(하루 {_won(day)}, 결제한 날 포함) 빼고 돌려 드립니다. "
-                                                           "서비스 장애로 이용하지 못한 날은 빼지 않습니다.</li>"
-                                                           "<li>무료 기간과 회사가 보상으로 드린 기간은 환불 대상이 아닙니다.</li></ul>"),
-        ("2. AI 충전금", "<ul><li>쓰지 않은 충전금은 언제든지 전액 환불합니다(결제한 금액 범위 안에서).</li>"
-                         "<li>이미 AI 답을 받아 차감된 금액은 환불하지 않습니다. 답을 받지 못한 호출은 자동으로 충전금에 되돌려집니다.</li></ul>"),
-        ("3. 환불 방법", f"<p>{e(c.email)} 또는 {e(c.tel)} 로 아이디와 결제한 날짜를 알려 주세요. 접수한 날부터 3영업일 안에 결제를 취소하거나(카드·간편결제) "
-                         "계좌로 돌려 드립니다(계좌이체 결제). 카드사 사정에 따라 취소가 반영되기까지 며칠 걸릴 수 있습니다.</p>"),
-        ("4. 그 밖의 경우", "<p>회사의 잘못으로 결제가 중복되었거나 서비스를 제공하지 못한 경우에는 전액 환불합니다. "
-                            "약관을 어겨 정지된 계정도 남은 충전금은 환불합니다.</p>"),
+        ("1. 환불 대상", "<ul><li><b>결제해서 충전한 AI 충전금(예치금) 중 쓰지 않은 금액</b>만 환불합니다.</li>"
+                        "<li>AI 이용으로 이미 차감된 금액은 환불하지 않습니다. 답을 받지 못한 호출은 자동으로 충전금에 되돌려집니다.</li>"
+                        "<li>무료 기간, 회사가 보상으로 드린 기간·충전금은 환불 대상이 아닙니다.</li></ul>"),
+        (f"2. {b.pass_days}일 이용권 ({_won(b.pass_won)})", "<ul><li>이용권은 결제 즉시 이용이 시작되는 디지털 서비스로, 가입 때 "
+                                                           f"{b.trial_days:g}일 무료 기간으로 미리 써 볼 수 있으므로 결제 뒤에는 환불되지 않습니다(전자상거래법 제17조 제2항).</li>"
+                                                           "<li>다만 회사의 잘못으로 결제가 중복되었거나 서비스를 제공하지 못한 경우에는 전액 환불합니다.</li></ul>"),
+        ("3. 환불 요청 방법", f"<ul><li>로그인 뒤 [이용권·충전] 화면에서 <b>[충전금 환불 요청]</b>을 누르면 환불할 수 있는 금액 전부가 요청됩니다. "
+                             f"요청은 담당자({e(b.refund_mail)})에게 바로 전달되고, 요청한 금액은 그때부터 충전금에서 빠집니다.</li>"
+                             f"<li>환불은 요청 후 <b>{b.refund_business_days}영업일</b> 소요됩니다. 결제한 수단으로 취소해 드리며, 카드사 사정에 따라 취소가 반영되기까지 며칠 더 걸릴 수 있습니다.</li>"
+                             f"<li>화면에서 요청할 수 없으면 {e(b.refund_mail)} 또는 {e(c.tel)} 로 아이디와 결제한 날짜를 알려 주세요.</li></ul>"),
+        ("4. 그 밖의 경우", "<p>약관을 어겨 정지된 계정도 남은 유료 충전금은 환불합니다. 회사가 유료 서비스를 끝낼 때는 남은 충전금을 모두 환불합니다.</p>"),
     ])
 
 
@@ -108,13 +108,15 @@ def subscribe_page() -> str:
 <div id="creditBtns" class="grid3"></div></section>
 <section class="card" id="methodBox"><h2>결제수단</h2><div id="methods" class="grid3"></div>
 <p class="dim">자동으로 결제되지 않습니다. 결제는 키움페이 결제창에서 진행됩니다.</p></section>
+<section class="card" id="refundBox" hidden><h2>충전금 환불</h2><p id="refundAmt" class="big">…</p>
+<p class="dim" id="refundNote"></p><button id="refundBtn">충전금 환불 요청</button></section>
 <section class="card"><h2>최근 내역</h2><div id="ledger" class="dim">…</div></section>
 <p class="links"><a href="/" id="home">화면으로</a><a href="/logout">로그아웃</a></p>
 <form id="pay" method="post" hidden></form>
 <script>
 const $ = (id) => document.getElementById(id), won = (n) => n.toLocaleString("ko-KR") + "원";
 const METHODS = { CARD: "카드", KAKAOPAY: "카카오페이", NAVERPAY: "네이버페이", BANK: "계좌이체", SAMSUNGPAY: "삼성페이", APPLEPAY: "애플페이" };
-const KIND = { trial: "무료 기간", buy: "결제", use: "AI 이용", back: "환급", admin: "관리자 조정" };
+const KIND = { trial: "무료 기간", buy: "결제", use: "AI 이용", back: "환급", admin: "관리자 조정", refund: "환불 요청" };
 const kst = (ms) => new Date(ms).toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" });
 let method = "CARD";
 function show(id, text) { $("msg").hidden = $("err").hidden = true; if (text) { $(id).textContent = text; $(id).hidden = false; } }
@@ -136,6 +138,14 @@ async function load() {
   $("home").hidden = !b.active;
   $("credit").textContent = won(b.credit_won);
   $("creditNote").textContent = `AI투자조언 분석 1회 ${won(b.prices.advice)}, 논의·의견 1회 ${won(b.prices.ask)} 차감. 답을 받지 못하면 돌려 드립니다.`;
+  $("refundBox").hidden = false;
+  const open = b.refund_open;
+  $("refundAmt").textContent = open ? `환불 처리 중 ${won(open.amount)}` : `환불 가능 ${won(b.refundable_won)}`;
+  $("refundNote").textContent = (open ? `${kst(open.created_ms)}에 요청했습니다. ` : "")
+    + `결제해서 충전한 예치금 중 쓰지 않은 금액만 환불됩니다(이용권은 환불되지 않습니다). 요청하면 담당자(${b.refund_mail})에게 바로 전달되며, 환불은 요청 후 ${b.refund_days}영업일 소요됩니다.`;
+  $("refundBtn").hidden = !!open;
+  $("refundBtn").disabled = !b.refundable_won;
+  window._refund = b;
   const btn = (p) => `<button data-buy="${p.code}">${p.label}<br><b>${won(p.won)}</b></button>`;
   $("passBtns").innerHTML = b.products.filter((p) => p.kind === "pass").map(btn).join("");
   $("creditBtns").innerHTML = b.products.filter((p) => p.kind === "credit").map(btn).join("");
@@ -168,8 +178,16 @@ async function watch(orderNo, tries = 90) {     // 결제창을 닫은 뒤에도
   }
   return false;
 }
-document.addEventListener("click", (ev) => {
+document.addEventListener("click", async (ev) => {
   const b = ev.target.closest("button"); if (!b) return;
+  if (b.id === "refundBtn") {
+    const r = window._refund;
+    if (!confirm(`쓰지 않은 충전금 ${won(r.refundable_won)}을 환불 요청할까요?\n요청한 금액은 바로 충전금에서 빠지고, 환불은 ${r.refund_days}영업일 소요됩니다.`)) return;
+    b.disabled = true;
+    try { const d = await api("/api/billing/refund", {}); await load(); show("msg", `${won(d.amount)} 환불 요청을 접수했습니다. 담당자에게 전달되었고, 환불은 ${r.refund_days}영업일 소요됩니다.`); }
+    catch (err) { show("err", err.message); b.disabled = false; }
+    return;
+  }
   if (b.dataset.method) { method = b.dataset.method; load(); }
   if (b.dataset.buy) buy(b.dataset.buy);
 });

@@ -452,6 +452,17 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         b, u = need_billing(request)
         return {"state": await asyncio.to_thread(b.confirm, body.orderNo, u["id"])}
 
+    @app.post("/api/billing/refund")
+    async def billing_refund(request: Request) -> dict:
+        """쓰지 않은 유료 충전금 환불 요청 → 담당자 메일(결제 서버 경유)."""
+        b, u = need_billing(request)
+        try:
+            r = await asyncio.to_thread(b.request_refund, u, u.get("name", ""))
+        except BillingError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("billing: refund requested %s %s", r["req_no"], r["amount"])
+        return {**r, "billing": await asyncio.to_thread(b.view, u), "ledger": await asyncio.to_thread(b.ledger, u["id"])}
+
     @app.post("/api/billing/notify", include_in_schema=False)
     async def billing_notify(body: BillingCheck) -> dict:
         """결제 서버가 "이 주문이 끝났다"고 알린다. 이 말을 믿지 않고 결제 서버에 직접 물어 본 뒤에만 지급한다(누가 불러도 같다)."""
@@ -490,7 +501,23 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             u["has_key"] = advisor.has_key(None if u["id"] == primary else f"u{u['id']}")
             if billing is not None and u["role"] != "admin":
                 u["billing"] = billing.peek(u["id"])
-        return {"users": users, "resets": accounts.resets(), "billing": billing is not None}
+        names = {u["id"]: (u["name"], u["username"]) for u in users}
+        refunds = [r | {"name": names.get(r["user_id"], ("?", "?"))[0], "username": names.get(r["user_id"], ("?", "?"))[1]}
+                   for r in billing.refunds()] if billing is not None else []
+        return {"users": users, "resets": accounts.resets(), "billing": billing is not None, "refunds": refunds}
+
+    @app.post("/api/admin/refunds/{req_no}/{action}")
+    async def admin_refund(req_no: str, action: str, request: Request) -> dict:
+        if billing is None:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        if action not in ("done", "reject"):
+            raise HTTPException(422, f"할 수 없는 처리: {action}")
+        try:
+            await asyncio.to_thread(billing.decide_refund, req_no, action == "done")
+        except BillingError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("admin: refund %s %s by %s", req_no, action, (me(request) or {}).get("id"))
+        return await asyncio.to_thread(admin_view)
 
     @app.post("/api/admin/users/{uid}/billing")
     async def admin_user_billing(uid: int, body: BillingAdjust, request: Request) -> dict:

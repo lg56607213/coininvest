@@ -7,6 +7,9 @@
   이 서버는 주문을 만들고(주문번호 CW…/CC…) 요청에 서명한다(Ed25519, 개인키는 이 서버에만). 지급은 "StoryAI 에 직접 물어 PAID·금액이 맞을 때"만 한다
   — 누가 `/api/billing/notify` 를 불러도 확인 없이는 아무것도 주지 않는다.
 - 금액은 모두 부가세 포함 결제 금액(원)이고 StoryAI 의 `CoinProduct` 와 같아야 한다.
+- 환불(2026-12-17 지시): 결제해서 충전한 예치금 중 쓰지 않은 금액만 환불 요청할 수 있다(이용권·관리자가 넣어 준 금액은 제외).
+  요청하면 그 금액을 충전금에서 묶어 두고(빼 두고) 결제 서버를 통해 담당자 메일로 보낸다. 담당자가 결제를 취소한 뒤 관리자 페이지에서
+  [환불 완료]를 누르고, 거절하면 묶어 둔 금액을 돌려준다.
 """
 from __future__ import annotations
 
@@ -81,6 +84,18 @@ class StoryPay:
             raise BillingError(data.get("message") or "지금은 결제를 열 수 없습니다. 잠시 뒤 다시 시도해 주세요")
         return data
 
+    def refund_request(self, req_no: str, login: str, amount: int, detail: str) -> None:
+        """충전금 환불 요청을 결제 서버에 보낸다 → 담당자 메일. 실패하면 BillingError."""
+        ts = int(time.time())
+        body = {"reqNo": req_no, "login": login, "amount": amount, "ts": ts, "detail": detail,
+                "signature": self.sign(req_no, login, "refund", amount, ts)}
+        try:
+            r = httpx.post(f"{self.c.pay_base_url}/api/coin/refund-request", json=body, timeout=self.c.pay_timeout_sec)
+        except httpx.HTTPError:
+            r = None
+        if r is None or r.status_code != 200:
+            raise BillingError(f"환불 요청을 보내지 못했습니다. 잠시 뒤 다시 시도하거나 {self.c.refund_mail} 로 아이디와 함께 알려 주세요")
+
     def status(self, order_no: str) -> dict:
         try:
             r = httpx.get(f"{self.c.pay_base_url}/api/coin/pay/status", params={"orderNo": order_no}, timeout=self.c.pay_timeout_sec)
@@ -106,6 +121,9 @@ class Billing:
               id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, ts INTEGER NOT NULL, kind TEXT NOT NULL,
               won INTEGER NOT NULL DEFAULT 0, days REAL NOT NULL DEFAULT 0, ref TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS billing_ledger_user ON billing_ledger(user_id, id);
+            CREATE TABLE IF NOT EXISTS billing_refunds (
+              req_no TEXT PRIMARY KEY, user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
+              status TEXT NOT NULL DEFAULT 'REQUESTED', created_ms INTEGER NOT NULL, done_ms INTEGER, detail TEXT NOT NULL DEFAULT '');
         """)
         self.db.commit()
         self._until: dict[int, int] = {}                   # 요청마다 보는 값이라 기억해 둔다(바뀌면 지운다)
@@ -139,6 +157,8 @@ class Billing:
         a = {"until_ms": None, "credit_won": 0} if admin else self.account(user["id"])
         return {"admin": admin, "active": admin or a["until_ms"] > self._clock(), "until_ms": a["until_ms"], "credit_won": a["credit_won"],
                 "trial_days": self.c.trial_days, "prices": dict(self.c.ai_price_won), "methods": list(self.c.pay_methods),
+                "refundable_won": 0 if admin else self.refundable(user["id"]), "refund_open": None if admin else self.open_refund(user["id"]),
+                "refund_mail": self.c.refund_mail, "refund_days": self.c.refund_business_days,
                 "products": [{"code": k, "label": p["label"], "won": p["won"], "kind": "pass" if p["days"] else "credit"}
                              for k, p in self.products.items()]}
 
@@ -232,6 +252,82 @@ class Billing:
     def refund(self, user_id: int, won: int, ref: str) -> None:
         with self._lock:
             self._add(user_id, "back", won=won, ref=ref)
+            self.db.commit()
+
+    # ---- 충전금 환불 ----------------------------------------------------------------------
+    def _paid_credit(self, user_id: int) -> list[tuple]:
+        rows = self.db.execute("SELECT order_no, amount, paid_ms, product FROM billing_orders WHERE user_id = ? AND status = 'PAID' ORDER BY paid_ms",
+                               (user_id,)).fetchall()
+        return [r for r in rows if self.products.get(r[3], {}).get("credit")]
+
+    def refundable(self, user_id: int) -> int:
+        """환불할 수 있는 금액 = 지금 충전금과 (결제로 충전한 금액 − 이미 환불 요청한 금액) 중 작은 쪽."""
+        bal = self.account(user_id)["credit_won"]
+        with self._lock:
+            paid = sum(r[1] for r in self._paid_credit(user_id))
+            asked = self.db.execute("SELECT COALESCE(SUM(amount), 0) FROM billing_refunds WHERE user_id = ? AND status IN ('REQUESTED', 'DONE')",
+                                    (user_id,)).fetchone()[0]
+        return max(0, min(bal, paid - asked))
+
+    def open_refund(self, user_id: int) -> dict | None:
+        with self._lock:
+            r = self.db.execute("SELECT req_no, amount, created_ms FROM billing_refunds WHERE user_id = ? AND status = 'REQUESTED'",
+                                (user_id,)).fetchone()
+        return {"req_no": r[0], "amount": r[1], "created_ms": r[2]} if r else None
+
+    def request_refund(self, user: dict, name: str = "") -> dict:
+        """쓰지 않은 유료 충전금 전부를 환불 요청한다. 금액은 바로 충전금에서 빼 두고, 보내지 못하면 되돌린다."""
+        if user.get("role") == "admin":
+            raise BillingError("관리자 계정은 환불할 충전금이 없습니다")
+        if self.pay is None:
+            raise BillingError("결제가 설정되지 않았습니다")
+        uid = user["id"]
+        if self.open_refund(uid):
+            raise BillingError("처리 중인 환불 요청이 있습니다. 끝난 뒤 다시 요청해 주세요")
+        amount = self.refundable(uid)
+        if amount <= 0:
+            raise BillingError("환불할 수 있는 충전금이 없습니다(결제로 충전한 금액 중 쓰지 않은 금액만 환불됩니다)")
+        now, req_no = self._clock(), f"CR{uid}-{secrets.token_hex(8)}"
+        with self._lock:
+            orders = self._paid_credit(uid)
+        kst = lambda ms: time.strftime("%Y-%m-%d %H:%M", time.gmtime(ms / 1000 + 9 * 3600))
+        detail = (f"회원 이름: {name or '-'} (회원 번호 {uid})\n요청 시각: {kst(now)} (KST)\n"
+                  "결제로 충전한 내역(취소할 결제를 여기서 고르세요):\n"
+                  + "\n".join(f"  - {o[0]} · {o[1]:,}원 · {kst(o[2])}" for o in orders))
+        with self._lock:
+            cur = self.db.execute("UPDATE billing_accounts SET credit_won = credit_won - ? WHERE user_id = ? AND credit_won >= ?", (amount, uid, amount))
+            if cur.rowcount != 1:
+                self.db.rollback()
+                raise BillingError("충전금이 바뀌었습니다. 새로 고친 뒤 다시 요청해 주세요")
+            self.db.execute("INSERT INTO billing_ledger (user_id, ts, kind, won, ref) VALUES (?,?,?,?,?)", (uid, now, "refund", -amount, f"환불 요청 ({req_no})"))
+            self.db.execute("INSERT INTO billing_refunds (req_no, user_id, amount, created_ms, detail) VALUES (?,?,?,?,?)", (req_no, uid, amount, now, detail))
+            self.db.commit()
+        try:
+            self.pay.refund_request(req_no, user["username"], amount, detail)
+        except BillingError:
+            with self._lock:
+                self.db.execute("UPDATE billing_refunds SET status = 'FAILED', done_ms = ? WHERE req_no = ?", (self._clock(), req_no))
+                self._add(uid, "back", won=amount, ref="환불 요청을 보내지 못해 되돌림")
+                self.db.commit()
+            raise
+        return {"req_no": req_no, "amount": amount}
+
+    def refunds(self, limit: int = 50) -> list[dict]:
+        """관리자 표: 처리 중인 것 먼저, 그다음 최근 것."""
+        with self._lock:
+            rows = self.db.execute("SELECT req_no, user_id, amount, status, created_ms, done_ms, detail FROM billing_refunds "
+                                   "WHERE status != 'FAILED' ORDER BY status != 'REQUESTED', created_ms DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(zip(("req_no", "user_id", "amount", "status", "created_ms", "done_ms", "detail"), r)) for r in rows]
+
+    def decide_refund(self, req_no: str, done: bool) -> None:
+        """done: 결제를 취소(환불)했다. 거절: 묶어 둔 충전금을 회원에게 돌려준다."""
+        with self._lock:
+            r = self.db.execute("SELECT user_id, amount FROM billing_refunds WHERE req_no = ? AND status = 'REQUESTED'", (req_no,)).fetchone()
+            if r is None:
+                raise BillingError("처리할 환불 요청이 없습니다")
+            self.db.execute("UPDATE billing_refunds SET status = ?, done_ms = ? WHERE req_no = ?", ("DONE" if done else "REJECTED", self._clock(), req_no))
+            if not done:
+                self._add(r[0], "back", won=r[1], ref=f"환불 요청 거절로 되돌림 ({req_no})")
             self.db.commit()
 
     def adjust(self, user_id: int, days: float = 0, won: int = 0) -> dict:

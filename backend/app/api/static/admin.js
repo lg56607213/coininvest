@@ -23,8 +23,19 @@ function userRow(u) {
     <span class="tag ${esc(u.status)}">${esc(u.status_name)}</span><div class="acts">${acts}${billing && u.role !== "admin" ? `<button data-bill="${u.id}" data-name="${esc(u.name)}">기간·충전금</button>` : ""}</div></div>`;
 }
 
+const RSTATE = { REQUESTED: "처리 대기", DONE: "환불 완료", REJECTED: "거절(충전금 되돌림)" };
 function render(d) {
   billing = !!d.billing;
+  const rf = d.refunds || [];
+  $("admRefundBox").hidden = !billing;
+  $("admRefundN").textContent = `${rf.filter((r) => r.status === "REQUESTED").length}건 대기`;
+  $("admRefunds").innerHTML = rf.map((r) => `<div class="urow"><div class="who"><b>${esc(r.name)}</b> <span class="dim">${esc(r.username)}</span>
+      <b style="margin-left:8px">${r.amount.toLocaleString("ko-KR")}원</b>
+      <div class="meta">요청 ${kstFull(r.created_ms)} · ${esc(r.req_no)}${r.done_ms ? ` · 처리 ${kstFull(r.done_ms)}` : ""}</div>
+      <div class="meta" style="white-space:pre-wrap">${esc(r.detail)}</div></div>
+    <span class="tag ${r.status === "REQUESTED" ? "pending" : r.status === "DONE" ? "active" : "rejected"}">${RSTATE[r.status] || esc(r.status)}</span>
+    <div class="acts">${r.status === "REQUESTED" ? `<button data-refund="${esc(r.req_no)}" data-act="done">환불 완료</button><button data-refund="${esc(r.req_no)}" data-act="reject">거절</button>` : ""}</div></div>`).join("")
+    || '<div class="empty">환불 요청이 없습니다</div>';
   $("admUserN").textContent = `${d.users.length}명`;
   $("admUsers").innerHTML = d.users.map(userRow).join("");
   $("admResetN").textContent = `${d.resets.length}건`;
@@ -49,6 +60,14 @@ document.addEventListener("click", async (e) => {
     if (!Number.isFinite(+days) || !Number.isInteger(+won)) { $("admMsg").textContent = "숫자로 적어 주세요"; return; }
     if (!+days && !+won) return;
     try { render(await api(`/api/admin/users/${g.dataset.bill}/billing`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ days: +days, won: +won }) })); $("admMsg").textContent = ""; }
+    catch (err) { $("admMsg").textContent = err.message; }
+    return;
+  }
+  const f = e.target.closest("button[data-refund]");
+  if (f) {
+    const msg = f.dataset.act === "done" ? "결제 서버 관리자 화면에서 결제를 취소(환불)했나요? 완료로 표시합니다." : "환불하지 않고 묶어 둔 충전금을 회원에게 돌려줄까요?";
+    if (!confirm(msg)) return;
+    try { render(await api(`/api/admin/refunds/${encodeURIComponent(f.dataset.refund)}/${f.dataset.act}`, { method: "POST" })); $("admMsg").textContent = ""; }
     catch (err) { $("admMsg").textContent = err.message; }
     return;
   }

@@ -30,6 +30,11 @@ class FakePay:
         self.orders[order_no] = {"product": product, "amount": amount}
         return {"action": "https://pay.example/pay/link", "fields": {"ORDERNO": order_no}, "orderNo": order_no, "popup": {"w": 500, "h": 600}}
 
+    def refund_request(self, req_no, login, amount, detail):
+        if getattr(self, "mail_down", False):
+            raise BillingError("환불 요청을 보내지 못했습니다")
+        self.refunds = getattr(self, "refunds", []) + [(req_no, login, amount, detail)]
+
     def status(self, order_no):
         o = self.orders.get(order_no)
         if o is None:
@@ -217,3 +222,50 @@ def test_storypay_signature_matches_public_key(cfg, tmp_path):
     pub = load_der_public_key(base64.b64decode(sp.public_key()))
     pub.verify(base64.b64decode(sig), b"CW1-abcdef0123456789|tester1|pass7|9900|1800000000")       # 틀리면 예외
     assert StoryPay(cfg.live.server.billing, tmp_path / "k.pem").public_key() == sp.public_key()   # 키는 한 번 만들어 계속 쓴다
+
+
+def test_refund_only_unused_paid_credit_goes_to_mail(cfg, tmp_path):
+    price = cfg.live.server.billing.ai_price_won
+    admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path, [FakeStream(["답"])])
+    admin.post("/api/advisor/key", json={"key": KEY})
+    uid = user.get("/api/me").json()["user"]["id"]
+    v = user.get("/api/billing").json()["billing"]
+    assert v["refundable_won"] == 0 and v["refund_mail"] == "jdgp@jdgp.co.kr" and v["refund_days"] == 1
+    assert user.post("/api/billing/refund").status_code == 422                     # 충전한 것이 없다
+
+    bill.adjust(uid, won=3000)                                                      # 관리자가 넣어 준 금액은 환불 대상이 아니다
+    assert user.get("/api/billing").json()["billing"]["refundable_won"] == 0
+    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "CARD"}).json()["orderNo"]
+    pay.paid.add(no)
+    user.post("/api/billing/check", json={"orderNo": no})
+    no2 = user.post("/api/billing/order", json={"product": "pass7", "method": "CARD"}).json()["orderNo"]
+    pay.paid.add(no2)
+    user.post("/api/billing/check", json={"orderNo": no2})                         # 이용권은 환불 대상이 아니다
+    assert user.get("/api/billing").json()["billing"]["refundable_won"] == 5000
+    assert "event: done" in user.post(f"/api/advisor/{SYM}/ask", json={"question": "어때?"}).text     # 300원 사용 → 7,700원 남음
+    assert user.get("/api/billing").json()["billing"]["refundable_won"] == 5000     # 쓴 만큼은 넣어 준 금액에서 빠진 것으로 본다
+
+    pay.mail_down = True                                                            # 메일을 보내지 못하면 되돌린다
+    r = user.post("/api/billing/refund")
+    assert r.status_code == 422
+    assert bill.balance(uid) == 8000 - price["ask"] and user.get("/api/billing").json()["billing"]["refund_open"] is None
+    pay.mail_down = False
+    d = user.post("/api/billing/refund").json()
+    assert d["amount"] == 5000 and d["req_no"].startswith("CR") and bill.balance(uid) == 3000 - price["ask"]
+    req, login, amount, detail = pay.refunds[-1]
+    assert (login, amount) == (NEW["username"], 5000) and no in detail and no2 not in detail
+    v = d["billing"]
+    assert v["refund_open"]["amount"] == 5000 and v["refundable_won"] == 0
+    assert user.post("/api/billing/refund").status_code == 422                     # 처리 중에는 또 못 한다
+
+    a = admin.get("/api/admin/users").json()
+    assert a["refunds"][0]["status"] == "REQUESTED" and a["refunds"][0]["username"] == NEW["username"]
+    assert user.post(f"/api/admin/refunds/{req}/done").status_code in (403, 404)
+    a = admin.post(f"/api/admin/refunds/{req}/reject").json()                       # 거절하면 돌려준다
+    assert a["refunds"][0]["status"] == "REJECTED" and bill.balance(uid) == 8000 - price["ask"]
+    assert admin.post(f"/api/admin/refunds/{req}/done").status_code == 422          # 이미 처리됨
+    req2 = user.post("/api/billing/refund").json()["req_no"]
+    admin.post(f"/api/admin/refunds/{req2}/done")
+    v = user.get("/api/billing").json()["billing"]
+    assert v["refund_open"] is None and v["refundable_won"] == 0 and bill.balance(uid) == 3000 - price["ask"]
+    assert "1영업일" in TestClient(user.app).get("/refund").text and "jdgp@jdgp.co.kr" in TestClient(user.app).get("/refund").text

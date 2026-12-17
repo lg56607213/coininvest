@@ -121,6 +121,8 @@ class BillingCfg(BaseModel):
     key_file: str
     admin_max_days: int = Field(ge=1)
     admin_max_won: int = Field(ge=1)
+    refund_mail: str = "jdgp@jdgp.co.kr"   # 충전금 환불 요청을 받는 담당자 메일(실제 발송은 결제 서버의 storyai.coin.refund-mail)
+    refund_business_days: int = 1         # 회원에게 안내하는 환불 소요 기간(영업일)
 
 
 class CompanyCfg(BaseModel):

@@ -126,6 +126,8 @@ live:
       key_file: "billing_ed25519.pem"   # 결제 요청 서명 키. events_db 폴더에 처음 켤 때 스스로 만든다(저장소에 올리지 않음)
       admin_max_days: 366       # 관리자가 한 번에 더하거나 뺄 수 있는 날수·충전금
       admin_max_won: 1000000
+      refund_mail: jdgp@jdgp.co.kr     # 충전금 환불 요청이 가는 곳(2026-12-17 지시). 실제 발송은 결제 서버(StoryAI)가 한다
+      refund_business_days: 1          # "환불은 1영업일 소요" 안내
     company:                    # 약관·화면 아래 사업자 정보(전자상거래법 표시)
       service: "코인레이더(Coin Radar)"
       name: "주식회사 제이디엔드"

@@ -55,7 +55,7 @@ function opinion(w) {
     m ? `<button data-adv="${s}">논의 이어가기</button>` : ""}</span>`;
   let body;
   if (!OP.loaded) body = '<span class="dim">불러오는 중…</span>';
-  else if (!OP.ready) body = '<span class="dim">Anthropic API 키를 등록하면 알림이 울릴 때와 추적을 등록할 때 의견이 여기에 붙습니다. [논의]를 눌러 등록하세요.</span>';
+  else if (!OP.ready) body = '<span class="dim">AI 충전금이 있으면 [의견 받기]로 의견을 받을 수 있습니다(1회 300원 부과). 충전은 계정 메뉴의 [이용권·충전]에서 합니다.</span>';
   else if (m) body = `<div class="wopText">${esc(m.text)}</div>${m.note ? `<div class="wopNote">${esc(m.note)}</div>` : ""}`;
   else body = '<span class="dim">아직 의견이 없습니다. 알림이 울리면 자동으로 붙고, [의견 받기]로 바로 받을 수도 있습니다.</span>';
   return `<div class="wsec wop"><div class="wopHead"><h5>에이전트 의견</h5>${
@@ -72,7 +72,7 @@ function autoBar() {
   const h = `<div class="advAuto"><b>에이전트 자동 의견</b>
     <span class="seg">${SCOPES.map(([k, n]) => `<button data-auto="${k}" class="${k === cur ? "on" : ""}" aria-pressed="${k === cur}">${n}</button>`).join("")}</span>
     <span class="dim">${OP.ready ? `최근 24시간 ${a.used_24h}/${a.daily_max}건 · 같은 종목은 ${a.cooldown_min}분 간격 · 부를 때마다 사용료가 붙습니다${a.push ? " · 휴대폰 알림으로도 옵니다" : ""}`
-      : "API 키가 없어 아직 작동하지 않습니다 — 추적 카드의 [논의]에서 등록하세요"}</span></div>`;
+      : "AI 충전금이 없어 아직 작동하지 않습니다 — 계정 메뉴의 [이용권·충전]에서 충전하세요"}</span></div>`;
   if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
 }
 

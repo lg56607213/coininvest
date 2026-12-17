@@ -177,6 +177,9 @@ class AdvisorService:
     def _key(self, owner: str | None = None) -> tuple[str | None, str]:
         mine = owner is None                              # 지금 회원 자신의 키를 찾는 중(남의 등록 여부를 보는 것이 아님)
         owner = owner or key_owner()
+        if mine and owner and self.meter is not None:     # 2026-12-17 지시: 회원은 키 없이 서버 키로, 충전금이 있을 때만(부를 때마다 차감)
+            k = self._key_default()[0] if self.meter.can_pay() else None
+            return (k, "credit") if k else (None, "")
         if not owner:                                     # 환경변수 키는 기본 주인에게만 적용한다(다른 회원이 같이 쓰지 않게)
             k = (self._env.get("ANTHROPIC_API_KEY") or "").strip()
             if k:
@@ -187,10 +190,11 @@ class AdvisorService:
             k = ""
         if k:
             return k, "file"
-        if mine and owner and self.meter is not None and self.meter.can_pay():      # 자기 키 없음 + 충전금 있음 → 서버 키(부를 때마다 차감)
-            k = self._key_default()[0]
-            return (k, "credit") if k else (None, "")
         return None, ""
+
+    def member_pays(self) -> bool:
+        """지금 회원이 충전금으로 쓰는 회원인가(키 등록 없음). 대표 관리자·회원제 이전은 False."""
+        return self.meter is not None and bool(key_owner())
 
     def credit_mode(self) -> bool:
         """지금 회원이 충전금으로 부르는 중인가."""
@@ -223,6 +227,8 @@ class AdvisorService:
 
     def set_key(self, key: str) -> None:
         key = key.strip()
+        if self.member_pays():
+            raise ValueError("API 키를 등록할 필요가 없습니다. AI 기능은 충전금으로 바로 쓸 수 있습니다")
         if not re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,300}", key):
             raise ValueError("Anthropic API 키 형식이 아닙니다 (sk-ant- 로 시작)")
         path = self._path(key_owner())
@@ -241,9 +247,10 @@ class AdvisorService:
         return {"enabled": self.c.enabled, "ready": bool(self.c.enabled and k), "key_source": src or None,
                 "key_hint": f"…{k[-4:]}" if k and not credit else None, "model": self.c.model, "credit": credit,
                 "quick": [q.model_dump() for q in self.c.quick], "max_question_chars": self.c.max_question_chars,
-                "auto": self.auto_status(),
-                "notice": "이 종목의 관측 수치와 내 추적 설정·메모·질문이 Anthropic API로 전송되고, 질문마다 사용료가 붙습니다. "
-                          "답은 관측값에 대한 의견이며 예측·매매 권유가 아닙니다." + (self.meter.note() if credit else "")}
+                "auto": self.auto_status(), "key_form": not self.member_pays(), "pay": self.meter.info() if self.member_pays() else None,
+                "notice": ("이 종목의 관측 수치와 내 추적 설정·메모·질문이 AI(Anthropic)로 전송됩니다. " if self.member_pays() else
+                           "이 종목의 관측 수치와 내 추적 설정·메모·질문이 Anthropic API로 전송되고, 질문마다 사용료가 붙습니다. ")
+                          + "답은 관측값에 대한 의견이며 예측·매매 권유가 아닙니다." + (self.meter.note() if self.member_pays() else "")}
 
     # ---- 자동 의견 설정·사용량 ---------------------------------------------------------
     def auto_settings(self) -> dict:
@@ -297,8 +304,8 @@ class AdvisorService:
         k, _ = self._key()
         if not self.c.enabled:
             raise AdvisorError("논의 기능이 설정에서 꺼져 있습니다")
-        if not k and self.meter is not None and key_owner():
-            raise AdvisorError("AI 충전금이 없습니다. 내 계정의 [이용권·충전]에서 충전하거나, [API 키 등록]에서 자신의 키를 등록하세요")
+        if not k and self.member_pays():
+            raise AdvisorError("AI 충전금이 모자랍니다. [이용권·충전]에서 충전한 뒤 이용해 주세요")
         if not k:
             raise AdvisorError("Anthropic API 키가 없습니다. 논의 창의 [API 키 등록]에서 먼저 등록하세요")
         with self._lock:

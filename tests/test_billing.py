@@ -69,7 +69,7 @@ def test_trial_then_blocked_until_pass_is_paid(cfg, tmp_path):
     v = user.get("/api/billing").json()
     assert v["billing"]["active"] and v["billing"]["until_ms"] == clock.t + b.trial_days * DAY_MS and v["billing"]["credit_won"] == 0
     assert v["ledger"][0]["kind"] == "trial" and user.get("/api/watch").status_code == 200
-    assert user.get("/api/me").json()["billing"]["active"] is True
+    assert user.get("/api/me").json()["billing"]["active"] is True and user.get("/api/me").json()["billing"]["plan"] == "trial"
 
     clock.t += int(b.trial_days * DAY_MS) + 1                       # 무료 기간이 끝났다
     assert user.get("/api/watch").status_code == 402
@@ -98,7 +98,7 @@ def test_trial_then_blocked_until_pass_is_paid(cfg, tmp_path):
     assert anon.post("/api/billing/notify", json={"orderNo": no}).json() == {"ok": True}
     v = user.get("/api/billing").json()["billing"]
     assert v["active"] and v["until_ms"] == clock.t + b.pass_days * DAY_MS          # 끝난 뒤에 샀으니 지금부터 7일
-    assert user.get("/api/watch").status_code == 200
+    assert user.get("/api/watch").status_code == 200 and user.get("/api/me").json()["billing"]["plan"] == "pass"
     # 같은 주문은 몇 번을 알려도 한 번만
     anon.post("/api/billing/notify", json={"orderNo": no})
     assert user.post("/api/billing/check", json={"orderNo": no}).json() == {"state": "paid"}
@@ -141,6 +141,7 @@ def test_ai_calls_take_credit_and_failures_give_it_back(cfg, tmp_path):
     assert st["ready"] is False and st["key_hint"] is None                                  # 충전금도 자기 키도 없으면 못 쓴다
     r = user.post(f"/api/advisor/{SYM}/ask", json={"question": "어때?"})
     assert "event: error" in r.text and "충전" in r.text and fc.calls == []
+    assert user.get("/api/advisor").json()["pay"]["credit_won"] == 0
 
     bill.adjust(uid, won=price["ask"] * 2)
     st = user.get("/api/advisor").json()
@@ -152,11 +153,17 @@ def test_ai_calls_take_credit_and_failures_give_it_back(cfg, tmp_path):
     kinds = [x["kind"] for x in user.get("/api/billing").json()["ledger"]]
     assert kinds.count("use") == 2 and kinds.count("back") == 1
 
-    # 자기 키를 등록한 회원은 충전금이 빠지지 않는다
-    assert user.post("/api/advisor/key", json={"key": KEY[:-1] + "b"}).json()["ready"] is True
-    assert user.get("/api/advisor").json()["credit"] is False
+    # 회원은 키를 등록하지 않는다(2026-12-17 지시: 키 없이 충전금으로)
+    r = user.post("/api/advisor/key", json={"key": KEY[:-1] + "b"})
+    assert r.status_code == 422 and "필요가 없습니다" in r.json()["detail"]
+    st = user.get("/api/advisor").json()
+    assert st["key_form"] is False and st["pay"]["credit_won"] == bill.balance(uid) and st["pay"]["prices"]["advice"] == price["advice"]
+    assert "부과" in st["notice"]
+    a = user.get("/api/advice").json()["status"]
+    assert a["pay"]["prices"]["advice"] == 1000 and a["key_form"] is False
     # 관리자(대표)는 충전금과 상관없다
-    assert admin.get("/api/advisor").json()["credit"] is False
+    st = admin.get("/api/advisor").json()
+    assert st["credit"] is False and st["key_form"] is True and st["pay"] is None
 
 
 def test_advisor_charge_rules(cfg, tmp_path):

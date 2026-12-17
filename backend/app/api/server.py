@@ -741,8 +741,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         def gen():                                     # 동기 생성기: 문맥 조립·모델 호출이 실시간 루프를 막지 않게 스레드에서 돈다
             sse = lambda ev, d: f"event: {ev}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n"
             if not advisor.status()["ready"]:
-                yield sse("error", {"message": "AI 충전금이 없습니다. 내 계정의 [이용권·충전]에서 충전하거나, [API 키 등록]에서 자신의 키를 등록하세요"
-                                    if advisor.meter is not None and actor.uid() else "Anthropic API 키가 없습니다. 논의 창의 [API 키 등록]에서 먼저 등록하세요"})
+                yield sse("error", {"message": "AI 충전금이 모자랍니다. [이용권·충전]에서 충전한 뒤 이용해 주세요"
+                                    if advisor.member_pays() else "Anthropic API 키가 없습니다. 논의 창의 [API 키 등록]에서 먼저 등록하세요"})
                 return
             for ev, d in advisor.ask(sym, body.question, _advisor_context(sym)):
                 yield sse(ev, d)

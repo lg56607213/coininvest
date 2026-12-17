@@ -436,12 +436,12 @@ class AdviceService:
     def status(self, now: int | None = None) -> dict:
         st = self.advisor.status()
         return {"enabled": self.c.enabled and st["enabled"], "ready": bool(self.c.enabled and st["ready"]), "model": self.c.model,
-                "key_hint": st["key_hint"], "auto_refresh": self.c.auto_refresh, "auto_cooldown_min": self.c.auto_cooldown_min,
+                "key_hint": st["key_hint"], "key_form": st["key_form"], "pay": st["pay"], "auto_refresh": self.c.auto_refresh, "auto_cooldown_min": self.c.auto_cooldown_min,
                 "auto_daily_max": self.c.auto_daily_max, "auto_used_24h": self.book.used((now or now_ms()) - DAY_MS)[0],
                 "note_chars": self.c.note_chars,
                 "notice": "점수·확률·손절가·익절가는 AI가 관측 자료로 추정한 참고 의견입니다. 과거 실측으로 검증된 값이 아니며, 이 화면은 주문을 하지 않습니다. "
-                          "이 종목의 관측 수치와 입력한 포지션·메모가 Anthropic API로 전송되고, 받을 때마다 사용료가 붙습니다."
-                          + (self.advisor.meter.note() if st.get("credit") else "")}
+                          + ("이 종목의 관측 수치와 입력한 포지션·메모가 AI(Anthropic)로 전송됩니다." if st["pay"] else
+                             "이 종목의 관측 수치와 입력한 포지션·메모가 Anthropic API로 전송되고, 받을 때마다 사용료가 붙습니다.")}
 
     def pending(self) -> list[int]:
         with self._plock:
@@ -451,7 +451,8 @@ class AdviceService:
         """대기열에 넣는다. kind: new(등록) | manual(다시 분석) | auto(감시가 부름). 넣지 않았으면 이유를 돌려준다."""
         now = now or now_ms()
         if not self.status(now)["ready"]:
-            return {"queued": False, "reason": "Anthropic API 키가 없거나 기능이 꺼져 있습니다. [API 키 등록]에서 먼저 등록하세요"}
+            return {"queued": False, "reason": "AI 충전금이 모자랍니다. [이용권·충전]에서 충전한 뒤 이용해 주세요" if self.advisor.member_pays()
+                    else "Anthropic API 키가 없거나 기능이 꺼져 있습니다. [API 키 등록]에서 먼저 등록하세요"}
         if kind == "auto":
             if self.advisor.credit_mode():
                 return {"queued": False, "reason": "자동 재분석은 충전금으로 받지 않습니다(직접 누른 것만 차감합니다)"}

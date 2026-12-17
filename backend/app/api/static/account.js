@@ -11,6 +11,13 @@ export async function init() {
   $("acctWho").textContent = `${u.name} (${u.username})${u.role === "admin" ? " · 관리자" : ""}`;
   $("acctAdmin").hidden = u.role !== "admin";
   const b = me.billing;
+  if (b && !b.admin) {                                   // 머리줄 오른쪽: 체험판/구독 중 · 남은 기간 · 충전금
+    const left = b.until_ms - Date.now(), dd = Math.floor(left / 864e5), hh = Math.floor(left % 864e5 / 36e5);
+    const rest = left <= 0 ? "" : dd > 0 ? ` ${dd}일 남음` : ` ${hh}시간 남음`;
+    const [cls, name] = left <= 0 ? ["end", "이용 기간 끝남"] : b.plan === "pass" ? ["pass", "구독 중"] : ["trial", "체험판"];
+    $("plan").innerHTML = `<b class="${cls}">${name}${rest}</b><span class="won">· 충전금 <b>${b.credit_won.toLocaleString("ko-KR")}원</b></span>`;
+    $("plan").hidden = false;
+  }
   if (b && !b.admin) {                                   // 이용 기한·AI 충전금
     $("acctBill").hidden = false;
     const left = b.until_ms - Date.now(), d = Math.floor(left / 864e5), h = Math.floor(left % 864e5 / 36e5);

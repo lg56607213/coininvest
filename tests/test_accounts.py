@@ -107,6 +107,8 @@ def test_find_id_and_password_reset_needs_approval(cfg, tmp_path):
 
 
 def test_each_member_has_own_ai_key(cfg, tmp_path):
+    """이용권·충전 기능이 꺼진 서버의 옛 방식(회원마다 자기 키). 켜진 서버는 test_billing 에서 본다(회원은 키 없이 충전금으로)."""
+    cfg.live.server.billing.enabled = False
     app, svc = _app(cfg, tmp_path)
     admin, user = TestClient(app), TestClient(app)
     user.post("/signup", data=NEW)

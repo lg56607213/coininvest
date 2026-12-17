@@ -155,12 +155,19 @@ class Billing:
     def view(self, user: dict) -> dict:
         admin = user.get("role") == "admin"
         a = {"until_ms": None, "credit_won": 0} if admin else self.account(user["id"])
-        return {"admin": admin, "active": admin or a["until_ms"] > self._clock(), "until_ms": a["until_ms"], "credit_won": a["credit_won"],
+        plan = "admin" if admin else ("pass" if self._has_pass(user["id"]) else "trial")
+        return {"admin": admin, "plan": plan, "active": admin or a["until_ms"] > self._clock(), "until_ms": a["until_ms"], "credit_won": a["credit_won"],
                 "trial_days": self.c.trial_days, "prices": dict(self.c.ai_price_won), "methods": list(self.c.pay_methods),
                 "refundable_won": 0 if admin else self.refundable(user["id"]), "refund_open": None if admin else self.open_refund(user["id"]),
                 "refund_mail": self.c.refund_mail, "refund_days": self.c.refund_business_days,
                 "products": [{"code": k, "label": p["label"], "won": p["won"], "kind": "pass" if p["days"] else "credit"}
                              for k, p in self.products.items()]}
+
+    def _has_pass(self, user_id: int) -> bool:
+        """이용권을 산 적이 있는가(있으면 '구독 중', 없으면 무료 '체험판')."""
+        with self._lock:
+            return self.db.execute("SELECT 1 FROM billing_orders WHERE user_id = ? AND status = 'PAID' AND product = 'pass7' LIMIT 1",
+                                   (user_id,)).fetchone() is not None
 
     def peek(self, user_id: int) -> dict | None:
         """관리자 표용: 아직 한 번도 들어오지 않은 회원은 None(여기서 무료 기간을 시작시키지 않는다)."""
@@ -362,7 +369,13 @@ class Meter:
         if not u:
             return ""
         p = self.b.c.ai_price_won
-        return f" 충전금에서 AI투자조언 1회 {p['advice']:,}원, 논의·의견 1회 {p['ask']:,}원이 빠집니다(지금 충전금 {self.b.balance(u):,}원, 실패하면 돌려드립니다)."
+        return (f" 이용료는 충전금에서 부과됩니다: AI투자조언 1회 {p['advice']:,}원, 논의·의견 1회 {p['ask']:,}원"
+                f"(지금 충전금 {self.b.balance(u):,}원, 답을 받지 못하면 돌려드립니다).")
+
+    def info(self) -> dict:
+        """화면용: 지금 충전금과 1회 가격."""
+        u = actor.uid()
+        return {"credit_won": self.b.balance(u) if u else 0, "prices": dict(self.b.c.ai_price_won), "subscribe": "/subscribe"}
 
     def charge(self, kind: str) -> tuple[int, int, str]:
         u, won = actor.uid(), self.price(kind)

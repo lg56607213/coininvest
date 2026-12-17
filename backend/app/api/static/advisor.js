@@ -16,6 +16,7 @@ function build() {
     <form id="advKey" hidden><label for="advKeyIn">Anthropic API 키 등록</label>
       <div class="advRow"><input id="advKeyIn" type="password" placeholder="sk-ant-…" autocomplete="off"><button class="primary">등록</button></div>
       <p class="dim">키는 console.anthropic.com → API Keys 에서 만듭니다. 서버의 잠긴 파일에만 저장되고 화면에는 끝 4자리만 보입니다.</p></form>
+    <p class="advNote" id="advPay" hidden>충전금이 있어야 진행됩니다. <a class="btnlink" href="/subscribe">충전하기</a></p>
     <div id="advMsgs" aria-live="polite"></div>
     <div id="advQuick"></div>
     <form id="advForm"><textarea id="advIn" rows="2" placeholder="이 종목에 대한 생각이나 질문을 적으세요 (Enter 전송, Shift+Enter 줄바꿈)"></textarea>
@@ -36,7 +37,8 @@ function header() {
   const s = A.status; if (!s) return;
   q("#advTitle").textContent = `${base(A.sym)} 논의`;
   q("#advNote").textContent = !s.enabled ? "논의 기능이 설정에서 꺼져 있습니다." : s.notice + (s.key_hint ? ` (키 ${s.key_hint} · ${s.model})` : "");
-  q("#advKey").hidden = !s.enabled || s.ready;
+  q("#advKey").hidden = !s.enabled || s.ready || s.key_form === false;
+  q("#advPay").hidden = !s.pay || s.ready;
   q("#advQuick").innerHTML = s.quick.map((x, i) => `<button data-q="${i}">${esc(x.label)}</button>`).join("");
   for (const b of A.el.querySelectorAll("#advQuick button, #advSend")) b.disabled = !s.ready || A.busy;
   q("#advIn").disabled = !s.ready;

@@ -403,3 +403,9 @@ table.frames tr:last-child td { border-bottom: 0; }
 .alCond { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .alCond input[type=number] { width: 64px; margin-right: 4px; }
 .alCondInfo { flex: 1 1 100%; font-size: 12px; }
+.aPay { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.aPay .btnlink { margin-left: 4px; }
+.plan { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; color: var(--text); text-decoration: none; }
+.plan b { font-weight: 600; }
+.plan .trial { color: var(--warn); } .plan .pass { color: var(--up); } .plan .end { color: var(--down); }
+@media (max-width: 640px) { .plan .won { display: none; } }

@@ -18,12 +18,17 @@ const pctTxt = (v) => v == null ? "-" : `<span class="${v > 0 ? "up" : v < 0 ? "
 function form() {
   const st = A.data?.status, sym = $("aSym").dataset.sym, r = sym && S.rows.get(sym);
   $("aNotice").textContent = st ? st.notice + (st.key_hint ? ` (키 ${st.key_hint} · ${st.model})` : "") : "";
-  $("aKey").hidden = !st || !st.enabled || st.ready;
+  const pay = st?.pay, price = pay?.prices?.advice ?? 0, short = !!pay && pay.credit_won < price;
+  $("aPay").hidden = !pay;
+  if (pay) $("aPay").innerHTML = `AI투자조언은 <b>1회 ${price.toLocaleString("ko-KR")}원</b>이 충전금에서 부과됩니다. 지금 충전금 <b>${pay.credit_won.toLocaleString("ko-KR")}원</b>`
+    + (short ? ` — <b class="down">충전금이 있어야 진행됩니다.</b> <a class="btnlink" href="${pay.subscribe}">충전하기</a>` : "") + " (답을 받지 못하면 돌려 드립니다)";
+  $("aKey").hidden = !st || !st.enabled || st.ready || st.key_form === false;
   for (const b of document.querySelectorAll("#aSide button")) b.classList.toggle("on", b.dataset.side === A.side);
   for (const b of document.querySelectorAll("#aHeld button")) b.classList.toggle("on", A.held != null && (b.dataset.held === "1") === A.held);
   $("aNow").textContent = r ? `지금 가격 ${fmtPrice(r.price)} 넣기` : "지금 가격 넣기";
   $("aNow").disabled = !r;
-  $("aGo").disabled = !st?.ready;
+  $("aGo").disabled = !st?.ready || short;
+  $("aGo").textContent = pay ? `분석 받기 (${price.toLocaleString("ko-KR")}원)` : "분석 받기";
   $("aMsg").textContent = A.err || A.msg || (st && !st.enabled ? "AI투자조언이 설정에서 꺼져 있습니다." : "");
   $("aMsg").className = A.err ? "wopNote" : "dim";
   $("aMsg").hidden = !$("aMsg").textContent;
@@ -104,7 +109,7 @@ function cards() {
       <div class="acHead"><b class="asym">${esc(base(p.symbol))}</b><span class="pill ${p.side === "long" ? "ok" : "bad"}">${SIDE[p.side]}</span>
         <span class="dim">${p.held ? "보유 중" : "진입 전(검토)"}</span>
         <span class="mono">진입가 ${fmtPrice(p.entry_price)}</span><span class="mono" data-px="${p.id}"></span>
-        <span class="wbtn"><button data-act="refresh" ${p.pending || !A.data.status.ready ? "disabled" : ""}>다시 분석</button>
+        <span class="wbtn"><button data-act="refresh" ${p.pending || !A.data.status.ready ? "disabled" : ""}>다시 분석${A.data.status.pay ? ` (${A.data.status.pay.prices.advice.toLocaleString("ko-KR")}원)` : ""}</button>
           <button data-act="held">${p.held ? "진입 전으로" : "보유 중으로"}</button><button data-act="entry">진입가 수정</button>
           <button data-act="runs">${A.runs[p.id] ? "기록 접기" : "조언 기록"}</button><button data-act="chart">차트</button>
           <button data-act="talk">논의</button><button data-act="close">닫기</button></span></div>

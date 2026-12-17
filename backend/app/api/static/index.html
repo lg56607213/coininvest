@@ -28,6 +28,7 @@
   </nav>
   <div id="holdStrip"></div>
   <button id="conn" title="연결 상태 자세히"><i></i><span id="connText">연결 중…</span></button>
+  <a id="plan" class="plan" href="/subscribe" hidden title="이용권·충전"></a>
   <button id="acct" hidden title="내 계정"></button>
   <div id="acctPop" hidden>
     <p id="acctWho" style="margin:0 0 10px"></p>
@@ -41,7 +42,7 @@
     </form>
     <p class="dim" id="acctMsg" style="margin:8px 0 0"></p>
     <p class="dim" id="acctBillInfo" style="margin:10px 0 0" hidden></p>
-    <p class="dim" style="margin:10px 0 0">AI 사용료 키(Anthropic API 키)는 계정마다 따로 등록합니다. 코인 화면의 [논의]나 AI투자조언에서 등록하세요.</p>
+    <p class="dim" style="margin:10px 0 0">AI 기능(AI투자조언·논의)은 충전금으로 이용합니다. 위 [이용권·충전]에서 충전하세요.</p>
     <p class="dim" style="margin:10px 0 0"><a href="/terms">이용약관</a> · <a href="/privacy">개인정보처리방침</a> · <a href="/refund">환불정책</a></p>
   </div>
   <div id="connPop" hidden>
@@ -123,6 +124,7 @@
 
   <section class="view page" id="view-advice">
     <div class="pagehead"><h2>AI투자조언</h2></div>
+    <p class="aPay" id="aPay" hidden></p>
     <p class="dim" id="aNotice" style="margin:0"></p>
     <form id="aKey" class="card" hidden><label for="aKeyIn">Anthropic API 키 등록</label>
       <div class="aRow"><input id="aKeyIn" type="password" placeholder="sk-ant-…" autocomplete="off"><button class="primary">등록</button></div>

@@ -37,7 +37,7 @@ function opinion() {
   const m = o?.latest;
   let text;
   if (!o) text = '<span class="dim">불러오는 중…</span>';
-  else if (!o.ready && !m) text = '<span class="dim">Anthropic API 키를 등록하고 [분석 의견 받기]를 누르면 기법들을 종합한 분석 의견이 여기에 나옵니다. [이 코인 논의]를 눌러 등록하세요.</span>';
+  else if (!o.ready && !m) text = '<span class="dim">AI 충전금이 있으면 [분석 의견 받기]로 기법들을 종합한 분석 의견을 받을 수 있습니다(1회 300원 부과). 충전은 계정 메뉴의 [이용권·충전]에서 합니다.</span>';
   else if (m) text = `<div class="wopText">${esc(m.text)}</div>${m.note ? `<div class="wopNote">${esc(m.note)}</div>` : ""}`;
   else text = o.pending ? '<span class="dim">기법들을 종합해 의견을 쓰는 중…</span>' : '<span class="dim">아직 분석 의견이 없습니다. [분석 의견 받기]를 누르세요.</span>';
   const h = `<div class="card wop taop"><div class="wopHead"><h4>분석 의견 · ${base(T.sym)}</h4>${

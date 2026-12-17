@@ -65,6 +65,7 @@ async function send(text) {
   try {
     const r = await fetch(`/api/advisor/${sym}/ask`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: text }) });
     if (r.status === 401) { location.href = "/login"; return; }
+    if (r.status === 402) { location.href = "/subscribe"; return; }
     if (!r.ok) { const b = await r.json().catch(() => null); throw new Error(b?.detail?.[0]?.msg || b?.detail || `요청 실패 (${r.status})`); }
     const reader = r.body.getReader(), dec = new TextDecoder(); let buf = "", done = false;
     while (true) {

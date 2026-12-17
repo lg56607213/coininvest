@@ -31,7 +31,7 @@
   <button id="acct" hidden title="내 계정"></button>
   <div id="acctPop" hidden>
     <p id="acctWho" style="margin:0 0 10px"></p>
-    <div class="poprow"><a id="acctAdmin" class="btnlink" href="/admin" hidden>관리자 페이지</a><button id="acctPwBtn">비밀번호 바꾸기</button>
+    <div class="poprow"><a id="acctAdmin" class="btnlink" href="/admin" hidden>관리자 페이지</a><a id="acctBill" class="btnlink" href="/subscribe" hidden>이용권·충전</a><button id="acctPwBtn">비밀번호 바꾸기</button>
       <form method="post" action="/logout" style="margin:0"><button type="submit">로그아웃</button></form></div>
     <form id="acctPw" hidden>
       <input id="acctOld" type="password" autocomplete="current-password" placeholder="지금 비밀번호" required>
@@ -40,7 +40,9 @@
       <button type="submit">바꾸기</button>
     </form>
     <p class="dim" id="acctMsg" style="margin:8px 0 0"></p>
+    <p class="dim" id="acctBillInfo" style="margin:10px 0 0" hidden></p>
     <p class="dim" style="margin:10px 0 0">AI 사용료 키(Anthropic API 키)는 계정마다 따로 등록합니다. 코인 화면의 [논의]나 AI투자조언에서 등록하세요.</p>
+    <p class="dim" style="margin:10px 0 0"><a href="/terms">이용약관</a> · <a href="/privacy">개인정보처리방침</a> · <a href="/refund">환불정책</a></p>
   </div>
   <div id="connPop" hidden>
     <div class="pills" id="pills"></div>

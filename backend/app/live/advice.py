@@ -440,7 +440,8 @@ class AdviceService:
                 "auto_daily_max": self.c.auto_daily_max, "auto_used_24h": self.book.used((now or now_ms()) - DAY_MS)[0],
                 "note_chars": self.c.note_chars,
                 "notice": "점수·확률·손절가·익절가는 AI가 관측 자료로 추정한 참고 의견입니다. 과거 실측으로 검증된 값이 아니며, 이 화면은 주문을 하지 않습니다. "
-                          "이 종목의 관측 수치와 입력한 포지션·메모가 Anthropic API로 전송되고, 받을 때마다 사용료가 붙습니다."}
+                          "이 종목의 관측 수치와 입력한 포지션·메모가 Anthropic API로 전송되고, 받을 때마다 사용료가 붙습니다."
+                          + (self.advisor.meter.note() if st.get("credit") else "")}
 
     def pending(self) -> list[int]:
         with self._plock:
@@ -452,6 +453,8 @@ class AdviceService:
         if not self.status(now)["ready"]:
             return {"queued": False, "reason": "Anthropic API 키가 없거나 기능이 꺼져 있습니다. [API 키 등록]에서 먼저 등록하세요"}
         if kind == "auto":
+            if self.advisor.credit_mode():
+                return {"queued": False, "reason": "자동 재분석은 충전금으로 받지 않습니다(직접 누른 것만 차감합니다)"}
             if not self.c.auto_refresh:
                 return {"queued": False, "reason": "자동 재분석이 설정에서 꺼져 있습니다"}
             if self.book.used(now - int(self.c.auto_cooldown_min * 60_000), pid)[1] is not None:
@@ -531,7 +534,16 @@ class AdviceService:
         self.on_done(out)
 
     def ask(self, pos: dict, context: str, reason: str = "") -> tuple[dict, str, dict]:
-        """모델을 한 번 부른다 → (조언, 주의 문구, 사용량). 실패는 AdvisorError(화면에 보여 줄 한국어)."""
+        """모델을 한 번 부른다 → (조언, 주의 문구, 사용량). 실패는 AdvisorError(화면에 보여 줄 한국어).
+        충전금으로 부르는 회원이면 먼저 한 번 값을 빼고, 조언을 받지 못하면 돌려준다(감시가 부른 자동 재분석은 받지 않는다)."""
+        fee = self.advisor.charge("advice", auto=bool(reason))
+        try:
+            return self._ask(pos, context, reason)
+        except BaseException:
+            self.advisor.refund(fee)
+            raise
+
+    def _ask(self, pos: dict, context: str, reason: str = "") -> tuple[dict, str, dict]:
         if not self.c.enabled:
             raise AdvisorError("AI투자조언이 설정에서 꺼져 있습니다")
         client = self.advisor._get_client()

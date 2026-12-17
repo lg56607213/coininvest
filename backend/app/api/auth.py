@@ -29,7 +29,13 @@ ENV_HASH = "COIN_RADAR_PASSWORD_HASH"
 ENV_SECRET = "COIN_RADAR_SESSION_SECRET"
 ENV_ADMIN = "COIN_RADAR_ADMIN_ID"
 # 로그인 없이 열리는 경로: 로그인·가입·찾기 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
-OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js"}
+OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
+              "/terms", "/privacy", "/refund",              # 약관·방침은 누구나 본다
+              "/api/billing/notify"}                        # 결제 서버가 "이 주문을 확인하라"고 알리는 주소(확인 없이는 아무것도 주지 않는다)
+# 이용 기간이 끝난 회원에게도 열리는 경로: 결제 화면과 그 화면이 쓰는 것, 내 계정
+FREE_PATHS = {"/subscribe", "/api/me", "/api/me/password"}
+FREE_PREFIXES = ("/api/billing", "/static/")
+FOOTER = ""                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)
 ADMIN_PREFIXES = ("/admin", "/api/admin/")
 OPEN_PREFIXES = ("/static/icons/", "/auth/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
 
@@ -58,6 +64,7 @@ class Auth:
     secret: bytes | None
     clock: Callable[[], float] = time.time
     accounts: object | None = None                   # app.api.accounts.Accounts (없으면 비밀번호 하나로 잠그는 옛 방식)
+    billing: object | None = None                    # app.api.billing.Billing (있으면 이용 기간이 끝난 회원을 결제 화면으로 보낸다)
     _fail: dict = field(default_factory=dict)        # ip -> (연속 실패 수, 차단 해제 시각)
     _global: list = field(default_factory=list)      # 최근 1시간 실패 시각
 
@@ -168,6 +175,15 @@ class AuthMiddleware:
                 await send({"type": "http.response.start", "status": 403,
                             "headers": [(b"content-type", b"application/json; charset=utf-8")]})
                 return await send({"type": "http.response.body", "body": '{"detail":"관리자만 볼 수 있습니다"}'.encode()})
+            path, bill = scope["path"], self.auth.billing
+            if (bill is not None and path not in FREE_PATHS and not path.startswith(FREE_PREFIXES) and not bill.entitled(user)):
+                if path.startswith("/api/"):
+                    await send({"type": "http.response.start", "status": 402,
+                                "headers": [(b"content-type", b"application/json; charset=utf-8")]})
+                    return await send({"type": "http.response.body",
+                                       "body": '{"detail":"이용 기간이 끝났습니다. 이용권을 결제해 주세요","subscribe":"/subscribe"}'.encode()})
+                await send({"type": "http.response.start", "status": 303, "headers": [(b"location", b"/subscribe")]})
+                return await send({"type": "http.response.body", "body": b""})
             scope.setdefault("state", {})["user"] = user
             tok = ACTOR.set(user)
             try:
@@ -200,6 +216,15 @@ button{font:inherit;padding:12px;border:0;border-radius:8px;background:#3b82f6;c
 a{color:#7fb0ff;text-decoration:none}.links{display:flex;gap:16px;font-size:14px;flex-wrap:wrap}
 .err{color:#f87171;margin:0 0 10px;font-size:14px}.ok{color:#4ade80;margin:0 0 10px;font-size:14px}
 .dim{color:#8b93a1;font-size:13px;margin:0 0 12px}
+main.wide{width:min(720px,92vw)}
+.doc h2{font-size:16px;margin:22px 0 6px;color:#e6e8ec}.doc p,.doc li{font-size:14px;color:#c5cbd6}.doc ul{padding-left:18px;margin:6px 0}
+.doc table{border-collapse:collapse;width:100%;font-size:13px;color:#c5cbd6}.doc th,.doc td{border:1px solid #2c313a;padding:6px 8px;text-align:left;vertical-align:top}
+footer{margin-top:28px;padding-top:14px;border-top:1px solid #2c313a;font-size:12px;color:#8b93a1}footer p{margin:0 0 6px}
+.card{border:1px solid #2c313a;border-radius:10px;padding:14px;margin:0 0 14px}.card h2{margin:0 0 8px}
+.big{font-size:18px;margin:0 0 6px}.big.err{color:#f87171}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}.card button{width:100%;font-size:14px}
+button.ghost{background:#171a20;border:1px solid #2c313a;color:#aab2c0}
+.row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #20242b}
 .social{display:grid;gap:10px;margin:0 0 22px}
 .social a{display:block;text-align:center;padding:12px;border-radius:8px;font-weight:600}
 .social .google{background:#fff;color:#1f1f1f}.social .kakao{background:#fee500;color:#191919}
@@ -208,14 +233,14 @@ a{color:#7fb0ff;text-decoration:none}.links{display:flex;gap:16px;font-size:14px
 """
 
 
-def _page(title: str, body: str) -> str:
+def _page(title: str, body: str, wide: bool = False) -> str:
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Coin Radar · {html.escape(title)}</title>
 <meta name="theme-color" content="#151a21"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/static/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Coin Radar">
-<style>{_CSS}</style></head><body><main>{body}</main></body></html>"""
+<style>{_CSS}</style></head><body><main{' class="wide"' if wide else ''}>{body}{FOOTER}</main></body></html>"""
 
 
 def _msg(msg: str, ok: bool = False) -> str:

@@ -47,6 +47,9 @@ import secrets
 
 from app.api.accounts import AccountError, Accounts
 from app.api.oauth import OAuth, OAuthError
+from app.api import auth as auth_mod
+from app.api import pages
+from app.api.billing import Billing, BillingError, Meter, StoryPay
 from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, login_page, parse_form, signup_page
 from app.common import actor
 from app.live import conditions as user_conditions
@@ -160,9 +163,24 @@ class PushEndpoint(BaseModel):
     endpoint: str = Field(min_length=20, max_length=1000)
 
 
+class BillingOrder(BaseModel):
+    product: str = Field(min_length=1, max_length=20)
+    method: str = Field(min_length=1, max_length=20)
+    mobile: bool = False
+
+
+class BillingCheck(BaseModel):
+    orderNo: str = Field(min_length=6, max_length=48, pattern=r"^[A-Za-z0-9-]+$")
+
+
+class BillingAdjust(BaseModel):
+    days: float = 0
+    won: int = 0
+
+
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                coin_info: CoinInfoService | None = None, push: PushService | None = None,
-               advisor: AdvisorService | None = None, oauth: OAuth | None = None) -> FastAPI:
+               advisor: AdvisorService | None = None, oauth: OAuth | None = None, billing: Billing | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.loop = asyncio.get_running_loop()
@@ -193,6 +211,14 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         agent.uids_fn = accounts.uids                # 추적·조건 자동 조회를 회원마다 돌린다
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
     advisor = advisor or AdvisorService(agent.live.advisor, events_db, events_db.parent / agent.live.advisor.key_file)
+    bill_cfg, company = agent.live.server.billing, agent.live.server.company
+    if billing is None and accounts is not None and bill_cfg.enabled:      # 이용권·AI 충전금(회원 계정이 있을 때만)
+        billing = Billing(bill_cfg, events_db, StoryPay(bill_cfg, events_db.parent / bill_cfg.key_file))
+    if accounts is None:
+        billing = None
+    auth.billing = billing
+    advisor.meter = Meter(billing) if billing is not None else None
+    auth_mod.FOOTER = pages.footer(company)
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
     agent.news_fn = coin_info.news
 
@@ -379,7 +405,62 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     @app.get("/api/me")
     async def api_me(request: Request) -> dict:
         u = me(request)
-        return {"accounts": accounts is not None, "user": _pub(u) if u else None}
+        bill = await asyncio.to_thread(billing.view, u) if billing is not None and u else None
+        return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill}
+
+    DOC_CACHE = {"Cache-Control": "public, max-age=300"}
+
+    @app.get("/terms", include_in_schema=False)
+    async def terms() -> Response:
+        return HTMLResponse(pages.terms_page(company, bill_cfg), headers=DOC_CACHE)
+
+    @app.get("/privacy", include_in_schema=False)
+    async def privacy() -> Response:
+        return HTMLResponse(pages.privacy_page(company), headers=DOC_CACHE)
+
+    @app.get("/refund", include_in_schema=False)
+    async def refund_policy() -> Response:
+        return HTMLResponse(pages.refund_page(company, bill_cfg), headers=DOC_CACHE)
+
+    def need_billing(request: Request) -> tuple[Billing, dict]:
+        u = me(request)
+        if billing is None or not u:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        return billing, u
+
+    @app.get("/subscribe", include_in_schema=False)
+    async def subscribe(request: Request) -> Response:
+        if billing is None or not me(request):
+            return RedirectResponse("/", status_code=303)
+        return HTMLResponse(pages.subscribe_page(), headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/api/billing")
+    async def billing_view(request: Request) -> dict:
+        b, u = need_billing(request)
+        return {"billing": await asyncio.to_thread(b.view, u), "ledger": await asyncio.to_thread(b.ledger, u["id"])}
+
+    @app.post("/api/billing/order")
+    async def billing_order(body: BillingOrder, request: Request) -> dict:
+        b, u = need_billing(request)
+        try:
+            return await asyncio.to_thread(b.order, u, body.product, body.method, body.mobile)
+        except BillingError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.post("/api/billing/check")
+    async def billing_check(body: BillingCheck, request: Request) -> dict:
+        b, u = need_billing(request)
+        return {"state": await asyncio.to_thread(b.confirm, body.orderNo, u["id"])}
+
+    @app.post("/api/billing/notify", include_in_schema=False)
+    async def billing_notify(body: BillingCheck) -> dict:
+        """결제 서버가 "이 주문이 끝났다"고 알린다. 이 말을 믿지 않고 결제 서버에 직접 물어 본 뒤에만 지급한다(누가 불러도 같다)."""
+        if billing is None:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        state = await asyncio.to_thread(billing.confirm, body.orderNo)
+        if state == "paid":
+            log.info("billing: paid %s", body.orderNo)
+        return {"ok": state == "paid"}
 
     @app.post("/api/me/password")
     async def api_me_password(body: PasswordChange, request: Request) -> Response:
@@ -407,7 +488,22 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         primary = accounts.primary_admin_id()
         for u in users:
             u["has_key"] = advisor.has_key(None if u["id"] == primary else f"u{u['id']}")
-        return {"users": users, "resets": accounts.resets()}
+            if billing is not None and u["role"] != "admin":
+                u["billing"] = billing.peek(u["id"])
+        return {"users": users, "resets": accounts.resets(), "billing": billing is not None}
+
+    @app.post("/api/admin/users/{uid}/billing")
+    async def admin_user_billing(uid: int, body: BillingAdjust, request: Request) -> dict:
+        if billing is None:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        if need_accounts().get(uid) is None:
+            raise HTTPException(404, f"없는 회원: {uid}")
+        try:
+            await asyncio.to_thread(billing.adjust, uid, body.days, body.won)
+        except BillingError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("admin: billing user %s days %s won %s by %s", uid, body.days, body.won, (me(request) or {}).get("id"))
+        return await asyncio.to_thread(admin_view)
 
     @app.get("/api/admin/users")
     async def admin_users() -> dict:
@@ -616,7 +712,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         def gen():                                     # 동기 생성기: 문맥 조립·모델 호출이 실시간 루프를 막지 않게 스레드에서 돈다
             sse = lambda ev, d: f"event: {ev}\ndata: {json.dumps(d, ensure_ascii=False)}\n\n"
             if not advisor.status()["ready"]:
-                yield sse("error", {"message": "Anthropic API 키가 없습니다. 논의 창의 [API 키 등록]에서 먼저 등록하세요"})
+                yield sse("error", {"message": "AI 충전금이 없습니다. 내 계정의 [이용권·충전]에서 충전하거나, [API 키 등록]에서 자신의 키를 등록하세요"
+                                    if advisor.meter is not None and actor.uid() else "Anthropic API 키가 없습니다. 논의 창의 [API 키 등록]에서 먼저 등록하세요"})
                 return
             for ev, d in advisor.ask(sym, body.question, _advisor_context(sym)):
                 yield sse(ev, d)

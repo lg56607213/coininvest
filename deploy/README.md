@@ -36,3 +36,10 @@ cd ~/coin-radar-lab/backend && ../.venv/bin/python -m app.live.conditions run u2
    - `COIN_RADAR_PUBLIC_URL=https://www.coininvest.co.kr`
    - 구글: Google Cloud Console → API 및 서비스 → 사용자 인증 정보 → OAuth 클라이언트 ID(웹 애플리케이션). 승인된 리디렉션 URI `https://www.coininvest.co.kr/auth/google/callback` → `COIN_RADAR_GOOGLE_CLIENT_ID=`, `COIN_RADAR_GOOGLE_CLIENT_SECRET=`
    - 카카오: Kakao Developers → 앱 만들기 → 카카오 로그인 켬, Redirect URI `https://www.coininvest.co.kr/auth/kakao/callback` → `COIN_RADAR_KAKAO_CLIENT_ID=`(REST API 키), Client Secret 을 켰으면 `COIN_RADAR_KAKAO_CLIENT_SECRET=`. 동의 항목은 닉네임만(선택)
+
+## 이용권·충전 결제 (DEV_PLAN §9.25)
+- 가격·기간·결제수단은 `configs/default.yaml` 의 `live.server.billing`, 사업자 정보는 `live.server.company`. 끄려면 `billing.enabled: false`.
+- 서명 키 `data/state/billing_ed25519.pem` 은 처음 쓸 때 서버가 만든다(600). 이 키의 공개키가 결제 서버(StoryAI `storyai.coin.sign-public-key`)에 들어 있어야 결제창이 열린다. 키를 새로 만들면 공개키도 바꿔야 한다:
+  `cd backend && ../.venv/bin/python -c "from app.common.config import load_config as L; from app.api.billing import StoryPay as S; c=L(); print(S(c.live.server.billing, c.resolve(c.live.events_db).parent/c.live.server.billing.key_file).public_key())"`
+- 결제 서버는 결제가 끝나면 `https://www.coininvest.co.kr/api/billing/notify` 를 부른다(이 서버는 결제 서버에 다시 물어 확인한 뒤에만 지급).
+- 환불: 결제 서버 관리자 기능으로 결제를 취소한 뒤, 관리자 페이지의 [기간·충전금]에서 직접 뺀다.

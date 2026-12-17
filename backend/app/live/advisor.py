@@ -153,6 +153,7 @@ class AdvisorService:
         self._factory = client_factory or (lambda key: anthropic.Anthropic(api_key=key, timeout=cfg.timeout_sec))
         self._client = None
         self._client_key: str | None = None
+        self.meter = None                                  # app.api.billing.Meter — 있으면 자기 키가 없는 회원은 충전금으로 서버 키를 쓴다
         self._lock = threading.Lock()
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._con = sqlite3.connect(db_path, check_same_thread=False)
@@ -174,6 +175,7 @@ class AdvisorService:
         return self.key_path.with_name(f"{self.key_path.name}.{owner}") if owner else self.key_path
 
     def _key(self, owner: str | None = None) -> tuple[str | None, str]:
+        mine = owner is None                              # 지금 회원 자신의 키를 찾는 중(남의 등록 여부를 보는 것이 아님)
         owner = owner or key_owner()
         if not owner:                                     # 환경변수 키는 기본 주인에게만 적용한다(다른 회원이 같이 쓰지 않게)
             k = (self._env.get("ANTHROPIC_API_KEY") or "").strip()
@@ -182,8 +184,32 @@ class AdvisorService:
         try:
             k = self._path(owner).read_text(encoding="utf-8").strip()
         except FileNotFoundError:
-            return None, ""
-        return (k, "file") if k else (None, "")
+            k = ""
+        if k:
+            return k, "file"
+        if mine and owner and self.meter is not None and self.meter.can_pay():      # 자기 키 없음 + 충전금 있음 → 서버 키(부를 때마다 차감)
+            k = self._key_default()[0]
+            return (k, "credit") if k else (None, "")
+        return None, ""
+
+    def credit_mode(self) -> bool:
+        """지금 회원이 충전금으로 부르는 중인가."""
+        return self.meter is not None and self._key()[1] == "credit"
+
+    def charge(self, kind: str, auto: bool = False):
+        """충전금으로 부르는 회원이면 한 번 값을 먼저 뺀다(실패하면 refund). 아니면 None. 묻지 않은 자동 호출은 충전금으로 받지 않는다."""
+        if not self.credit_mode():
+            return None
+        if auto:
+            raise AdvisorError("자동 호출은 충전금으로 받지 않습니다(직접 누른 것만 차감합니다)")
+        try:
+            return self.meter.charge(kind)
+        except ValueError as e:                           # BillingError(충전금 부족)
+            raise AdvisorError(str(e)) from None
+
+    def refund(self, fee) -> None:
+        if fee:
+            self.meter.refund(fee)
 
     def has_key(self, owner: str | None) -> bool:
         return bool(self._key(owner)[0]) if owner else bool(self._key_default()[0])
@@ -211,12 +237,13 @@ class AdvisorService:
 
     def status(self) -> dict:
         k, src = self._key()
+        credit = src == "credit"                          # 서버 키의 끝자리는 회원에게 보이지 않는다
         return {"enabled": self.c.enabled, "ready": bool(self.c.enabled and k), "key_source": src or None,
-                "key_hint": f"…{k[-4:]}" if k else None, "model": self.c.model,
+                "key_hint": f"…{k[-4:]}" if k and not credit else None, "model": self.c.model, "credit": credit,
                 "quick": [q.model_dump() for q in self.c.quick], "max_question_chars": self.c.max_question_chars,
                 "auto": self.auto_status(),
                 "notice": "이 종목의 관측 수치와 내 추적 설정·메모·질문이 Anthropic API로 전송되고, 질문마다 사용료가 붙습니다. "
-                          "답은 관측값에 대한 의견이며 예측·매매 권유가 아닙니다."}
+                          "답은 관측값에 대한 의견이며 예측·매매 권유가 아닙니다." + (self.meter.note() if credit else "")}
 
     # ---- 자동 의견 설정·사용량 ---------------------------------------------------------
     def auto_settings(self) -> dict:
@@ -270,6 +297,8 @@ class AdvisorService:
         k, _ = self._key()
         if not self.c.enabled:
             raise AdvisorError("논의 기능이 설정에서 꺼져 있습니다")
+        if not k and self.meter is not None and key_owner():
+            raise AdvisorError("AI 충전금이 없습니다. 내 계정의 [이용권·충전]에서 충전하거나, [API 키 등록]에서 자신의 키를 등록하세요")
         if not k:
             raise AdvisorError("Anthropic API 키가 없습니다. 논의 창의 [API 키 등록]에서 먼저 등록하세요")
         with self._lock:
@@ -308,7 +337,23 @@ class AdvisorService:
         return msgs + [{"role": "user", "content": f"{context}\n\n[질문]\n{question}"}]
 
     def ask(self, symbol: str, question: str, context: str, now: int | None = None, kind: str = "") -> Iterator[tuple[str, dict]]:
-        """(event, data)를 차례로 낸다: delta{text}… → done{id, note, usage} 또는 error{message}."""
+        """(event, data)를 차례로 낸다: delta{text}… → done{id, note, usage} 또는 error{message}.
+        충전금으로 부르는 회원이면 먼저 한 번 값을 빼고, 답을 끝까지 받지 못하면 돌려준다."""
+        try:
+            fee = self.charge("ask", auto=kind in ("alert", "add"))
+        except AdvisorError as e:
+            yield "error", {"message": str(e)}
+            return
+        ok = False
+        try:
+            for ev, d in self._ask(symbol, question, context, now, kind):
+                ok = ok or ev == "done"
+                yield ev, d
+        finally:
+            if not ok:
+                self.refund(fee)
+
+    def _ask(self, symbol: str, question: str, context: str, now: int | None = None, kind: str = "") -> Iterator[tuple[str, dict]]:
         question = question.strip()
         if not question:
             yield "error", {"message": "질문이 비어 있습니다"}
@@ -417,6 +462,8 @@ class AutoAdvisor:
         a = self.svc.c.auto
         if not self.svc.status()["ready"]:
             return {"queued": False, "reason": "Anthropic API 키가 없거나 논의 기능이 꺼져 있습니다"}
+        if kind in ("alert", "add") and self.svc.credit_mode():
+            return {"queued": False, "reason": "자동 의견은 충전금으로 받지 않습니다(직접 누른 것만 차감합니다)"}
         if kind in ("alert", "add"):               # 사용자가 직접 부른 것(review·ta)은 간격·상한 밖
             if not self.svc.auto_settings()["enabled"]:
                 return {"queued": False, "reason": "자동 의견이 꺼져 있습니다"}

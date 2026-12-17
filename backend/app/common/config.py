@@ -108,10 +108,39 @@ class AuthCfg(BaseModel):
     oauth_timeout_sec: float = Field(gt=0)
 
 
+class BillingCfg(BaseModel):
+    enabled: bool
+    trial_days: float = Field(gt=0)
+    pass_days: int = Field(ge=1)
+    pass_won: int = Field(ge=100)
+    credit_packs: list[int]
+    ai_price_won: dict[str, int]
+    pay_base_url: str
+    pay_timeout_sec: float = Field(gt=0)
+    pay_methods: list[str]
+    key_file: str
+    admin_max_days: int = Field(ge=1)
+    admin_max_won: int = Field(ge=1)
+
+
+class CompanyCfg(BaseModel):
+    service: str
+    name: str
+    ceo: str
+    biz_no: str
+    mail_order_no: str
+    addr: str
+    tel: str
+    email: str
+    effective: str
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
     auth: AuthCfg
+    billing: BillingCfg
+    company: CompanyCfg
 
 
 class BaselineCfg(BaseModel):

@@ -110,6 +110,32 @@ live:
       # 간편 로그인(구글·카카오). 앱 키는 서버 환경변수에만(COIN_RADAR_GOOGLE_CLIENT_ID/SECRET, COIN_RADAR_KAKAO_CLIENT_ID/SECRET), 없으면 버튼이 안 보임
       oauth_state_min: 10       # 간편 로그인을 시작한 뒤 이 시간 안에 돌아와야 한다
       oauth_timeout_sec: 10     # 구글·카카오 서버 응답을 기다리는 시간
+    # 이용권·AI 충전(2026-12-17 지시). 회원 계정이 켜진 서버에서만 동작한다. 금액은 부가세 포함 결제 금액(원)
+    billing:
+      enabled: true
+      trial_days: 3             # 가입하면 이 기간 무료. 이 기능이 켜지기 전부터 있던 회원은 켜진 뒤 처음 들어온 때부터 센다
+      pass_days: 7              # 이용권 한 번에 더해지는 날수(자동결제 아님 — 끝나면 막히고 다시 사야 한다)
+      pass_won: 9900            # 이용권 가격. 바꾸면 StoryAI backend 의 CoinProduct 도 같이 바꾼다(다르면 결제창이 열리지 않는다)
+      credit_packs: [5000, 10000, 30000]   # AI 충전 단위(원). StoryAI CoinProduct 와 같아야 한다
+      ai_price_won:             # AI 를 한 번 부를 때 충전금에서 빼는 금액. 자기 API 키를 등록한 회원과 관리자는 빼지 않는다
+        advice: 1000            # AI투자조언 분석 1회(실제 사용료 약 580원, 2026-12-17 운영 기록)
+        ask: 300                # 논의 창 질문·[의견 받기]·[분석 의견] 1회(실제 사용료 약 60~190원)
+      pay_base_url: "https://api.todayhero.co.kr"   # 키움페이 상점이 묶인 결제 서버(StoryAI). 결제창 값·승인 확인을 여기서 받는다
+      pay_timeout_sec: 10
+      pay_methods: ["CARD", "KAKAOPAY", "NAVERPAY", "BANK"]   # 결제 화면에 보일 수단(상점이 계약한 것만)
+      key_file: "billing_ed25519.pem"   # 결제 요청 서명 키. events_db 폴더에 처음 켤 때 스스로 만든다(저장소에 올리지 않음)
+      admin_max_days: 366       # 관리자가 한 번에 더하거나 뺄 수 있는 날수·충전금
+      admin_max_won: 1000000
+    company:                    # 약관·화면 아래 사업자 정보(전자상거래법 표시)
+      service: "코인레이더(Coin Radar)"
+      name: "주식회사 제이디엔드"
+      ceo: "박동천"
+      biz_no: "766-86-02631"
+      mail_order_no: ""         # 통신판매업 신고번호. 비어 있으면 표시하지 않는다
+      addr: "서울특별시 영등포구 여의대방로379, 605호"
+      tel: "02-6925-0517"
+      email: "jdgp@jdgp.co.kr"
+      effective: "2026년 12월 17일"   # 약관·방침 시행일
   baseline:
     turnover_days: 14           # 같은 UTC 시간대 1h 거래대금 중앙값 기준 기간
     turnover_min_samples: 5     # 부족하면 전체 시간대 중앙값으로 대체

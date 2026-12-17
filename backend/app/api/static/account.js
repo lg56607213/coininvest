@@ -10,6 +10,13 @@ export async function init() {
   $("acct").hidden = false;
   $("acctWho").textContent = `${u.name} (${u.username})${u.role === "admin" ? " · 관리자" : ""}`;
   $("acctAdmin").hidden = u.role !== "admin";
+  const b = me.billing;
+  if (b && !b.admin) {                                   // 이용 기한·AI 충전금
+    $("acctBill").hidden = false;
+    const left = b.until_ms - Date.now(), d = Math.floor(left / 864e5), h = Math.floor(left % 864e5 / 36e5);
+    $("acctBillInfo").textContent = `이용 기간 ${d > 0 ? d + "일 " : ""}${h}시간 남음 · AI 충전금 ${b.credit_won.toLocaleString("ko-KR")}원`;
+    $("acctBillInfo").hidden = false;
+  }
   $("acct").addEventListener("click", () => { $("acctPop").hidden = !$("acctPop").hidden; });
   document.addEventListener("click", (e) => { if (!e.target.closest("#acct, #acctPop")) $("acctPop").hidden = true; });
   $("acctPwBtn").addEventListener("click", () => { $("acctPw").hidden = !$("acctPw").hidden; $("acctMsg").textContent = ""; });

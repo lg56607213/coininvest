@@ -6,16 +6,25 @@ const ACTS = { pending: [["approve", "승인"], ["reject", "거절"]], active: [
 const VIA = { google: "구글 로그인", kakao: "카카오 로그인" };
 const CONFIRM = { reject: "이 가입 신청을 거절할까요?", suspend: "이 회원을 정지할까요? 바로 로그아웃됩니다." };
 
+let billing = false;
+function bill(u) {
+  if (!billing || u.role === "admin") return "";
+  const b = u.billing;
+  if (!b) return " · 이용 기간 아직 시작 안 함(첫 접속 때 무료 기간 시작)";
+  return ` · 이용 ${b.active ? kstFull(b.until_ms) + "까지" : "끝남(" + kstFull(b.until_ms) + ")"} · 충전금 ${b.credit_won.toLocaleString("ko-KR")}원`;
+}
+
 function userRow(u) {
   const acts = u.role === "admin" ? "" : (ACTS[u.status] || []).map(([a, n]) =>
     `<button data-uid="${u.id}" data-act="${a}">${n}</button>`).join("");
   return `<div class="urow"><div class="who"><b>${esc(u.name)}</b> <span class="dim">${esc(u.username)}</span>
       <div class="meta">${u.role === "admin" ? "관리자 · " : ""}가입 ${kstFull(u.created_ms)}${u.via ? ` · ${VIA[u.via] || esc(u.via)}` : ""}${u.phone_tail ? ` · 휴대폰 끝 ${esc(u.phone_tail)}` : ""}
-        · 마지막 로그인 ${u.last_login_ms ? kstFull(u.last_login_ms) : "없음"} · AI 키 ${u.has_key ? "등록함" : "없음"}</div></div>
-    <span class="tag ${esc(u.status)}">${esc(u.status_name)}</span><div class="acts">${acts}</div></div>`;
+        · 마지막 로그인 ${u.last_login_ms ? kstFull(u.last_login_ms) : "없음"} · AI 키 ${u.has_key ? "등록함" : "없음"}${bill(u)}</div></div>
+    <span class="tag ${esc(u.status)}">${esc(u.status_name)}</span><div class="acts">${acts}${billing && u.role !== "admin" ? `<button data-bill="${u.id}" data-name="${esc(u.name)}">기간·충전금</button>` : ""}</div></div>`;
 }
 
 function render(d) {
+  billing = !!d.billing;
   $("admUserN").textContent = `${d.users.length}명`;
   $("admUsers").innerHTML = d.users.map(userRow).join("");
   $("admResetN").textContent = `${d.resets.length}건`;
@@ -31,6 +40,18 @@ async function load() {
 }
 
 document.addEventListener("click", async (e) => {
+  const g = e.target.closest("button[data-bill]");
+  if (g) {                                               // 이용 기간·충전금을 직접 더하거나 뺀다(보상, 환불 뒤 회수)
+    const days = prompt(`${g.dataset.name}: 이용 기간을 며칠 더할까요? (빼려면 -3 처럼, 안 바꾸면 0)`, "0");
+    if (days === null) return;
+    const won = prompt(`${g.dataset.name}: AI 충전금을 얼마 더할까요? (원, 빼려면 -1000 처럼, 안 바꾸면 0)`, "0");
+    if (won === null) return;
+    if (!Number.isFinite(+days) || !Number.isInteger(+won)) { $("admMsg").textContent = "숫자로 적어 주세요"; return; }
+    if (!+days && !+won) return;
+    try { render(await api(`/api/admin/users/${g.dataset.bill}/billing`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ days: +days, won: +won }) })); $("admMsg").textContent = ""; }
+    catch (err) { $("admMsg").textContent = err.message; }
+    return;
+  }
   const b = e.target.closest("button[data-act]");
   if (!b) return;
   const act = b.dataset.act;

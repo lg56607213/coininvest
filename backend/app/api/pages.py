@@ -102,14 +102,15 @@ def subscribe_page() -> str:
     """이용권·충전 화면. 값은 /api/billing 에서 읽어 그린다(로그인한 회원만 열린다)."""
     return auth._page("이용권·충전", """<h1>이용권 · AI 충전</h1>
 <p id="msg" class="ok" hidden></p><p id="err" class="err" hidden></p>
-<section class="card"><h2>이용 기간</h2><p id="until" class="big">…</p><p class="dim" id="untilNote"></p>
-<div id="passBtns"></div></section>
-<section class="card"><h2>AI 충전금</h2><p id="credit" class="big">…</p><p class="dim" id="creditNote"></p>
-<div id="creditBtns" class="grid3"></div></section>
-<section class="card" id="methodBox"><h2>결제수단</h2><div id="methods" class="grid3"></div>
+<section class="card" id="methodBox"><h2>① 결제수단 · 동의</h2><div id="methods" class="grid3"></div>
 <p class="dim">자동으로 결제되지 않습니다. 결제는 키움페이 결제창에서 진행됩니다.</p>
 <label class="agree"><input type="checkbox" id="payAgree"> <span>(필수) 상품 내용과 가격을 확인했고, <a href="/terms" target="_blank">이용약관</a>·<a href="/refund" target="_blank">환불정책</a>에 동의합니다.
 이용권은 결제 즉시 이용이 시작되어 환불되지 않으며, 충전금은 쓰지 않은 금액만 환불됩니다(요청 후 1영업일).</span></label></section>
+<section class="card"><h2>② 이용 기간</h2><p id="until" class="big">…</p><p class="dim" id="untilNote"></p>
+<div id="passBtns"></div></section>
+<section class="card"><h2>AI 충전금</h2><p id="credit" class="big">…</p><p class="dim" id="creditNote"></p>
+<div id="creditBtns" class="grid3"></div></section>
+
 <section class="card" id="refundBox" hidden><h2>충전금 환불</h2><p id="refundAmt" class="big">…</p>
 <p class="dim" id="refundNote"></p><button id="refundBtn">충전금 환불 요청</button></section>
 <section class="card"><h2>최근 내역</h2><div id="ledger" class="dim">…</div></section>
@@ -158,8 +159,14 @@ async function load() {
   return b;
 }
 async function buy(code) {
-  if (!$("payAgree").checked) { show("err", "결제 전에 아래 [결제수단]의 동의 칸에 체크해 주세요."); $("payAgree").focus(); return; }
+  if (!$("payAgree").checked) {
+    alert("결제 전에 맨 위 [① 결제수단 · 동의]의 동의 칸에 체크해 주세요.");
+    $("payAgree").scrollIntoView({ block: "center" }); $("payAgree").focus(); return;
+  }
   const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
+  // PC 는 누르자마자 빈 결제창부터 연다. 서버 응답을 기다린 뒤에 열면 브라우저가 팝업으로 보고 막는다
+  const w = mobile ? null : window.open("", "KIWOOMPAY", "width=580,height=640,scrollbars=yes,resizable=yes");
+  if (!mobile && !w) { alert("결제창이 막혔습니다. 주소창 오른쪽의 팝업 차단 표시를 눌러 이 사이트를 허용한 뒤 다시 눌러 주세요."); return; }
   show();
   try {
     const d = await api("/api/billing/order", { product: code, method, mobile });
@@ -167,12 +174,14 @@ async function buy(code) {
     f.acceptCharset = d.action.includes("/pay/linkEnc") ? "EUC-KR" : "UTF-8";      // 통합결제창(네이버페이 등)만 EUC-KR 로 읽는다
     for (const [k, v] of Object.entries(d.fields)) { const i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; f.appendChild(i); }
     if (mobile) { f.target = "_self"; f.submit(); return; }
-    const w = window.open("", "KIWOOMPAY", `width=${d.popup.w},height=${d.popup.h}`);
-    if (!w) { show("err", "결제창이 막혔습니다. 브라우저의 팝업 차단을 풀고 다시 눌러 주세요."); return; }
+    try { w.resizeTo(d.popup.w + 20, d.popup.h + 60); } catch { /* 막혀도 그대로 */ }
     f.target = "KIWOOMPAY"; f.submit();
     show("msg", "결제창에서 결제를 마치면 이 화면에 바로 반영됩니다.");
     watch(d.orderNo);
-  } catch (err) { show("err", err.message); }
+  } catch (err) {
+    if (w) w.close();
+    show("err", err.message); alert(err.message);
+  }
 }
 async function watch(orderNo, tries = 90) {     // 결제창을 닫은 뒤에도 승인되면 반영되게 잠깐 지켜본다
   for (let i = 0; i < tries; i++) {

@@ -31,6 +31,7 @@ ENV_ADMIN = "COIN_RADAR_ADMIN_ID"
 # 로그인 없이 열리는 경로: 로그인·가입·찾기 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
 OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
               "/terms", "/privacy", "/refund",              # 약관·방침은 누구나 본다
+              "/intro",                                    # 서비스 소개(로그인하지 않은 방문자가 / 에 오면 같은 화면을 본다)
               "/api/billing/notify"}                        # 결제 서버가 "이 주문을 확인하라"고 알리는 주소(확인 없이는 아무것도 주지 않는다)
 # 이용 기간이 끝난 회원에게도 열리는 경로: 결제 화면과 그 화면이 쓰는 것, 내 계정
 FREE_PATHS = {"/subscribe", "/api/me", "/api/me/password"}
@@ -191,6 +192,9 @@ class AuthMiddleware:
                 return await self.app(scope, receive, send)
             finally:
                 ACTOR.reset(tok)
+        if scope["path"] == "/":                   # 로그인 전 첫 화면은 서비스 소개(server.index 가 guest 를 보고 고른다)
+            scope.setdefault("state", {})["guest"] = True
+            return await self.app(scope, receive, send)
         if scope["path"].startswith("/api/"):
             body = '{"detail":"로그인이 필요합니다"}'.encode()
             await send({"type": "http.response.start", "status": 401,

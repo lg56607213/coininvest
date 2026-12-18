@@ -48,7 +48,8 @@ import secrets
 from app.api.accounts import AccountError, Accounts
 from app.api.oauth import OAuth, OAuthError
 from app.api import auth as auth_mod
-from app.api import pages
+from app.api import landing, pages
+from app.api.landing import Showcase
 from app.api.billing import Billing, BillingError, Meter, StoryPay
 from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, login_page, parse_form, signup_page
 from app.common import actor
@@ -573,9 +574,19 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                           "default_limit": chart_cfg.default_limit, "refresh_sec": chart_cfg.refresh_sec,
                           "analysis_refresh_sec": agent.live.analysis.refresh_sec}}
 
-    @app.get("/")
-    async def index() -> FileResponse:
+    showcase = Showcase(events_db)                   # 소개 화면 숫자(운영 기록에서 읽고 5분 기억)
+
+    @app.get("/", response_model=None)
+    async def index(request: Request):
+        if request.scope.get("state", {}).get("guest"):      # 로그인 전이면 서비스 소개
+            return HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg), headers={"Cache-Control": "no-cache"})
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "private, no-cache"})
+
+    @app.get("/intro", include_in_schema=False)
+    async def intro(request: Request) -> HTMLResponse:
+        token = request.cookies.get(auth.cfg.cookie_name)
+        signed = bool(auth.enabled and (auth.user(token) if auth.accounts is not None else auth.valid(token)))
+        return HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg, logged_in=signed), headers={"Cache-Control": "no-cache"})
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
     async def manifest() -> FileResponse:

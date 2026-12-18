@@ -38,13 +38,15 @@ def test_disabled_without_env(cfg, monkeypatch):
 def test_requires_login_and_keeps_session(cfg):
     c = TestClient(create_app(_agent(cfg), start_agent=False, auth=_auth(cfg)))
     assert c.get("/api/watch").status_code == 401
-    r = c.get("/", follow_redirects=False)
+    r = c.get("/", follow_redirects=False)                 # 로그인 전 첫 화면은 서비스 소개
+    assert r.status_code == 200 and "/signup" in r.text and "app.js" not in r.text
+    r = c.get("/admin", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/login"
     assert c.get("/login").status_code == 200
     assert c.post("/login", data={"username": "admin", "password": "wrong"}).status_code == 401
     r = c.post("/login", data={"username": "admin", "password": PW}, follow_redirects=False)
     assert r.status_code == 303 and "cr_session" in r.cookies
-    assert c.get("/api/watch").status_code == 200 and c.get("/").status_code == 200
+    assert c.get("/api/watch").status_code == 200 and "/static/app.js" in c.get("/").text     # 로그인 뒤에는 앱 화면
 
 
 def test_cookie_expiry_and_tamper(cfg):

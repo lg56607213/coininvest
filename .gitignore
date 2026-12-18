@@ -11,3 +11,6 @@ backups/
 .env
 *.parquet
 *.sqlite
+# Impeccable 엔진(플랫폼별 바이너리): 처음 쓸 때 내려받으므로 저장소에 넣지 않음
+.claude/skills/impeccable/scripts/bin/
+.impeccable/

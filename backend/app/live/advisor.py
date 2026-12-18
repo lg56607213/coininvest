@@ -286,6 +286,7 @@ class AdvisorService:
     def auto_status(self, now: int | None = None) -> dict:
         a = self.c.auto
         return {**self.auto_settings(), "cooldown_min": a.cooldown_min, "daily_max": a.daily_max, "push": a.push,
+                "est_won": a.est_won_per_call, "est_day_won": a.est_won_per_call * a.daily_max, "member": self.member_pays(),
                 "used_24h": self.auto_used((now or now_ms()) - DAY_MS)[0]}
 
     def latest(self, symbols: list[str], kind: str | None = None) -> dict[str, dict]:

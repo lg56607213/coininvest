@@ -292,6 +292,8 @@ def test_advisor_auto_api_push_and_lock(cfg, tmp_path):
     assert d["latest"][SYM]["text"] == "점검 의견" and d["latest"][SYM]["kind"] == "review" and d["ready"] and d["auto"]["used_24h"] == 1
     assert c.post("/api/advisor/auto", json={"scope": "nope"}).status_code == 422
     assert c.post("/api/advisor/auto", json={"enabled": False}).json()["enabled"] is False
+    st = c.get("/api/advisor/latest").json()["auto"]                 # 켜면 드는 사용료 안내(1회 추정 × 하루 상한)
+    assert st["est_won"] == cfg.live.advisor.auto.est_won_per_call and st["est_day_won"] == st["est_won"] * st["daily_max"] and st["member"] is False
     assert c.get("/api/advisor").json()["auto"]["enabled"] is False
     auto.close()
 

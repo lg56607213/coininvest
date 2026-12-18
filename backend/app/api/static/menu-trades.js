@@ -65,14 +65,21 @@ function opinion(w) {
     <div class="dim wopFoot">관측값에 대한 의견이며 예측·매매 권유가 아닙니다.</div></div>`;
 }
 
+const won = (n) => Number(n).toLocaleString("ko-KR");
+function autoCost(a) {      // 켜 두면 드는 사용료 안내(1회 추정 × 하루 상한)
+  const day = `하루 최대 ${a.daily_max}회 ≈ ${won(a.est_day_won)}원, 30일이면 최대 약 ${won(a.est_day_won * 30)}원`;
+  return a.enabled ? `<b class="warn">켜져 있음: 알림마다 AI를 불러 1회 약 ${won(a.est_won)}원(API 사용료 추정) · ${day}</b>`
+    : `켜면 알림마다 AI를 불러 1회 약 ${won(a.est_won)}원(API 사용료 추정)이 듭니다 · ${day}`;
+}
+
 function autoBar() {
   const box = $("advAuto"); if (!box) return;
   const a = OP.auto; if (!a) { box.innerHTML = ""; return; }
   const cur = a.enabled ? a.scope : "off";
   const h = `<div class="advAuto"><b>에이전트 자동 의견</b>
     <span class="seg">${SCOPES.map(([k, n]) => `<button data-auto="${k}" class="${k === cur ? "on" : ""}" aria-pressed="${k === cur}">${n}</button>`).join("")}</span>
-    <span class="dim">${OP.ready ? `최근 24시간 ${a.used_24h}/${a.daily_max}건 · 같은 종목은 ${a.cooldown_min}분 간격 · 부를 때마다 사용료가 붙습니다${a.push ? " · 휴대폰 알림으로도 옵니다" : ""}`
-      : "AI 충전금이 없어 아직 작동하지 않습니다 — 계정 메뉴의 [이용권·충전]에서 충전하세요"}</span></div>`;
+    <span class="dim">${a.member ? "자동 의견은 충전금으로 받지 않아 회원 계정에서는 작동하지 않습니다 — 추적 카드의 [의견 받기]를 직접 눌러 주세요"
+      : `${autoCost(a)} · 최근 24시간 ${a.used_24h}/${a.daily_max}건 · 같은 종목은 ${a.cooldown_min}분 간격${a.push ? " · 휴대폰 알림으로도 옵니다" : ""}`}</span></div>`;
   if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
 }
 
@@ -218,6 +225,8 @@ export function init() {
     if (m.error) OP.err.set(m.symbol, `의견을 받지 못했습니다: ${m.error}`); else OP.err.delete(m.symbol);
     loadOpinions(); });
   $("advAuto").addEventListener("click", async (e) => { const k = e.target.dataset?.auto; if (!k) return;
+    const a = OP.auto;
+    if (k !== "off" && a && !a.enabled && !a.member && !confirm(`자동 의견을 켤까요?\n\n알림이 울릴 때마다 AI를 불러 1회 약 ${won(a.est_won)}원(API 사용료 추정)이 듭니다.\n하루 최대 ${a.daily_max}회 ≈ ${won(a.est_day_won)}원, 30일이면 최대 약 ${won(a.est_day_won * 30)}원입니다.`)) return;
     try { OP.auto = await postJSON("/api/advisor/auto", k === "off" ? { enabled: false } : { enabled: true, scope: k }); autoBar(); }
     catch (err) { alert(err.message); } });
   let seen = "";                                    // 추적 종목이 바뀌면(등록 직후 포함) 의견 목록을 다시 받는다

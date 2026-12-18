@@ -409,3 +409,4 @@ table.frames tr:last-child td { border-bottom: 0; }
 .plan b { font-weight: 600; }
 .plan .trial { color: var(--warn); } .plan .pass { color: var(--up); } .plan .end { color: var(--down); }
 @media (max-width: 640px) { .plan .won { display: none; } }
+.advAuto b.warn { color: var(--warn); font-weight: 600; }

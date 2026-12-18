@@ -249,6 +249,7 @@ class AdvisorAuto(BaseModel):
     on_watch_add: bool
     cooldown_min: float
     daily_max: int
+    est_won_per_call: int = 100     # 화면 안내용 1회 사용료 추정(원)
     push: bool
     push_chars: int
     alert_question: str

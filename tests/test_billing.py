@@ -79,10 +79,10 @@ def test_trial_then_blocked_until_pass_is_paid(cfg, tmp_path):
     assert admin.get("/api/watch").status_code == 200               # 관리자는 기한이 없다
     assert admin.get("/api/billing").json()["billing"]["admin"] is True
 
-    assert user.post("/api/billing/order", json={"product": "nope", "method": "CARD"}).status_code == 422
+    assert user.post("/api/billing/order", json={"product": "nope", "method": "BANK"}).status_code == 422
     assert user.post("/api/billing/order", json={"product": "pass7", "method": "VACCOUNT"}).status_code == 422
-    assert admin.post("/api/billing/order", json={"product": "pass7", "method": "CARD"}).status_code == 422
-    o = user.post("/api/billing/order", json={"product": "pass7", "method": "CARD", "mobile": True}).json()
+    assert admin.post("/api/billing/order", json={"product": "pass7", "method": "BANK"}).status_code == 422
+    o = user.post("/api/billing/order", json={"product": "pass7", "method": "BANK", "mobile": True}).json()
     no = o["orderNo"]
     assert no.startswith("CW") and pay.orders[no] == {"product": "pass7", "amount": b.pass_won}
 
@@ -118,7 +118,7 @@ def test_order_of_another_member_and_wrong_amount_are_not_paid(cfg, tmp_path):
     admin, user, bill, pay, clock, _ = _setup(cfg, tmp_path)
     other = TestClient(user.app)
     other.post("/signup", data=NEW | {"username": "tester2", "phone": "010-0000-5678"})
-    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "CARD"}).json()["orderNo"]
+    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "BANK"}).json()["orderNo"]
     assert no.startswith("CC")
     pay.paid.add(no)
     assert other.post("/api/billing/check", json={"orderNo": no}).json() == {"state": "none"}       # 남의 주문은 확인할 수 없다
@@ -242,10 +242,10 @@ def test_refund_only_unused_paid_credit_goes_to_mail(cfg, tmp_path):
 
     bill.adjust(uid, won=3000)                                                      # 관리자가 넣어 준 금액은 환불 대상이 아니다
     assert user.get("/api/billing").json()["billing"]["refundable_won"] == 0
-    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "CARD"}).json()["orderNo"]
+    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "BANK"}).json()["orderNo"]
     pay.paid.add(no)
     user.post("/api/billing/check", json={"orderNo": no})
-    no2 = user.post("/api/billing/order", json={"product": "pass7", "method": "CARD"}).json()["orderNo"]
+    no2 = user.post("/api/billing/order", json={"product": "pass7", "method": "BANK"}).json()["orderNo"]
     pay.paid.add(no2)
     user.post("/api/billing/check", json={"orderNo": no2})                         # 이용권은 환불 대상이 아니다
     assert user.get("/api/billing").json()["billing"]["refundable_won"] == 5000
@@ -290,7 +290,7 @@ def a_fee_ok(admin) -> bool:
 def test_refund_blocked_when_unused_credit_is_not_above_fee(cfg, tmp_path):
     admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path, [FakeStream(["답"])])
     uid = user.get("/api/me").json()["user"]["id"]
-    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "CARD"}).json()["orderNo"]
+    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "BANK"}).json()["orderNo"]
     pay.paid.add(no)
     user.post("/api/billing/check", json={"orderNo": no})
     bill.charge(uid, 4000, "AI투자조언")                                            # 1,000원만 남음 = 수수료와 같다

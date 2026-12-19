@@ -122,7 +122,7 @@ live:
         ask: 300                # 논의 창 질문·[의견 받기]·[분석 의견] 1회(실제 사용료 약 60~190원)
       pay_base_url: "https://api.todayhero.co.kr"   # 키움페이 상점이 묶인 결제 서버(StoryAI). 결제창 값·승인 확인을 여기서 받는다
       pay_timeout_sec: 10
-      pay_methods: ["CARD", "KAKAOPAY", "NAVERPAY", "BANK"]   # 결제 화면에 보일 수단(상점이 계약한 것만)
+      pay_methods: ["BANK", "KAKAOPAY", "NAVERPAY"]   # 결제 화면에 보일 수단(상점이 계약한 것만). CARD 는 2026-12-19 중지: 카드 승인 통보가 StoryAI 에 오지 않음(키움페이 문의 중)
       key_file: "billing_ed25519.pem"   # 결제 요청 서명 키. events_db 폴더에 처음 켤 때 스스로 만든다(저장소에 올리지 않음)
       admin_max_days: 366       # 관리자가 한 번에 더하거나 뺄 수 있는 날수·충전금
       admin_max_won: 1000000

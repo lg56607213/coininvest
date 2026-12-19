@@ -129,3 +129,25 @@ def test_last_seen_is_written_only_every_few_minutes(cfg, tmp_path):
     user.get("/api/me")
     assert next(u for u in acc.list() if u["id"] == uid)["last_seen_ms"] >= first
     assert acc._seen[uid] >= first
+
+
+def test_scan_pack_needs_tool_token_and_never_calls_model(cfg, tmp_path, monkeypatch):
+    from test_advisor import SYM
+    admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path)
+    agent = admin.app.state.agent
+    agent.rows[SYM] = {"price": 100.0, "turnover_24h": 5e7, "rvol_1h": 3.0, "chg_1h": 2.0, "oi_chg_1h": 4.0}
+    agent.rows["LOWUSDT"] = {"price": 1.0, "turnover_24h": 10.0, "rvol_1h": 9.0, "chg_1h": 9.0}       # 거래대금이 작아 빠진다
+    guest = TestClient(admin.app, follow_redirects=False)
+    assert guest.get("/api/tool/scan-pack").status_code == 404                           # 비밀값이 서버에 없으면 닫혀 있다
+    token = "t" * 40
+    monkeypatch.setenv("COIN_RADAR_TOOL_TOKEN", token)
+    assert guest.get("/api/tool/scan-pack").status_code == 404
+    assert guest.get("/api/tool/scan-pack", headers={"X-Tool-Token": "x" * 40}).status_code == 404
+    assert admin.get("/api/tool/scan-pack").status_code == 404                           # 관리자 로그인으로도 열리지 않는다(도구 전용)
+    d = guest.get("/api/tool/scan-pack?top=5", headers={"X-Tool-Token": token}).json()
+    assert d["eligible"] == 1 and d["top"] == 1 and [p["symbol"] for p in d["packs"]] == [SYM]
+    p = d["packs"][0]
+    assert p["rank"] == 3.0 + 2.0 + 2.0 and "error" not in p, p.get("error")
+    assert p["long"].startswith("[포지션] 롱") and p["short"].startswith("[포지션] 숏") and "아직 진입 전" in p["long"]
+    assert p["common"].startswith(f"[관측 자료] {SYM}") and "[최근 확정 5분봉" in p["common"] and "[최근 확정 5분봉" not in p["long"]
+    assert fc.calls == []                                                               # 모델 호출 없음

@@ -290,12 +290,23 @@ class AdvisorCfg(BaseModel):
     auto: AdvisorAuto
 
 
+class ScanCfg(BaseModel):
+    """종목 훑기 자료(/api/tool/scan-pack): 모델을 부르지 않고 먼저 거르는 기준."""
+    top: int = 24
+    max_top: int = 60
+    min_turnover_24h: float = 10_000_000
+    rvol_cap: float = 5.0
+    chg_unit_pct: float = 1.0
+    oi_unit_pct: float = 2.0
+
+
 class AdviceCfg(BaseModel):
     """AI투자조언(app.live.advice): 포지션별 점수·손절가·익절가·AI 추정 확률, 꺾임 감시."""
     enabled: bool
     model: str
     effort: str
     max_tokens: int
+    scan: ScanCfg = ScanCfg()
     bars_5m: int
     bars_1h: int
     atr_len: int

@@ -52,7 +52,7 @@ from app.api import auth as auth_mod
 from app.api import landing, pages
 from app.api.landing import Showcase
 from app.api.billing import Billing, BillingError, Meter, StoryPay
-from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, host_of, login_page, parse_form, safe_next, signup_page
+from app.api.auth import ENV_ADMIN, ENV_TOOL, Auth, AuthMiddleware, client_ip, find_page, host_of, login_page, parse_form, safe_next, signup_page
 from app.common import actor
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
@@ -859,6 +859,49 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     advice = AdviceService(acfg, advisor, advice_book, _advice_context, advice_done)
     app.state.advice = advice
+    app.state.agent = agent
+
+    def _scan_pack(top: int) -> dict:
+        """종목 훑기 자료. 모델을 부르지 않는다: 실시간 값으로 먼저 거르고(거래가 몰리고 움직임이 큰 순), 고른 종목마다
+        AI투자조언에 넘기는 것과 같은 자료를 롱·숏(지금 가격에 진입 검토)으로 묶어 돌려준다."""
+        sc, now = acfg.scan, user_conditions.now_ms()
+        rank = lambda r: (min(r.get("rvol_1h") or 0, sc.rvol_cap) + abs(r.get("chg_1h") or 0) / sc.chg_unit_pct
+                          + abs(r.get("oi_chg_1h") or 0) / sc.oi_unit_pct)
+        rows = [(s, r) for s, r in list(agent.rows.items())
+                if r.get("price") and not r.get("stale") and (r.get("turnover_24h") or 0) >= sc.min_turnover_24h]
+        picked = sorted(rows, key=lambda x: rank(x[1]), reverse=True)[:max(1, min(top, sc.max_top))]
+        packs = []
+        with actor.scope(0):
+            rec = advice_book.record()["lead"]
+            for sym, r in picked:
+                item = {"symbol": sym, "price": r["price"], "rank": round(rank(r), 2)}
+                try:
+                    b5 = klines.get(sym, "5", max(acfg.bars_5m, acfg.swing_bars_5m, acfg.zone_bars_5m))["bars"]
+                    b60 = klines.get(sym, "60", acfg.bars_1h)["bars"]
+                    b3, why = _lead_bars(sym)
+                    base = _advisor_context(sym)
+                    for side in ("long", "short"):
+                        pos = {"id": 0, "symbol": sym, "side": side, "entry_price": r["price"], "held": False, "created_ms": now}
+                        text = position_context(pos, r["price"], swing_facts(b5[-acfg.swing_bars_5m:], side, acfg), b5, b60, acfg,
+                                                lead_facts(b3, b5, r["price"], side, acfg, why), rec)
+                        head, _, bars = text.partition("\n\n[최근 확정 5분봉")       # 봉 표는 두 방향이 같다 → 한 번만 싣는다
+                        item[side] = head.strip()
+                    item["common"] = f"{base}\n\n[최근 확정 5분봉{bars}"
+                except Exception as e:                      # 한 종목이 안 돼도 나머지는 준다. 숨기지 않고 이유를 적는다
+                    log.warning("scan pack %s: %r", sym, e)
+                    item["error"] = f"{type(e).__name__}: {e}"
+                packs.append(item)
+        return {"now_ms": now, "universe": len(agent.rows), "eligible": len(rows), "top": len(picked),
+                "rule": f"24시간 거래대금 {sc.min_turnover_24h:,.0f} USDT 이상 중 min(1시간 거래대금 배수, {sc.rvol_cap:g}) + |1시간 등락률| ÷ {sc.chg_unit_pct:g} "
+                        f"+ |1시간 미결제약정 변화| ÷ {sc.oi_unit_pct:g} 큰 순", "packs": packs}
+
+    @app.get("/api/tool/scan-pack", include_in_schema=False)
+    async def tool_scan_pack(request: Request, top: int = 0) -> dict:
+        """운영자 도구: 서버 환경의 비밀값을 아는 요청에만 연다(없거나 틀리면 없는 주소처럼 답한다)."""
+        want, got = os.environ.get(ENV_TOOL, ""), request.headers.get("x-tool-token", "")
+        if len(want) < 32 or not hmac.compare_digest(want.encode(), got.encode()):
+            raise HTTPException(404)
+        return await asyncio.to_thread(_scan_pack, top or acfg.scan.top)
 
     def advice_alerts(alerts: list[dict], now: int) -> list[dict]:
         """감시가 찾은 것(손절가·익절가 도달, 꺾임 조짐)을 신호로 남기고 알린 뒤, 조언을 다시 받는다."""

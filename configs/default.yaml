@@ -290,6 +290,13 @@ live:
     auto_daily_max: 20          # 최근 24시간 자동 재분석 상한(직접 누른 [다시 분석]은 세지 않는다)
     note_chars: 500             # 포지션 메모(내 생각) 글자 수 상한
     push_chars: 200             # 휴대폰 알림에 싣는 글자 수
+    scan:                       # 종목 훑기 자료(/api/tool/scan-pack, 2026-12-20 지시: "바이비트 7점 이상 롱·숏을 구독 요금제로 조회"). 모델을 부르지 않고 자료만 묶는다
+      top: 24                   # 먼저 거른 뒤 자료를 묶는 종목 수(기본)
+      max_top: 60               # 한 번에 묶는 상한
+      min_turnover_24h: 10000000  # 24시간 거래대금(USDT)이 이보다 작은 종목은 뺀다
+      rvol_cap: 5.0             # 거르는 순서 = min(1시간 거래대금 배수, 이 값) + |1시간 등락률| ÷ chg_unit_pct + |1시간 미결제약정 변화| ÷ oi_unit_pct
+      chg_unit_pct: 1.0
+      oi_unit_pct: 2.0
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"
     coingecko_page: "https://www.coingecko.com/ko/coins"

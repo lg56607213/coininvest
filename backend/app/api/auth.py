@@ -28,10 +28,12 @@ from app.common.config import AuthCfg, SiteCfg
 ENV_HASH = "COIN_RADAR_PASSWORD_HASH"
 ENV_SECRET = "COIN_RADAR_SESSION_SECRET"
 ENV_ADMIN = "COIN_RADAR_ADMIN_ID"
+ENV_TOOL = "COIN_RADAR_TOOL_TOKEN"            # 운영자 도구 주소(/api/tool/…)의 비밀값. 서버 환경 파일에만 둔다. 없으면 그 주소는 닫혀 있다
 # 로그인 없이 열리는 경로: 로그인·가입·찾기 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
 OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
               "/terms", "/privacy", "/refund",              # 약관·방침은 누구나 본다
               "/intro",                                    # 서비스 소개(로그인하지 않은 방문자가 / 에 오면 같은 화면을 본다)
+              "/api/tool/scan-pack",                       # 운영자 도구(종목 훑기 자료). 로그인 대신 서버 환경의 비밀값(ENV_TOOL)을 확인한다
               "/api/billing/notify"}                        # 결제 서버가 "이 주문을 확인하라"고 알리는 주소(확인 없이는 아무것도 주지 않는다)
 # 이용 기간이 끝난 회원에게도 열리는 경로: 결제 화면과 그 화면이 쓰는 것, 내 계정
 FREE_PATHS = {"/subscribe", "/api/me", "/api/me/password"}

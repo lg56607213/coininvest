@@ -237,7 +237,7 @@ def test_refund_only_unused_paid_credit_goes_to_mail(cfg, tmp_path):
     admin.post("/api/advisor/key", json={"key": KEY})
     uid = user.get("/api/me").json()["user"]["id"]
     v = user.get("/api/billing").json()["billing"]
-    assert v["refundable_won"] == 0 and v["refund_mail"] == "jdgp@jdgp.co.kr" and v["refund_days"] == 1
+    assert v["refundable_won"] == 0 and v["refund_mail"] == "jdgp@jdgp.co.kr" and v["refund_days"] == 1 and v["refund_fee"] == 1000
     assert user.post("/api/billing/refund").status_code == 422                     # 충전한 것이 없다
 
     bill.adjust(uid, won=3000)                                                      # 관리자가 넣어 준 금액은 환불 대상이 아니다
@@ -259,8 +259,11 @@ def test_refund_only_unused_paid_credit_goes_to_mail(cfg, tmp_path):
     pay.mail_down = False
     d = user.post("/api/billing/refund").json()
     assert d["amount"] == 5000 and d["req_no"].startswith("CR") and bill.balance(uid) == 3000 - price["ask"]
+    assert (d["fee"], d["net"]) == (1000, 4000)                                    # 거래수수료 1,000원을 빼고 환불(2026-12-19 지시)
     req, login, amount, detail = pay.refunds[-1]
     assert (login, amount) == (NEW["username"], 5000) and no in detail and no2 not in detail
+    assert "실제 환불(결제 취소) 금액 4,000원" in detail                           # 담당자 메일에 실제로 취소할 금액이 보인다
+    assert a_fee_ok(admin)
     v = d["billing"]
     assert v["refund_open"]["amount"] == 5000 and v["refundable_won"] == 0
     assert user.post("/api/billing/refund").status_code == 422                     # 처리 중에는 또 못 한다
@@ -275,4 +278,21 @@ def test_refund_only_unused_paid_credit_goes_to_mail(cfg, tmp_path):
     admin.post(f"/api/admin/refunds/{req2}/done")
     v = user.get("/api/billing").json()["billing"]
     assert v["refund_open"] is None and v["refundable_won"] == 0 and bill.balance(uid) == 3000 - price["ask"]
-    assert "1영업일" in TestClient(user.app).get("/refund").text and "jdgp@jdgp.co.kr" in TestClient(user.app).get("/refund").text
+    page = TestClient(user.app).get("/refund").text
+    assert "1영업일" in page and "jdgp@jdgp.co.kr" in page and "거래수수료 1,000원" in page and "9,000원 환불" in page
+    assert "거래수수료 1,000원" in TestClient(user.app).get("/terms").text
+
+
+def a_fee_ok(admin) -> bool:
+    return all(r["fee"] == 1000 for r in admin.get("/api/admin/users").json()["refunds"])
+
+
+def test_refund_blocked_when_unused_credit_is_not_above_fee(cfg, tmp_path):
+    admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path, [FakeStream(["답"])])
+    uid = user.get("/api/me").json()["user"]["id"]
+    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "CARD"}).json()["orderNo"]
+    pay.paid.add(no)
+    user.post("/api/billing/check", json={"orderNo": no})
+    bill.charge(uid, 4000, "AI투자조언")                                            # 1,000원만 남음 = 수수료와 같다
+    r = user.post("/api/billing/refund")
+    assert r.status_code == 422 and "거래수수료" in r.text and bill.balance(uid) == 1000 and not getattr(pay, "refunds", [])

@@ -394,7 +394,7 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False)
   <details><summary>거래소 계정이나 API 키를 연결해야 하나요?</summary><p>필요 없습니다. 코인레이더는 주문·출금을 하지 않고 거래소 계정에 접근하지도 않습니다. 공개 시세만 씁니다.</p></details>
   <details><summary>AI 점수와 확률은 믿어도 되나요?</summary><p>AI가 추정한 값이라 틀릴 수 있습니다. 그래서 화면에 항상 ‘AI 추정’이라고 적고, 조언마다 가격이 실제로 어느 쪽에 먼저 닿았는지를 따로 세어 함께 보여 드립니다.</p></details>
   <details><summary>어떤 종목을 보나요?</summary><p>바이비트 USDT 무기한 선물 종목입니다. 거래가 거의 없는 종목은 숫자가 크게 흔들려 신호에서 뺍니다.</p></details>
-  <details><summary>환불은 어떻게 하나요?</summary><p>충전한 AI 충전금 중 쓰지 않은 금액은 [이용권·충전] 화면에서 환불을 요청할 수 있고, 요청 후 1영업일 안에 처리됩니다. 이용권은 결제 즉시 이용이 시작되어 환불되지 않습니다. 자세한 내용은 <a href="/refund">환불정책</a>에 있습니다.</p></details>
+  <details><summary>환불은 어떻게 하나요?</summary><p>충전한 AI 충전금 중 쓰지 않은 금액은 [이용권·충전] 화면에서 환불을 요청할 수 있고, 거래수수료 1,000원을 뺀 금액이 요청 후 1영업일 안에 환불됩니다. 이용권은 결제 즉시 이용이 시작되어 환불되지 않습니다. 자세한 내용은 <a href="/refund">환불정책</a>에 있습니다.</p></details>
 </div></section>
 
 <section class="end"><div class="wrap">

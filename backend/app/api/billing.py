@@ -10,6 +10,7 @@
 - 환불(2026-12-17 지시): 결제해서 충전한 예치금 중 쓰지 않은 금액만 환불 요청할 수 있다(이용권·관리자가 넣어 준 금액은 제외).
   요청하면 그 금액을 충전금에서 묶어 두고(빼 두고) 결제 서버를 통해 담당자 메일로 보낸다. 담당자가 결제를 취소한 뒤 관리자 페이지에서
   [환불 완료]를 누르고, 거절하면 묶어 둔 금액을 돌려준다.
+  거래수수료(2026-12-19 지시): 실제 환불액 = 요청 금액 − refund_fee_won(1,000원). 충전금에서는 요청 금액 전부를 뺀다.
 """
 from __future__ import annotations
 
@@ -159,7 +160,7 @@ class Billing:
         return {"admin": admin, "plan": plan, "active": admin or a["until_ms"] > self._clock(), "until_ms": a["until_ms"], "credit_won": a["credit_won"],
                 "trial_days": self.c.trial_days, "prices": dict(self.c.ai_price_won), "methods": list(self.c.pay_methods),
                 "refundable_won": 0 if admin else self.refundable(user["id"]), "refund_open": None if admin else self.open_refund(user["id"]),
-                "refund_mail": self.c.refund_mail, "refund_days": self.c.refund_business_days,
+                "refund_mail": self.c.refund_mail, "refund_days": self.c.refund_business_days, "refund_fee": self.c.refund_fee_won,
                 "products": [{"code": k, "label": p["label"], "won": p["won"], "kind": "pass" if p["days"] else "credit"}
                              for k, p in self.products.items()]}
 
@@ -294,11 +295,15 @@ class Billing:
         amount = self.refundable(uid)
         if amount <= 0:
             raise BillingError("환불할 수 있는 충전금이 없습니다(결제로 충전한 금액 중 쓰지 않은 금액만 환불됩니다)")
+        fee = self.c.refund_fee_won
+        if amount <= fee:
+            raise BillingError(f"환불 가능 충전금 {amount:,}원이 거래수수료 {fee:,}원 이하라 환불할 금액이 없습니다")
         now, req_no = self._clock(), f"CR{uid}-{secrets.token_hex(8)}"
         with self._lock:
             orders = self._paid_credit(uid)
         kst = lambda ms: time.strftime("%Y-%m-%d %H:%M", time.gmtime(ms / 1000 + 9 * 3600))
         detail = (f"회원 이름: {name or '-'} (회원 번호 {uid})\n요청 시각: {kst(now)} (KST)\n"
+                  f"환불 요청 충전금 {amount:,}원 − 거래수수료 {fee:,}원 = 실제 환불(결제 취소) 금액 {amount - fee:,}원\n"
                   "결제로 충전한 내역(취소할 결제를 여기서 고르세요):\n"
                   + "\n".join(f"  - {o[0]} · {o[1]:,}원 · {kst(o[2])}" for o in orders))
         with self._lock:
@@ -317,7 +322,7 @@ class Billing:
                 self._add(uid, "back", won=amount, ref="환불 요청을 보내지 못해 되돌림")
                 self.db.commit()
             raise
-        return {"req_no": req_no, "amount": amount}
+        return {"req_no": req_no, "amount": amount, "fee": fee, "net": amount - fee}
 
     def refunds(self, limit: int = 50) -> list[dict]:
         """관리자 표: 처리 중인 것 먼저, 그다음 최근 것."""

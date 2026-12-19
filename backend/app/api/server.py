@@ -505,7 +505,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             if billing is not None and u["role"] != "admin":
                 u["billing"] = billing.peek(u["id"])
         names = {u["id"]: (u["name"], u["username"]) for u in users}
-        refunds = [r | {"name": names.get(r["user_id"], ("?", "?"))[0], "username": names.get(r["user_id"], ("?", "?"))[1]}
+        refunds = [r | {"name": names.get(r["user_id"], ("?", "?"))[0], "username": names.get(r["user_id"], ("?", "?"))[1],
+                        "fee": billing.c.refund_fee_won}
                    for r in billing.refunds()] if billing is not None else []
         return {"users": users, "resets": accounts.resets(), "billing": billing is not None, "refunds": refunds}
 

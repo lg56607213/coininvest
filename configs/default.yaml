@@ -128,6 +128,7 @@ live:
       admin_max_won: 1000000
       refund_mail: jdgp@jdgp.co.kr     # 충전금 환불 요청이 가는 곳(2026-12-17 지시). 실제 발송은 결제 서버(StoryAI)가 한다
       refund_business_days: 1          # "환불은 1영업일 소요" 안내
+      refund_fee_won: 1000             # 충전금 환불 때 거래수수료로 빼는 금액(2026-12-19 지시). 회사 잘못(중복 결제 등)은 전액 환불
     company:                    # 약관·화면 아래 사업자 정보(전자상거래법 표시)
       service: "코인레이더(Coin Radar)"
       name: "주식회사 제이디엔드"

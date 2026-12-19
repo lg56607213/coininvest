@@ -30,7 +30,7 @@ function render(d) {
   $("admRefundBox").hidden = !billing;
   $("admRefundN").textContent = `${rf.filter((r) => r.status === "REQUESTED").length}건 대기`;
   $("admRefunds").innerHTML = rf.map((r) => `<div class="urow"><div class="who"><b>${esc(r.name)}</b> <span class="dim">${esc(r.username)}</span>
-      <b style="margin-left:8px">${r.amount.toLocaleString("ko-KR")}원</b>
+      <b style="margin-left:8px">${r.amount.toLocaleString("ko-KR")}원</b> <span class="dim">(수수료 ${(r.fee ?? 0).toLocaleString("ko-KR")}원 제외 → 환불 ${Math.max(0, r.amount - (r.fee ?? 0)).toLocaleString("ko-KR")}원)</span>
       <div class="meta">요청 ${kstFull(r.created_ms)} · ${esc(r.req_no)}${r.done_ms ? ` · 처리 ${kstFull(r.done_ms)}` : ""}</div>
       <div class="meta" style="white-space:pre-wrap">${esc(r.detail)}</div></div>
     <span class="tag ${r.status === "REQUESTED" ? "pending" : r.status === "DONE" ? "active" : "rejected"}">${RSTATE[r.status] || esc(r.status)}</span>

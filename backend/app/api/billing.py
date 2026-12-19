@@ -127,6 +127,11 @@ class Billing:
               req_no TEXT PRIMARY KEY, user_id INTEGER NOT NULL, amount INTEGER NOT NULL,
               status TEXT NOT NULL DEFAULT 'REQUESTED', created_ms INTEGER NOT NULL, done_ms INTEGER, detail TEXT NOT NULL DEFAULT '');
         """)
+        for table, col, decl in (("billing_orders", "refunded_won", "INTEGER NOT NULL DEFAULT 0"),      # 결제 취소(환불)한 금액 기록
+                                 ("billing_orders", "refunded_ms", "INTEGER"),
+                                 ("billing_accounts", "notified_until_ms", "INTEGER")):                 # 만료 임박 알림을 보낸 기한
+            if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
         self.db.commit()
         self._until: dict[int, int] = {}                   # 요청마다 보는 값이라 기억해 둔다(바뀌면 지운다)
 
@@ -162,6 +167,7 @@ class Billing:
                 "trial_days": self.c.trial_days, "prices": dict(self.c.ai_price_won), "methods": list(self.c.pay_methods),
                 "refundable_won": 0 if admin else self.refundable(user["id"]), "refund_open": None if admin else self.open_refund(user["id"]),
                 "refund_mail": self.c.refund_mail, "refund_days": self.c.refund_business_days, "refund_fee": self.c.refund_fee_won,
+                "soon_ms": int(self.c.expiry_push_days * DAY_MS),      # 이만큼 남으면 이용 화면 위에 '곧 끝납니다' 띠를 보인다
                 "products": [{"code": k, "label": p["label"], "won": p["won"], "kind": "pass" if p["days"] else "credit"}
                              for k, p in self.products.items()]}
 
@@ -333,28 +339,29 @@ class Billing:
         return [dict(zip(("req_no", "user_id", "amount", "status", "created_ms", "done_ms", "detail"), r)) for r in rows]
 
     # ---- 관리자 대시보드 --------------------------------------------------------------------
-    def overview(self, days: int = 14) -> dict:
-        """관리자 화면용 집계. 날짜는 KST 기준 하루 단위. 금액은 결제 완료(PAID) 주문만 센다(환불로 취소한 금액은 빼지 않는다 —
-        취소는 결제 서버에서 하고 여기에는 환불 요청 기록만 있다)."""
+    def overview(self, days: int = 14, paid_limit: int | None = 200) -> dict:
+        """관리자 화면용 집계. 날짜는 KST 기준 하루 단위. won 은 결제 완료(PAID) 금액, refund_won 은 그 주문들에 적어 둔 취소(환불) 금액이다
+        (취소는 결제 서버에서 하고, 여기에는 관리자가 적은 금액과 충전금 환불 완료분만 있다). 순매출 = won − refund_won."""
         now = self._clock()
         day0 = (now + KST_MS) // DAY_MS                     # 오늘(KST)의 날 번호
         start = lambda d: d * DAY_MS - KST_MS               # 그 날 0시(KST)의 시각
         kind = lambda code: "pass" if self.products.get(code, {}).get("days") else "credit"
         label = lambda code: self.products.get(code, {}).get("label", code)
         with self._lock:
-            paid = self.db.execute("SELECT order_no, user_id, product, amount, paid_ms FROM billing_orders WHERE status = 'PAID' "
+            paid = self.db.execute("SELECT order_no, user_id, product, amount, paid_ms, refunded_won FROM billing_orders WHERE status = 'PAID' "
                                    "ORDER BY paid_ms DESC, rowid DESC").fetchall()
             stuck = self.db.execute("SELECT order_no, user_id, product, amount, created_ms FROM billing_orders WHERE status = 'READY' "
                                     "AND created_ms < ? AND created_ms > ? ORDER BY created_ms DESC, rowid DESC LIMIT 100",
                                     (now - self.c.stuck_order_min * 60_000, now - self.c.stuck_order_days * DAY_MS)).fetchall()
-            accts = self.db.execute("SELECT user_id, until_ms, credit_won FROM billing_accounts").fetchall()
+            accts = self.db.execute("SELECT user_id, until_ms, credit_won, notified_until_ms FROM billing_accounts").fetchall()
             use = self.db.execute("SELECT user_id, ts, won, kind, ref FROM billing_ledger WHERE kind = 'use' "
                                   "OR (kind = 'back' AND ref LIKE '%실패 환급')").fetchall()
             pending = self.db.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM billing_refunds WHERE status = 'REQUESTED'").fetchone()
-        sums = {k: {"won": 0, "n": 0, "pass_won": 0, "credit_won": 0} for k in ("today", "d7", "d30", "all")}
+        sums = {k: {"won": 0, "n": 0, "pass_won": 0, "credit_won": 0, "refund_won": 0} for k in ("today", "d7", "d30", "all")}
         series = [{"day": start(day0 - i), "won": 0, "n": 0} for i in range(days - 1, -1, -1)]
         per_user: dict[int, dict] = {}
-        for no, uid, code, amount, ts in paid:
+        blank = lambda: {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0, "refund_won": 0}
+        for no, uid, code, amount, ts, back in paid:
             ago = day0 - (ts + KST_MS) // DAY_MS
             for key, lim in (("today", 0), ("d7", 6), ("d30", 29), ("all", 10 ** 9)):
                 if ago <= lim:
@@ -362,17 +369,19 @@ class Billing:
                     s["won"] += amount
                     s["n"] += 1
                     s[kind(code) + "_won"] += amount
+                    s["refund_won"] += back
             if 0 <= ago < days:
                 series[days - 1 - ago]["won"] += amount
                 series[days - 1 - ago]["n"] += 1
-            u = per_user.setdefault(uid, {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0})
+            u = per_user.setdefault(uid, blank())
             u["paid_won"] += amount
             u["paid_n"] += 1
-            u["passes"] += kind(code) == "pass"
+            u["refund_won"] += back
+            u["passes"] += kind(code) == "pass" and back < amount       # 전액 취소한 이용권은 '이용권 회원'으로 세지 않는다
         ai = {"d7_n": 0, "d7_won": 0, "all_n": 0, "all_won": 0}
         for uid, ts, won, k, _ref in use:                   # 실패해서 돌려준 호출은 횟수·금액에서 뺀다
             n = 1 if k == "use" else -1
-            u = per_user.setdefault(uid, {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0})
+            u = per_user.setdefault(uid, blank())
             u["ai_n"] += n
             u["ai_won"] -= won
             ai["all_n"] += n
@@ -380,13 +389,15 @@ class Billing:
             if day0 - (ts + KST_MS) // DAY_MS <= 6:
                 ai["d7_n"] += n
                 ai["d7_won"] -= won
-        accounts = {uid: {"until_ms": until, "credit_won": credit, "active": until > now, "days_left": round((until - now) / DAY_MS, 1)}
-                    for uid, until, credit in accts}
+        accounts = {uid: {"until_ms": until, "credit_won": credit, "active": until > now, "days_left": round((until - now) / DAY_MS, 1),
+                          "notified": noti == until}                # 이 기한에 대해 만료 임박 알림을 보냈는가
+                    for uid, until, credit, noti in accts}
         return {"now": now, "sums": sums, "series": series, "ai": ai, "per_user": per_user, "accounts": accounts,
                 "credit_total": sum(a["credit_won"] for a in accounts.values()),
                 "refund_pending": {"n": pending[0], "won": pending[1]},
-                "paid": [{"order_no": no, "user_id": uid, "product": label(code), "kind": kind(code), "amount": amount, "paid_ms": ts}
-                         for no, uid, code, amount, ts in paid[:200]],
+                "paid": [{"order_no": no, "user_id": uid, "product": label(code), "kind": kind(code), "amount": amount, "paid_ms": ts,
+                          "refunded_won": back} for no, uid, code, amount, ts, back in paid[:paid_limit]],
+                "paid_total": len(paid),
                 "stuck": [{"order_no": no, "user_id": uid, "product": label(code), "amount": amount, "created_ms": ts}
                           for no, uid, code, amount, ts in stuck],
                 "expiring_days": self.c.expiring_days, "stuck_min": self.c.stuck_order_min}
@@ -394,11 +405,11 @@ class Billing:
     def history(self, user_id: int, limit: int = 100) -> dict:
         """한 회원의 장부와 주문(관리자 화면 '내역')."""
         with self._lock:
-            orders = self.db.execute("SELECT order_no, product, amount, status, created_ms, paid_ms FROM billing_orders WHERE user_id = ? "
-                                     "ORDER BY created_ms DESC LIMIT ?", (user_id, limit)).fetchall()
+            orders = self.db.execute("SELECT order_no, product, amount, status, created_ms, paid_ms, refunded_won FROM billing_orders WHERE user_id = ? "
+                                     "ORDER BY created_ms DESC, rowid DESC LIMIT ?", (user_id, limit)).fetchall()
         return {"ledger": self.ledger(user_id, limit),
                 "orders": [{"order_no": o[0], "product": self.products.get(o[1], {}).get("label", o[1]), "amount": o[2], "status": o[3],
-                            "created_ms": o[4], "paid_ms": o[5]} for o in orders]}
+                            "created_ms": o[4], "paid_ms": o[5], "refunded_won": o[6]} for o in orders]}
 
     def decide_refund(self, req_no: str, done: bool) -> None:
         """done: 결제를 취소(환불)했다. 거절: 묶어 둔 충전금을 회원에게 돌려준다."""
@@ -406,12 +417,48 @@ class Billing:
             r = self.db.execute("SELECT user_id, amount FROM billing_refunds WHERE req_no = ? AND status = 'REQUESTED'", (req_no,)).fetchone()
             if r is None:
                 raise BillingError("처리할 환불 요청이 없습니다")
-            self.db.execute("UPDATE billing_refunds SET status = ?, done_ms = ? WHERE req_no = ?", ("DONE" if done else "REJECTED", self._clock(), req_no))
+            now = self._clock()
+            self.db.execute("UPDATE billing_refunds SET status = ?, done_ms = ? WHERE req_no = ?", ("DONE" if done else "REJECTED", now, req_no))
             if not done:
                 self._add(r[0], "back", won=r[1], ref=f"환불 요청 거절로 되돌림 ({req_no})")
+            else:                                          # 실제로 취소한 금액(요청액 − 수수료)을 그 회원의 충전 결제에 최근 것부터 적는다 → 매출에서 빠진다
+                left = max(0, r[1] - self.c.refund_fee_won)
+                rows = self.db.execute("SELECT order_no, amount, refunded_won, product FROM billing_orders WHERE user_id = ? AND status = 'PAID' "
+                                       "ORDER BY paid_ms DESC, rowid DESC", (r[0],)).fetchall()
+                for no, amount, back, code in rows:
+                    take = min(left, amount - back) if self.products.get(code, {}).get("credit") else 0
+                    if take > 0:
+                        self.db.execute("UPDATE billing_orders SET refunded_won = refunded_won + ?, refunded_ms = ? WHERE order_no = ?", (take, now, no))
+                        left -= take
             self.db.commit()
 
-    def adjust(self, user_id: int, days: float = 0, won: int = 0) -> dict:
+    def set_order_refund(self, order_no: str, won: int) -> None:
+        """결제 완료 주문에 '결제 서버에서 취소(환불)한 금액'을 적는다(0 이면 지움). 매출 집계에서 빠질 뿐, 기간·충전금은 바꾸지 않는다."""
+        with self._lock:
+            o = self.db.execute("SELECT amount FROM billing_orders WHERE order_no = ? AND status = 'PAID'", (order_no or "",)).fetchone()
+            if o is None:
+                raise BillingError("결제 완료 주문이 아닙니다")
+            if not 0 <= won <= o[0]:
+                raise BillingError(f"취소 금액은 0원부터 결제 금액 {o[0]:,}원까지입니다")
+            self.db.execute("UPDATE billing_orders SET refunded_won = ?, refunded_ms = ? WHERE order_no = ?",
+                            (won, self._clock() if won else None, order_no))
+            self.db.commit()
+
+    def expiring(self, force: bool = False) -> list[dict]:
+        """이용 기간이 곧 끝나는 계정. 저절로 보낼 때는 expiry_push_days 안이면서 이 기한으로 아직 알리지 않은 계정만,
+        force(관리자가 누름)면 expiring_days 안의 계정 모두."""
+        now = self._clock()
+        with self._lock:
+            rows = self.db.execute("SELECT user_id, until_ms, notified_until_ms FROM billing_accounts WHERE until_ms > ? AND until_ms <= ?",
+                                   (now, now + int((self.c.expiring_days if force else self.c.expiry_push_days) * DAY_MS))).fetchall()
+        return [{"user_id": u, "until_ms": until, "left_ms": until - now} for u, until, noti in rows if force or noti != until]
+
+    def mark_notified(self, user_id: int, until_ms: int) -> None:
+        with self._lock:
+            self.db.execute("UPDATE billing_accounts SET notified_until_ms = ? WHERE user_id = ?", (until_ms, user_id))
+            self.db.commit()
+
+    def adjust(self, user_id: int, days: float = 0, won: int = 0, ref: str = "관리자 조정") -> dict:
         """관리자가 직접 더하거나 뺀다(환불 뒤 회수, 보상). 충전금은 0 아래로 내려가지 않는다."""
         a = self.account(user_id)
         if won < 0 and a["credit_won"] + won < 0:
@@ -419,9 +466,21 @@ class Billing:
         if abs(days) > self.c.admin_max_days or abs(won) > self.c.admin_max_won:
             raise BillingError("한 번에 바꿀 수 있는 범위를 넘었습니다")
         with self._lock:
-            self._add(user_id, "admin", won=won, days=days, ref="관리자 조정")
+            self._add(user_id, "admin", won=won, days=days, ref=ref)
             self.db.commit()
         return self.account(user_id)
+
+    def bulk_adjust(self, user_ids: list[int], days: float, won: int, reason: str) -> dict:
+        """여러 회원에게 한꺼번에 기간·충전금을 준다(보상·이벤트). 빼는 것은 받지 않는다. 한 명이 안 돼도 나머지는 준다."""
+        if days < 0 or won < 0 or (not days and not won):
+            raise BillingError("일괄 지급은 더하는 것만 됩니다(기간 또는 충전금을 0보다 크게)")
+        if days > self.c.admin_max_days or won > self.c.admin_max_won:
+            raise BillingError("한 번에 바꿀 수 있는 범위를 넘었습니다")
+        ref, done = f"일괄 지급: {reason.strip() or '사유 없음'}"[:120], 0
+        for u in user_ids:
+            self.adjust(u, days, won, ref)
+            done += 1
+        return {"done": done, "days": days, "won": won}
 
 
 class Meter:

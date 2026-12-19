@@ -198,7 +198,7 @@ def test_admin_adjusts_period_and_credit(cfg, tmp_path):
     assert admin.get("/api/admin/users").json()["billing"] is True
     before = user.get("/api/billing").json()["billing"]["until_ms"]
     d = admin.post(f"/api/admin/users/{uid}/billing", json={"days": 2, "won": 3000}).json()
-    assert row(d)["billing"] == {"until_ms": before + 2 * DAY_MS, "credit_won": 3000, "active": True, "days_left": 5.0}   # 무료 3일 + 2일
+    assert row(d)["billing"] == {"until_ms": before + 2 * DAY_MS, "credit_won": 3000, "active": True, "days_left": 5.0, "notified": False}   # 무료 3일 + 2일
     assert admin.post(f"/api/admin/users/{uid}/billing", json={"won": -5000}).status_code == 422       # 0 아래로는 못 뺀다
     assert admin.post(f"/api/admin/users/{uid}/billing", json={"days": 99999}).status_code == 422
     assert admin.post("/api/admin/users/999/billing", json={"days": 1}).status_code == 404

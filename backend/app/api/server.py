@@ -29,6 +29,8 @@ GET /admin · GET /api/admin/users · POST /api/admin/users/{id}/{action} · /ap
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
 import logging
 import threading
@@ -47,6 +49,7 @@ import os
 import secrets
 
 from app.api.accounts import AccountError, Accounts
+from app.api.adminops import AdminOps, OpsError
 from app.api.oauth import OAuth, OAuthError
 from app.api import auth as auth_mod
 from app.api import landing, pages
@@ -180,6 +183,28 @@ class BillingAdjust(BaseModel):
     won: int = 0
 
 
+class BulkGrant(BaseModel):
+    target: str
+    days: float = 0
+    won: int = 0
+    reason: str = ""
+
+
+class OrderRefund(BaseModel):
+    won: int
+
+
+class NoticeIn(BaseModel):
+    title: str
+    body: str = ""
+    days: float = 0
+    push: bool = False
+
+
+class NoteIn(BaseModel):
+    text: str
+
+
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                coin_info: CoinInfoService | None = None, push: PushService | None = None,
                advisor: AdvisorService | None = None, oauth: OAuth | None = None, billing: Billing | None = None) -> FastAPI:
@@ -189,11 +214,14 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if start_agent:
             await agent.start()
         watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
+        expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
         try:
             yield
         finally:
             if watcher:
                 watcher.cancel()
+            if expiry:
+                expiry.cancel()
             if start_agent:
                 await agent.stop()
 
@@ -220,6 +248,10 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         billing = None
     auth.billing = billing
     auth.site = agent.live.server.site               # 홈페이지 주소와 이용 화면 주소 나누기
+    adm_cfg = agent.live.server.admin
+    ops = None if accounts is None else AdminOps(events_db, adm_cfg.notice_title_chars, adm_cfg.notice_body_chars, adm_cfg.note_chars,
+                                                 **({"clock": billing._clock} if billing is not None else {}))
+    app.state.ops = ops
     advisor.meter = Meter(billing) if billing is not None else None
     auth_mod.FOOTER = pages.footer(company)
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
@@ -519,28 +551,187 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         names = {u["id"]: (u["name"], u["username"]) for u in users}
         who = lambda r: r | {"name": names.get(r["user_id"], ("?", "?"))[0], "username": names.get(r["user_id"], ("?", "?"))[1]}
         refunds = [who(r) | {"fee": billing.c.refund_fee_won} for r in billing.refunds()] if billing is not None else []
+        memos = ops.latest_notes()
+        for u in users:
+            u["memo"] = memos.get(u["id"])
         out = {"users": users, "resets": accounts.resets(), "billing": billing is not None, "refunds": refunds,
-               "logins": accounts.logins(), "app_url": auth.site.app_url.rstrip("/"), "now": int(time.time() * 1000)}
+               "logins": accounts.logins(), "app_url": auth.site.app_url.rstrip("/"), "now": int(time.time() * 1000),
+               "notices": ops.notices(live_only=False), "push_ready": bool(push.ready), "notice_max_days": adm_cfg.notice_max_days}
         if billing is not None:                              # 대시보드: 결제·이용 기간·충전금·AI 이용 집계
             ov = billing.overview()
             for u in users:
                 if u["role"] != "admin":
-                    u["stats"] = ov["per_user"].get(u["id"], {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0})
+                    u["stats"] = ov["per_user"].get(u["id"], {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0, "refund_won": 0})
                     if u.get("billing"):
                         u["billing"]["days_left"] = ov["accounts"][u["id"]]["days_left"]
+                        u["billing"]["notified"] = ov["accounts"][u["id"]]["notified"]
                         u["plan"] = ("pass" if u["stats"]["passes"] else "trial") if u["billing"]["active"] else "expired"
                     else:
                         u["plan"] = "new"                    # 가입만 하고 아직 들어오지 않음(무료 기간 시작 전)
             out |= {"now": ov["now"], "sums": ov["sums"], "pay_series": ov["series"], "ai": ov["ai"], "credit_total": ov["credit_total"],
                     "refund_pending": ov["refund_pending"], "paid": [who(p) for p in ov["paid"]], "stuck": [who(p) for p in ov["stuck"]],
-                    "expiring_days": ov["expiring_days"], "stuck_min": ov["stuck_min"]}
+                    "expiring_days": ov["expiring_days"], "stuck_min": ov["stuck_min"], "paid_total": ov["paid_total"],
+                    "expiry_push": bill_cfg.expiry_push, "expiry_push_days": bill_cfg.expiry_push_days}
         return out
+
+    def expiry_notify(force: bool = False) -> dict:
+        """이용 기간이 곧 끝나는 회원의 기기로 알림을 보낸다(기한마다 한 번, force 면 다시). 휴대폰 알림을 켜지 않은 회원에게는 가지 않는다."""
+        out = {"targets": 0, "sent": 0}
+        if billing is None:
+            return out
+        live = {u["id"] for u in accounts.list() if u["role"] != "admin" and u["status"] == "active"}
+        for a in billing.expiring(force):
+            if a["user_id"] not in live:
+                continue
+            h = max(1, a["left_ms"] // 3_600_000)
+            left = f"{h // 24}일 {h % 24}시간" if h >= 24 else f"{h}시간"
+            r = push.send({"title": "코인레이더 · 이용 기간이 곧 끝납니다", "url": "/subscribe", "tag": "billing:expiry",
+                           "body": f"이용 기간이 약 {left} 남았습니다. 이어서 쓰려면 [이용권·충전]에서 이용권을 결제해 주세요."}, owner=a["user_id"])
+            billing.mark_notified(a["user_id"], a["until_ms"])
+            out["targets"] += 1
+            out["sent"] += r["sent"]
+        return out
+
+    async def expiry_loop() -> None:
+        while True:
+            await asyncio.sleep(bill_cfg.expiry_check_min * 60)
+            if billing is None or not bill_cfg.expiry_push:
+                continue
+            try:
+                r = await asyncio.to_thread(expiry_notify)
+                if r["targets"]:
+                    log.info("billing: expiry notice targets %s sent %s", r["targets"], r["sent"])
+            except Exception:
+                log.exception("expiry loop failed")
+
+    def _csv(name: str, rows: list[list]) -> Response:
+        """엑셀에서 바로 열리는 CSV(UTF-8 BOM). 수식으로 읽힐 수 있는 글자로 시작하는 칸은 앞에 ' 를 붙인다."""
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        for r in rows:
+            w.writerow([("'" + c) if isinstance(c, str) and c[:1] in ("=", "+", "-", "@", "\t", "\r") else c for c in r])
+        return Response("\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+    @app.get("/api/admin/export/{what}.csv")
+    async def admin_export(what: str) -> Response:
+        """회원 목록·결제 내역 내려받기(2026-12-20 지시). 관리자만."""
+        kst = lambda ms: "" if not ms else datetime.fromtimestamp(ms / 1000, timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+        d = await asyncio.to_thread(admin_view)
+        day = kst(d["now"])[:10]
+        if what == "users":
+            plan = {"pass": "이용권", "trial": "무료 체험", "expired": "만료", "new": "가입만 함"}
+            rows = [["회원번호", "아이디", "이름", "구분", "상태", "가입 일시", "가입 방법", "이용 상태", "이용 기한", "남은 일수", "충전금(원)",
+                     "누적 결제(원)", "결제 건수", "취소·환불(원)", "AI 이용(회)", "AI 차감(원)", "마지막 접속", "마지막 로그인", "최근 메모"]]
+            for u in d["users"]:
+                b, s = u.get("billing") or {}, u.get("stats") or {}
+                rows.append([u["id"], u["username"], u["name"], "관리자" if u["role"] == "admin" else "회원", u["status_name"], kst(u["created_ms"]),
+                             {"google": "구글", "kakao": "카카오"}.get(u.get("via"), "아이디"), plan.get(u.get("plan"), ""), kst(b.get("until_ms")),
+                             b.get("days_left", "") if b.get("active") else "", b.get("credit_won", ""), s.get("paid_won", ""), s.get("paid_n", ""),
+                             s.get("refund_won", ""), s.get("ai_n", ""), s.get("ai_won", ""), kst(u.get("last_seen_ms")), kst(u.get("last_login_ms")),
+                             (u.get("memo") or {}).get("text", "")])
+            return _csv(f"coininvest-members-{day}.csv", rows)
+        if what == "payments" and billing is not None:
+            names = {u["id"]: (u["username"], u["name"]) for u in d["users"]}
+            ov = await asyncio.to_thread(billing.overview, 14, None)
+            rows = [["결제 일시", "주문번호", "아이디", "이름", "상품", "구분", "결제 금액(원)", "취소·환불(원)", "순금액(원)"]]
+            for p in ov["paid"]:
+                un, nm = names.get(p["user_id"], ("?", "?"))
+                rows.append([kst(p["paid_ms"]), p["order_no"], un, nm, p["product"], "이용권" if p["kind"] == "pass" else "AI 충전", p["amount"],
+                             p["refunded_won"], p["amount"] - p["refunded_won"]])
+            return _csv(f"coininvest-payments-{day}.csv", rows)
+        raise HTTPException(404, f"없는 자료: {what}")
+
+    @app.get("/api/notices")
+    async def notices_live() -> dict:
+        """이용 화면 위에 띄우는 공지(로그인한 회원 누구나, 이용 기간이 끝난 회원도)."""
+        return {"notices": await asyncio.to_thread(ops.notices) if ops is not None else []}
+
+    @app.post("/api/admin/notices")
+    async def admin_notice_add(body: NoticeIn, request: Request) -> dict:
+        need_accounts()
+        if body.days > adm_cfg.notice_max_days:
+            raise HTTPException(422, f"공지 기간은 {adm_cfg.notice_max_days:g}일까지입니다(0 = 내릴 때까지)")
+        try:
+            n = await asyncio.to_thread(ops.add_notice, body.title, body.body, body.days, (me(request) or {}).get("id"))
+        except OpsError as e:
+            raise HTTPException(422, str(e)) from None
+        pushed = None
+        if body.push and push.ready:                       # 휴대폰 알림을 켠 모든 회원 기기로도 보낸다
+            pushed = await asyncio.to_thread(push.send, {"title": f"코인레이더 공지 · {n['title']}", "body": n["body"] or n["title"], "url": "/",
+                                                         "tag": f"notice:{n['id']}"}, False, None, None, True)
+        log.info("admin: notice %s pushed %s", n["id"], pushed)
+        return {"pushed": pushed} | await asyncio.to_thread(admin_view)
+
+    @app.post("/api/admin/notices/{nid}/end")
+    async def admin_notice_end(nid: int) -> dict:
+        need_accounts()
+        try:
+            await asyncio.to_thread(ops.end_notice, nid)
+        except OpsError as e:
+            raise HTTPException(422, str(e)) from None
+        return await asyncio.to_thread(admin_view)
+
+    @app.post("/api/admin/users/{uid}/notes")
+    async def admin_user_note(uid: int, body: NoteIn, request: Request) -> dict:
+        if need_accounts().get(uid) is None:
+            raise HTTPException(404, f"없는 회원: {uid}")
+        try:
+            await asyncio.to_thread(ops.add_note, uid, body.text, (me(request) or {}).get("id"))
+        except OpsError as e:
+            raise HTTPException(422, str(e)) from None
+        return await asyncio.to_thread(_history, uid)
+
+    def _history(uid: int) -> dict:
+        h = billing.history(uid) if billing is not None else {"ledger": [], "orders": []}
+        return h | {"notes": ops.notes(uid)}
+
+    @app.post("/api/admin/orders/{order_no}/refund")
+    async def admin_order_refund(order_no: str, body: OrderRefund, request: Request) -> dict:
+        """결제 서버에서 취소(환불)한 금액을 적는다 → 매출 집계에서 빠진다. 기간·충전금은 바꾸지 않는다."""
+        if billing is None:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        try:
+            await asyncio.to_thread(billing.set_order_refund, order_no, body.won)
+        except BillingError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("admin: order refund mark %s %s by %s", order_no, body.won, (me(request) or {}).get("id"))
+        return await asyncio.to_thread(admin_view)
+
+    BULK_TARGETS = {"all": "이용 중이거나 만료된 회원 모두", "pass": "이용권 회원", "trial": "무료 체험 회원", "expired": "만료된 회원", "soon": "만료 임박 회원"}
+
+    @app.post("/api/admin/billing/bulk")
+    async def admin_bulk(body: BulkGrant, request: Request) -> dict:
+        """여러 회원에게 한꺼번에 기간·충전금 지급(보상·이벤트). 정지 회원과 아직 한 번도 들어오지 않은 회원은 뺀다."""
+        if billing is None:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        if body.target not in BULK_TARGETS:
+            raise HTTPException(422, f"대상은 {' | '.join(BULK_TARGETS)} 중 하나")
+        d = await asyncio.to_thread(admin_view)
+        soon = lambda u: u["billing"]["active"] and u["billing"]["days_left"] <= d["expiring_days"]
+        ids = [u["id"] for u in d["users"] if u["role"] != "admin" and u["status"] == "active" and u.get("billing")
+               and (body.target == "all" or (soon(u) if body.target == "soon" else u.get("plan") == body.target))]
+        try:
+            r = await asyncio.to_thread(billing.bulk_adjust, ids, body.days, body.won, body.reason)
+        except BillingError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("admin: bulk grant %s n=%s days %s won %s by %s", body.target, r["done"], body.days, body.won, (me(request) or {}).get("id"))
+        return {"bulk": r} | await asyncio.to_thread(admin_view)
+
+    @app.post("/api/admin/billing/expiry-notify")
+    async def admin_expiry_notify(request: Request) -> dict:
+        """만료 임박 회원(expiring_days 안)에게 지금 알림을 보낸다."""
+        if billing is None:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        r = await asyncio.to_thread(expiry_notify, True)
+        log.info("admin: expiry notify targets %s sent %s by %s", r["targets"], r["sent"], (me(request) or {}).get("id"))
+        return {"notified": r} | await asyncio.to_thread(admin_view)
 
     @app.get("/api/admin/users/{uid}/history")
     async def admin_user_history(uid: int) -> dict:
-        if billing is None or need_accounts().get(uid) is None:
+        if need_accounts().get(uid) is None:
             raise HTTPException(404, f"없는 회원: {uid}")
-        return await asyncio.to_thread(billing.history, uid)
+        return await asyncio.to_thread(_history, uid)
 
     @app.post("/api/admin/orders/{order_no}/check")
     async def admin_order_check(order_no: str, request: Request) -> dict:

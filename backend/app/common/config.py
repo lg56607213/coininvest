@@ -128,6 +128,9 @@ class BillingCfg(BaseModel):
     refund_fee_won: int = Field(default=1000, ge=0)   # 충전금 환불 때 빼는 거래수수료(원)
     stuck_order_min: int = Field(default=10, ge=1)    # 결제창을 연 뒤 이 시간이 지나도 끝나지 않은 주문을 관리자 화면에 '미완료'로 보인다
     stuck_order_days: int = Field(default=14, ge=1)   # 미완료 주문을 보여 주는 기간
+    expiry_push_days: float = Field(default=1, gt=0)  # 저절로 보내는 만료 알림과 이용 화면 위 띠는 이만큼 남았을 때(무료 3일 회원에게 가입 직후 보내지 않도록 expiring_days 와 따로 둔다)
+    expiry_push: bool = True                          # 만료가 가까워지면(expiring_days) 그 회원 기기로 알림을 한 번 보낸다
+    expiry_check_min: int = Field(default=30, ge=1)   # 만료 임박 회원을 찾는 간격(분)
     expiring_days: float = Field(default=3, gt=0)     # 이용 기간이 이만큼 남으면 '만료 임박'
 
 
@@ -151,6 +154,14 @@ class SiteCfg(BaseModel):
     cookie_domain: str = ""               # 로그인 쿠키를 함께 쓸 도메인(예: .coininvest.co.kr). Host 가 여기에 속할 때만 붙인다
 
 
+class AdminCfg(BaseModel):
+    """관리자 운영 도구(app.api.adminops): 공지·회원 메모 글자 수 상한."""
+    notice_title_chars: int = 60
+    notice_body_chars: int = 500
+    notice_max_days: float = 90
+    note_chars: int = 1000
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
@@ -158,6 +169,7 @@ class ServerCfg(BaseModel):
     billing: BillingCfg
     company: CompanyCfg
     site: SiteCfg = SiteCfg()
+    admin: AdminCfg = AdminCfg()
 
 
 class BaselineCfg(BaseModel):

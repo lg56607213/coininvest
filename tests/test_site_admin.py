@@ -13,6 +13,7 @@ from test_accounts import NEW, _app
 from test_auth import PW
 from test_billing import _setup
 
+DAY = 86_400_000
 WWW, APEX, APP = "https://www.coininvest.co.kr", "https://coininvest.co.kr", "https://r.coininvest.co.kr"
 
 
@@ -87,9 +88,9 @@ def test_admin_dashboard_numbers(cfg, tmp_path):
     row = next(u for u in d["users"] if u["id"] == uid)
     assert row["plan"] == "pass" and row["billing"]["credit_won"] == 4000
     assert row["billing"]["days_left"] == round(b.trial_days + b.pass_days - (b.stuck_order_min + 1) / 1440, 1)
-    assert row["stats"] == {"paid_won": b.pass_won + 5000, "paid_n": 2, "passes": 1, "ai_n": 1, "ai_won": 1000}
+    assert row["stats"] == {"paid_won": b.pass_won + 5000, "paid_n": 2, "passes": 1, "ai_n": 1, "ai_won": 1000, "refund_won": 0}
     assert row["last_seen_ms"] and row["last_login_ms"]
-    assert d["sums"]["all"] == {"won": b.pass_won + 5000, "n": 2, "pass_won": b.pass_won, "credit_won": 5000}
+    assert d["sums"]["all"] == {"won": b.pass_won + 5000, "n": 2, "pass_won": b.pass_won, "credit_won": 5000, "refund_won": 0}
     assert d["sums"]["today"]["won"] == b.pass_won + 5000 and d["pay_series"][-1] == {"day": d["pay_series"][-1]["day"], "won": b.pass_won + 5000, "n": 2}
     assert len(d["pay_series"]) == 14 and d["credit_total"] == 4000 and d["ai"]["all_n"] == 1 and d["ai"]["d7_won"] == 1000
     assert [p["order_no"] for p in d["paid"]] == [credit, paid] and d["paid"][0]["username"] == NEW["username"]
@@ -151,3 +152,111 @@ def test_scan_pack_needs_tool_token_and_never_calls_model(cfg, tmp_path, monkeyp
     assert p["long"].startswith("[포지션] 롱") and p["short"].startswith("[포지션] 숏") and "아직 진입 전" in p["long"]
     assert p["common"].startswith(f"[관측 자료] {SYM}") and "[최근 확정 5분봉" in p["common"] and "[최근 확정 5분봉" not in p["long"]
     assert fc.calls == []                                                               # 모델 호출 없음
+
+
+def test_refund_marks_reduce_sales_and_refund_done_marks_credit_orders(cfg, tmp_path):
+    b = cfg.live.server.billing
+    admin, user, bill, pay, clock, _ = _setup(cfg, tmp_path)
+    uid = user.get("/api/me").json()["user"]["id"]
+    nos = {}
+    for prod in ("pass7", "credit5000", "credit10000"):
+        nos[prod] = user.post("/api/billing/order", json={"product": prod, "method": "BANK"}).json()["orderNo"]
+        pay.paid.add(nos[prod])
+        user.post("/api/billing/check", json={"orderNo": nos[prod]})
+        clock.t += 1000
+    total = b.pass_won + 15000
+    assert admin.post(f"/api/admin/orders/{nos['pass7']}/refund", json={"won": b.pass_won + 1}).status_code == 422      # 결제 금액보다 크게는 안 된다
+    assert admin.post("/api/admin/orders/CW0-none/refund", json={"won": 100}).status_code == 422
+    assert user.post(f"/api/admin/orders/{nos['pass7']}/refund", json={"won": 100}).status_code == 403
+    d = admin.post(f"/api/admin/orders/{nos['pass7']}/refund", json={"won": b.pass_won}).json()                         # 이용권 결제 전액 취소 기록
+    assert d["sums"]["all"]["won"] == total and d["sums"]["all"]["refund_won"] == b.pass_won
+    row = next(u for u in d["users"] if u["id"] == uid)
+    assert row["stats"]["refund_won"] == b.pass_won and row["stats"]["passes"] == 0 and row["plan"] == "trial"
+    assert row["billing"]["credit_won"] == 15000                                           # 기간·충전금은 그대로(관리자가 따로 조정)
+    assert next(p for p in d["paid"] if p["order_no"] == nos["pass7"])["refunded_won"] == b.pass_won
+    d = admin.post(f"/api/admin/orders/{nos['pass7']}/refund", json={"won": 0}).json()     # 잘못 적었으면 0으로 지운다
+    assert d["sums"]["all"]["refund_won"] == 0
+
+    r = user.post("/api/billing/refund").json()                                            # 충전금 15,000원 환불 요청 → 완료 처리
+    assert r["amount"] == 15000 and r["net"] == 15000 - b.refund_fee_won
+    d = admin.post(f"/api/admin/refunds/{r['req_no']}/done").json()
+    back = {p["order_no"]: p["refunded_won"] for p in d["paid"]}
+    assert back[nos["credit10000"]] == 10000 and back[nos["credit5000"]] == 5000 - b.refund_fee_won and back[nos["pass7"]] == 0
+    assert d["sums"]["all"]["refund_won"] == 15000 - b.refund_fee_won                      # 실제 취소한 금액(수수료 제외)만큼 매출에서 빠진다
+    h = admin.get(f"/api/admin/users/{uid}/history").json()
+    assert {o["order_no"]: o["refunded_won"] for o in h["orders"]} == back
+
+    csv_text = admin.get("/api/admin/export/payments.csv")
+    assert csv_text.status_code == 200 and csv_text.content.startswith(b"\xef\xbb\xbf") and "attachment" in csv_text.headers["content-disposition"]
+    lines = csv_text.content.decode("utf-8-sig").strip().splitlines()
+    assert lines[0].startswith("결제 일시,주문번호,아이디") and len(lines) == 4
+    assert f"{nos['credit10000']},{NEW['username']},{NEW['name']},AI 충전 10,000원,AI 충전,10000,10000,0" in lines[1].replace('"', "")
+    users_csv = admin.get("/api/admin/export/users.csv").content.decode("utf-8-sig")
+    assert users_csv.splitlines()[0].startswith("회원번호,아이디,이름") and NEW["username"] in users_csv and "admin" in users_csv
+    assert user.get("/api/admin/export/users.csv").status_code == 403 and admin.get("/api/admin/export/nothing.csv").status_code == 404
+
+
+def test_notices_notes_and_bulk_grant(cfg, tmp_path):
+    b = cfg.live.server.billing
+    admin, user, bill, pay, clock, _ = _setup(cfg, tmp_path)
+    uid = user.get("/api/me").json()["user"]["id"]
+    user.get("/api/billing")
+    assert user.get("/api/notices").json() == {"notices": []}
+    assert user.post("/api/admin/notices", json={"title": "x"}).status_code == 403
+    assert admin.post("/api/admin/notices", json={"title": "  "}).status_code == 422
+    assert admin.post("/api/admin/notices", json={"title": "x", "days": cfg.live.server.admin.notice_max_days + 1}).status_code == 422
+    d = admin.post("/api/admin/notices", json={"title": "점검 안내", "body": "오늘 밤 10분 점검합니다", "days": 1}).json()
+    admin.post("/api/admin/notices", json={"title": "계속 보이는 공지"})
+    assert d["notices"][0]["title"] == "점검 안내" and d["notices"][0]["live"] and d["pushed"] is None
+    assert [n["title"] for n in user.get("/api/notices").json()["notices"]] == ["계속 보이는 공지", "점검 안내"]
+    clock.t += DAY + 1                                                                     # 기간이 지난 공지는 저절로 내려간다
+    live = user.get("/api/notices").json()["notices"]
+    assert [n["title"] for n in live] == ["계속 보이는 공지"]
+    d = admin.post(f"/api/admin/notices/{live[0]['id']}/end").json()
+    assert user.get("/api/notices").json()["notices"] == [] and len(d["notices"]) == 2 and not any(n["live"] for n in d["notices"])
+    assert admin.post(f"/api/admin/notices/{live[0]['id']}/end").status_code == 422
+    clock.t += int(b.trial_days * DAY)                                                     # 이용 기간이 끝난 회원도 공지는 본다
+    assert user.get("/api/watch").status_code == 402 and user.get("/api/notices").status_code == 200
+
+    assert user.post(f"/api/admin/users/{uid}/notes", json={"text": "x"}).status_code == 403
+    assert admin.post(f"/api/admin/users/{uid}/notes", json={"text": " "}).status_code == 422
+    assert admin.post("/api/admin/users/999/notes", json={"text": "x"}).status_code == 404
+    admin.post(f"/api/admin/users/{uid}/notes", json={"text": "카드 중복 결제 문의 → 취소 안내"})
+    h = admin.post(f"/api/admin/users/{uid}/notes", json={"text": "=계좌이체로 다시 결제함"}).json()
+    assert [n["text"] for n in h["notes"]] == ["=계좌이체로 다시 결제함", "카드 중복 결제 문의 → 취소 안내"] and "ledger" in h
+    row = next(u for u in admin.get("/api/admin/users").json()["users"] if u["id"] == uid)
+    assert row["memo"]["text"] == "=계좌이체로 다시 결제함" and row["memo"]["n"] == 2
+    assert "'=계좌이체로 다시 결제함" in admin.get("/api/admin/export/users.csv").content.decode("utf-8-sig")      # 엑셀 수식으로 읽히지 않게
+    assert "memo" not in user.get("/api/me").json()["user"]                                # 회원에게는 보이지 않는다
+
+    assert admin.post("/api/admin/billing/bulk", json={"target": "nobody", "days": 1}).status_code == 422
+    assert admin.post("/api/admin/billing/bulk", json={"target": "all", "days": -1}).status_code == 422
+    assert admin.post("/api/admin/billing/bulk", json={"target": "all"}).status_code == 422
+    assert user.post("/api/admin/billing/bulk", json={"target": "all", "days": 1}).status_code == 403
+    assert admin.post("/api/admin/billing/bulk", json={"target": "pass", "days": 3}).json()["bulk"]["done"] == 0      # 이용권 회원이 없다
+    d = admin.post("/api/admin/billing/bulk", json={"target": "expired", "days": 3, "won": 1000, "reason": "점검 보상"}).json()
+    row = next(u for u in d["users"] if u["id"] == uid)
+    assert d["bulk"]["done"] == 1 and row["billing"]["active"] and row["billing"]["days_left"] == 3.0 and row["billing"]["credit_won"] == 1000
+    assert user.get("/api/watch").status_code == 200
+    assert admin.get(f"/api/admin/users/{uid}/history").json()["ledger"][0]["ref"] == "일괄 지급: 점검 보상"
+
+
+def test_expiry_notice_goes_once_per_period(cfg, tmp_path):
+    b = cfg.live.server.billing
+    admin, user, bill, pay, clock, _ = _setup(cfg, tmp_path)
+    uid = user.get("/api/me").json()["user"]["id"]
+    v = user.get("/api/billing").json()["billing"]
+    assert v["soon_ms"] == int(b.expiry_push_days * DAY)
+    assert bill.expiring() == []                                                           # 무료 3일 회원에게 가입 직후에는 보내지 않는다
+    assert [a["user_id"] for a in bill.expiring(force=True)] == [uid]                       # 관리자 화면의 '곧 끝나는 회원'(3일 안)에는 있다
+    clock.t += int((b.trial_days - b.expiry_push_days) * DAY) + 1
+    assert [a["user_id"] for a in bill.expiring()] == [uid]
+    d = admin.post("/api/admin/billing/expiry-notify").json()                              # 휴대폰 알림을 켠 기기가 없어도 '보냄'으로 적는다
+    assert d["notified"] == {"targets": 1, "sent": 0}
+    assert next(u for u in d["users"] if u["id"] == uid)["billing"]["notified"] is True
+    assert bill.expiring() == []                                                           # 같은 기한에는 다시 보내지 않는다
+    bill.adjust(uid, days=0.5)                                                             # 기한이 바뀌면(연장) 새 기한에 대해 다시 알린다
+    assert bill.expiring() == []                                                           # 아직 하루 넘게 남았다
+    clock.t += DAY // 2
+    assert [a["user_id"] for a in bill.expiring()] == [uid]
+    assert user.post("/api/admin/billing/expiry-notify").status_code == 403

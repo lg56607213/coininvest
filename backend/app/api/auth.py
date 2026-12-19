@@ -36,7 +36,7 @@ OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifes
               "/api/tool/scan-pack",                       # 운영자 도구(종목 훑기 자료). 로그인 대신 서버 환경의 비밀값(ENV_TOOL)을 확인한다
               "/api/billing/notify"}                        # 결제 서버가 "이 주문을 확인하라"고 알리는 주소(확인 없이는 아무것도 주지 않는다)
 # 이용 기간이 끝난 회원에게도 열리는 경로: 결제 화면과 그 화면이 쓰는 것, 내 계정
-FREE_PATHS = {"/subscribe", "/api/me", "/api/me/password"}
+FREE_PATHS = {"/subscribe", "/api/me", "/api/me/password", "/api/notices"}
 FREE_PREFIXES = ("/api/billing", "/static/")
 FOOTER = ""
 AGREE_SOCIAL = '<p class="dim" style="margin-top:10px">구글·카카오로 시작하면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보처리방침</a>에 동의한 것으로 봅니다.</p>'                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)

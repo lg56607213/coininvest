@@ -88,7 +88,7 @@ def test_guest_root_and_intro(cfg, tmp_path):
     assert r.status_code == 200 and "/signup" in r.text and "/static/app.js" not in r.text
     assert guest.get("/intro").status_code == 200
     assert guest.get("/api/watch").status_code == 401                               # 소개 화면이 열려도 API 는 잠겨 있다
-    assert guest.get("/admin", follow_redirects=False).headers["location"] == "/login"
+    assert guest.get("/admin", follow_redirects=False).headers["location"] == "/login?next=/admin"
     assert user.post("/signup", data=NEW, follow_redirects=False).status_code == 303
     assert "/static/app.js" in user.get("/").text                                   # 로그인하면 / 는 앱 화면
     assert "내 화면으로" in user.get("/intro").text

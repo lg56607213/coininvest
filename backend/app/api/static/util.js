@@ -17,7 +17,7 @@ export function pct(v) { return v == null ? '<span class="dim">…</span>'
   : `<span class="${v > 0 ? "up" : v < 0 ? "down" : ""}">${sign(v)}</span>`; }
 export async function api(path, opts) {
   const r = await fetch(path, opts);
-  if (r.status === 401) { location.href = "/login"; throw new Error("로그인이 필요합니다"); }
+  if (r.status === 401) { location.href = "/login?next=" + encodeURIComponent(location.pathname); throw new Error("로그인이 필요합니다"); }
   if (r.status === 402) { location.href = "/subscribe"; throw new Error("이용 기간이 끝났습니다"); }
   const body = await r.json().catch(() => null);
   if (!r.ok) throw new Error(body?.detail || `요청 실패 (${r.status})`);

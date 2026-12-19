@@ -5,7 +5,7 @@
 | 서버 | AWS Lightsail `coin-radar` · 서울(ap-northeast-2a) · Ubuntu 24.04 · 2GB/2vCPU/60GB · 월 $12 |
 | 고정 IP | `coin-radar-ip` (SSH 전용) |
 | 방화벽 | SSH(22)만 허용. HTTP/HTTPS 포트는 열지 않음 |
-| 접속 주소 | https://www.coininvest.co.kr (맨주소 coininvest.co.kr 동일) |
+| 접속 주소 | 홈페이지 https://coininvest.co.kr · https://www.coininvest.co.kr / 이용 화면 https://r.coininvest.co.kr / 관리자 https://coininvest.co.kr/admin (`configs/default.yaml` `live.server.site`) |
 | 외부 연결 | Cloudflare Tunnel `coin-radar` → 서버 127.0.0.1:8765 |
 | 접근 제한 | 자체 비밀번호 화면(`app/api/auth.py`). 해시·세션 비밀값은 서버 `/etc/coin-radar.env`(600)에만. 로그인 1년 유지, IP당 5회 실패 시 15분·전체 1시간 30회 실패 시 차단 |
 | DNS | coininvest.co.kr 네임서버 = Cloudflare (가비아에서 변경) |

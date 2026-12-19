@@ -106,6 +106,8 @@ class AuthCfg(BaseModel):
     max_signups_per_hour: int = Field(ge=1)
     oauth_state_min: int = Field(ge=1)
     oauth_timeout_sec: float = Field(gt=0)
+    seen_write_min: int = Field(default=5, ge=1)      # 회원의 '마지막 접속' 시각을 이 간격으로만 고쳐 적는다(요청마다 쓰지 않게)
+    login_log_limit: int = Field(default=200, ge=10)  # 관리자 화면에 보이는 로그인 기록 수
 
 
 class BillingCfg(BaseModel):
@@ -124,6 +126,9 @@ class BillingCfg(BaseModel):
     refund_mail: str = "jdgp@jdgp.co.kr"   # 충전금 환불 요청을 받는 담당자 메일(실제 발송은 결제 서버의 storyai.coin.refund-mail)
     refund_business_days: int = 1         # 회원에게 안내하는 환불 소요 기간(영업일)
     refund_fee_won: int = Field(default=1000, ge=0)   # 충전금 환불 때 빼는 거래수수료(원)
+    stuck_order_min: int = Field(default=10, ge=1)    # 결제창을 연 뒤 이 시간이 지나도 끝나지 않은 주문을 관리자 화면에 '미완료'로 보인다
+    stuck_order_days: int = Field(default=14, ge=1)   # 미완료 주문을 보여 주는 기간
+    expiring_days: float = Field(default=3, gt=0)     # 이용 기간이 이만큼 남으면 '만료 임박'
 
 
 class CompanyCfg(BaseModel):
@@ -138,12 +143,21 @@ class CompanyCfg(BaseModel):
     effective: str
 
 
+class SiteCfg(BaseModel):
+    """주소 나누기(2026-12-19 지시): 홈페이지 주소(home_hosts)에서는 소개 화면만 보이고, 이용 화면은 app_url 에서 연다.
+    요청의 Host 가 home_hosts 에 없으면(로컬 PC·시험) 아무것도 바꾸지 않는다."""
+    app_url: str = ""                     # 이용 화면 주소(끝에 / 없이). 비면 나누지 않는다
+    home_hosts: list[str] = []            # 홈페이지로 쓰는 Host 들
+    cookie_domain: str = ""               # 로그인 쿠키를 함께 쓸 도메인(예: .coininvest.co.kr). Host 가 여기에 속할 때만 붙인다
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
     auth: AuthCfg
     billing: BillingCfg
     company: CompanyCfg
+    site: SiteCfg = SiteCfg()
 
 
 class BaselineCfg(BaseModel):

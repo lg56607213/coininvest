@@ -28,6 +28,7 @@ from app.common import actor
 from app.common.config import BillingCfg
 
 DAY_MS = 86_400_000
+KST_MS = 9 * 3_600_000               # 관리자 집계의 하루는 KST 기준
 
 
 class BillingError(ValueError):
@@ -330,6 +331,74 @@ class Billing:
             rows = self.db.execute("SELECT req_no, user_id, amount, status, created_ms, done_ms, detail FROM billing_refunds "
                                    "WHERE status != 'FAILED' ORDER BY status != 'REQUESTED', created_ms DESC LIMIT ?", (limit,)).fetchall()
         return [dict(zip(("req_no", "user_id", "amount", "status", "created_ms", "done_ms", "detail"), r)) for r in rows]
+
+    # ---- 관리자 대시보드 --------------------------------------------------------------------
+    def overview(self, days: int = 14) -> dict:
+        """관리자 화면용 집계. 날짜는 KST 기준 하루 단위. 금액은 결제 완료(PAID) 주문만 센다(환불로 취소한 금액은 빼지 않는다 —
+        취소는 결제 서버에서 하고 여기에는 환불 요청 기록만 있다)."""
+        now = self._clock()
+        day0 = (now + KST_MS) // DAY_MS                     # 오늘(KST)의 날 번호
+        start = lambda d: d * DAY_MS - KST_MS               # 그 날 0시(KST)의 시각
+        kind = lambda code: "pass" if self.products.get(code, {}).get("days") else "credit"
+        label = lambda code: self.products.get(code, {}).get("label", code)
+        with self._lock:
+            paid = self.db.execute("SELECT order_no, user_id, product, amount, paid_ms FROM billing_orders WHERE status = 'PAID' "
+                                   "ORDER BY paid_ms DESC, rowid DESC").fetchall()
+            stuck = self.db.execute("SELECT order_no, user_id, product, amount, created_ms FROM billing_orders WHERE status = 'READY' "
+                                    "AND created_ms < ? AND created_ms > ? ORDER BY created_ms DESC, rowid DESC LIMIT 100",
+                                    (now - self.c.stuck_order_min * 60_000, now - self.c.stuck_order_days * DAY_MS)).fetchall()
+            accts = self.db.execute("SELECT user_id, until_ms, credit_won FROM billing_accounts").fetchall()
+            use = self.db.execute("SELECT user_id, ts, won, kind, ref FROM billing_ledger WHERE kind = 'use' "
+                                  "OR (kind = 'back' AND ref LIKE '%실패 환급')").fetchall()
+            pending = self.db.execute("SELECT COUNT(*), COALESCE(SUM(amount), 0) FROM billing_refunds WHERE status = 'REQUESTED'").fetchone()
+        sums = {k: {"won": 0, "n": 0, "pass_won": 0, "credit_won": 0} for k in ("today", "d7", "d30", "all")}
+        series = [{"day": start(day0 - i), "won": 0, "n": 0} for i in range(days - 1, -1, -1)]
+        per_user: dict[int, dict] = {}
+        for no, uid, code, amount, ts in paid:
+            ago = day0 - (ts + KST_MS) // DAY_MS
+            for key, lim in (("today", 0), ("d7", 6), ("d30", 29), ("all", 10 ** 9)):
+                if ago <= lim:
+                    s = sums[key]
+                    s["won"] += amount
+                    s["n"] += 1
+                    s[kind(code) + "_won"] += amount
+            if 0 <= ago < days:
+                series[days - 1 - ago]["won"] += amount
+                series[days - 1 - ago]["n"] += 1
+            u = per_user.setdefault(uid, {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0})
+            u["paid_won"] += amount
+            u["paid_n"] += 1
+            u["passes"] += kind(code) == "pass"
+        ai = {"d7_n": 0, "d7_won": 0, "all_n": 0, "all_won": 0}
+        for uid, ts, won, k, _ref in use:                   # 실패해서 돌려준 호출은 횟수·금액에서 뺀다
+            n = 1 if k == "use" else -1
+            u = per_user.setdefault(uid, {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0})
+            u["ai_n"] += n
+            u["ai_won"] -= won
+            ai["all_n"] += n
+            ai["all_won"] -= won
+            if day0 - (ts + KST_MS) // DAY_MS <= 6:
+                ai["d7_n"] += n
+                ai["d7_won"] -= won
+        accounts = {uid: {"until_ms": until, "credit_won": credit, "active": until > now, "days_left": round((until - now) / DAY_MS, 1)}
+                    for uid, until, credit in accts}
+        return {"now": now, "sums": sums, "series": series, "ai": ai, "per_user": per_user, "accounts": accounts,
+                "credit_total": sum(a["credit_won"] for a in accounts.values()),
+                "refund_pending": {"n": pending[0], "won": pending[1]},
+                "paid": [{"order_no": no, "user_id": uid, "product": label(code), "kind": kind(code), "amount": amount, "paid_ms": ts}
+                         for no, uid, code, amount, ts in paid[:200]],
+                "stuck": [{"order_no": no, "user_id": uid, "product": label(code), "amount": amount, "created_ms": ts}
+                          for no, uid, code, amount, ts in stuck],
+                "expiring_days": self.c.expiring_days, "stuck_min": self.c.stuck_order_min}
+
+    def history(self, user_id: int, limit: int = 100) -> dict:
+        """한 회원의 장부와 주문(관리자 화면 '내역')."""
+        with self._lock:
+            orders = self.db.execute("SELECT order_no, product, amount, status, created_ms, paid_ms FROM billing_orders WHERE user_id = ? "
+                                     "ORDER BY created_ms DESC LIMIT ?", (user_id, limit)).fetchall()
+        return {"ledger": self.ledger(user_id, limit),
+                "orders": [{"order_no": o[0], "product": self.products.get(o[1], {}).get("label", o[1]), "amount": o[2], "status": o[3],
+                            "created_ms": o[4], "paid_ms": o[5]} for o in orders]}
 
     def decide_refund(self, req_no: str, done: bool) -> None:
         """done: 결제를 취소(환불)했다. 거절: 묶어 둔 충전금을 회원에게 돌려준다."""

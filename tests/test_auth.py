@@ -41,7 +41,7 @@ def test_requires_login_and_keeps_session(cfg):
     r = c.get("/", follow_redirects=False)                 # 로그인 전 첫 화면은 서비스 소개
     assert r.status_code == 200 and "/signup" in r.text and "app.js" not in r.text
     r = c.get("/admin", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/login"
+    assert r.status_code == 303 and r.headers["location"] == "/login?next=/admin"
     assert c.get("/login").status_code == 200
     assert c.post("/login", data={"username": "admin", "password": "wrong"}).status_code == 401
     r = c.post("/login", data={"username": "admin", "password": PW}, follow_redirects=False)

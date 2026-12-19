@@ -110,6 +110,8 @@ live:
       # 간편 로그인(구글·카카오). 앱 키는 서버 환경변수에만(COIN_RADAR_GOOGLE_CLIENT_ID/SECRET, COIN_RADAR_KAKAO_CLIENT_ID/SECRET), 없으면 버튼이 안 보임
       oauth_state_min: 10       # 간편 로그인을 시작한 뒤 이 시간 안에 돌아와야 한다
       oauth_timeout_sec: 10     # 구글·카카오 서버 응답을 기다리는 시간
+      seen_write_min: 5         # 회원의 '마지막 접속' 시각을 고쳐 적는 간격(분)
+      login_log_limit: 200      # 관리자 화면에 보이는 로그인 기록 수
     # 이용권·AI 충전(2026-12-17 지시). 회원 계정이 켜진 서버에서만 동작한다. 금액은 부가세 포함 결제 금액(원)
     billing:
       enabled: true
@@ -128,7 +130,17 @@ live:
       admin_max_won: 1000000
       refund_mail: jdgp@jdgp.co.kr     # 충전금 환불 요청이 가는 곳(2026-12-17 지시). 실제 발송은 결제 서버(StoryAI)가 한다
       refund_business_days: 1          # "환불은 1영업일 소요" 안내
+      stuck_order_min: 10              # 결제창을 연 뒤 이 시간이 지나도 끝나지 않은 주문 = 관리자 화면 '미완료 주문'
+      stuck_order_days: 14             # 미완료 주문을 보여 주는 기간(일)
+      expiring_days: 3                 # 이용 기간이 이만큼 남으면 관리자 화면 '만료 임박'
       refund_fee_won: 1000             # 충전금 환불 때 거래수수료로 빼는 금액(2026-12-19 지시). 회사 잘못(중복 결제 등)은 전액 환불
+    # 주소 나누기(2026-12-19 지시): coininvest.co.kr · www = 홈페이지(소개), r.coininvest.co.kr = 이용 화면.
+    # 요청의 Host 가 home_hosts 일 때만 적용되므로 로컬 PC(127.0.0.1)에서는 아무것도 바뀌지 않는다.
+    # 구글 로그인 돌아오는 주소와 결제 서버 통보 주소는 www 그대로 둔다(/auth/·/api/ 는 홈페이지 주소에서도 받는다).
+    site:
+      app_url: "https://r.coininvest.co.kr"
+      home_hosts: ["coininvest.co.kr", "www.coininvest.co.kr"]
+      cookie_domain: ".coininvest.co.kr"   # 로그인 쿠키를 세 주소가 함께 쓴다
     company:                    # 약관·화면 아래 사업자 정보(전자상거래법 표시)
       service: "코인레이더(Coin Radar)"
       name: "주식회사 제이디엔드"

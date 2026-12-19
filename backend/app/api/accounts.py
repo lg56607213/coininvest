@@ -24,7 +24,8 @@ STATUS = {"pending": "승인 대기", "active": "사용 중", "rejected": "거�
 ACTIONS = {"approve": (("pending", "rejected"), "active"), "reject": (("pending",), "rejected"),
            "suspend": (("active",), "suspended"), "restore": (("suspended",), "active")}
 HOUR_MS = 3_600_000
-COLS = ("id", "username", "name", "phone_tail", "role", "status", "created_ms", "decided_ms", "last_login_ms", "sver")
+COLS = ("id", "username", "name", "phone_tail", "role", "status", "created_ms", "decided_ms", "last_login_ms", "sver", "last_seen_ms")
+LOGIN_KINDS = {"login": "아이디 로그인", "signup": "가입", "google": "구글 로그인", "kakao": "카카오 로그인"}
 
 
 class AccountError(ValueError):
@@ -54,7 +55,12 @@ class Accounts:
             CREATE TABLE IF NOT EXISTS oauth_ids (
               provider TEXT NOT NULL, sub TEXT NOT NULL, user_id INTEGER NOT NULL, created_ms INTEGER NOT NULL,
               PRIMARY KEY (provider, sub));
+            CREATE TABLE IF NOT EXISTS login_log (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, ts INTEGER NOT NULL, kind TEXT NOT NULL);
         """)
+        if "last_seen_ms" not in {r[1] for r in self.db.execute("PRAGMA table_info(users)")}:
+            self.db.execute("ALTER TABLE users ADD COLUMN last_seen_ms INTEGER")      # 마지막으로 화면을 쓴 시각(로그인 유지 중에도 갱신)
+        self._seen: dict[int, int] = {}                    # 회원 → 마지막 접속을 적은 시각(자주 쓰지 않게)
         # 승인제를 없앴다(2026-12-17): 승인을 기다리던 신청은 바로 쓸 수 있게 한다. 거절·정지는 그대로 둔다
         self.db.execute("UPDATE users SET status = 'active', decided_ms = ? WHERE status = 'pending'", (clock(),))
         self.db.commit()
@@ -158,6 +164,7 @@ class Accounts:
                              "VALUES (?,?,?,?,?,?,?,?)", (username, name, pw_hash, self._mac(phone), phone[-4:], "active", now, now))
         except sqlite3.IntegrityError:
             raise AccountError("이미 쓰고 있는 아이디입니다") from None
+        self._logged(cur.lastrowid, "signup")
         return self.get(cur.lastrowid)
 
     def _room(self) -> None:
@@ -178,7 +185,7 @@ class Accounts:
             u = self.get(r[0])
             if not u or u["status"] != "active":
                 return None, "사용이 정지된 계정입니다" if u and u["status"] == "suspended" else "쓸 수 없는 계정입니다"
-            self._exec("UPDATE users SET last_login_ms = ? WHERE id = ?", (self._clock(), u["id"]))
+            self._logged(u["id"], provider)
             return self.get(u["id"]), ""
         try:
             self._room()
@@ -196,7 +203,9 @@ class Accounts:
                                       (username, name, "", "active", now, now))
                 self.db.execute("INSERT INTO oauth_ids (provider, sub, user_id, created_ms) VALUES (?,?,?,?)",
                                 (provider, sub, cur.lastrowid, now))
-                self.db.execute("UPDATE users SET last_login_ms = ? WHERE id = ?", (now, cur.lastrowid))
+                self.db.execute("UPDATE users SET last_login_ms = ?, last_seen_ms = ? WHERE id = ?", (now, now, cur.lastrowid))
+                self.db.execute("INSERT INTO login_log (user_id, ts, kind) VALUES (?,?,?)", (cur.lastrowid, now, "signup"))
+                self.db.execute("INSERT INTO login_log (user_id, ts, kind) VALUES (?,?,?)", (cur.lastrowid, now, provider))
                 self.db.commit()
             except sqlite3.IntegrityError:
                 self.db.rollback()
@@ -218,8 +227,35 @@ class Accounts:
         if u["status"] != "active":
             return None, {"pending": "관리자 승인을 기다리는 중입니다", "rejected": "가입이 승인되지 않았습니다",
                           "suspended": "사용이 정지된 계정입니다"}.get(u["status"], bad)
-        self._exec("UPDATE users SET last_login_ms = ? WHERE id = ?", (self._clock(), u["id"]))
+        self._logged(u["id"], "login")
         return self.get(u["id"]), ""
+
+    def _logged(self, uid: int, kind: str) -> None:
+        """로그인 시각과 기록을 남긴다(관리자 화면 '접속')."""
+        now = self._clock()
+        with self._lock:
+            self.db.execute("UPDATE users SET last_login_ms = ?, last_seen_ms = ? WHERE id = ?", (now, now, uid))
+            self.db.execute("INSERT INTO login_log (user_id, ts, kind) VALUES (?,?,?)", (uid, now, kind))
+            self.db.commit()
+        self._seen[uid] = now
+        self._cache.clear()
+
+    def touch(self, uid: int) -> None:
+        """로그인을 유지한 채 화면을 쓰는 회원의 마지막 접속 시각. seen_write_min 분에 한 번만 적는다."""
+        now = self._clock()
+        if now - self._seen.get(uid, 0) < self.c.seen_write_min * 60_000:
+            return
+        self._seen[uid] = now
+        with self._lock:
+            self.db.execute("UPDATE users SET last_seen_ms = ? WHERE id = ?", (now, uid))
+            self.db.commit()
+
+    def logins(self, limit: int | None = None) -> list[dict]:
+        """최근 로그인 기록(새것부터)."""
+        with self._lock:
+            rows = self.db.execute("SELECT l.ts, l.kind, l.user_id, u.username, u.name FROM login_log l JOIN users u ON u.id = l.user_id "
+                                   "ORDER BY l.id DESC LIMIT ?", (limit or self.c.login_log_limit,)).fetchall()
+        return [{"ts": r[0], "kind": r[1], "kind_name": LOGIN_KINDS.get(r[1], r[1]), "user_id": r[2], "username": r[3], "name": r[4]} for r in rows]
 
     def _dummy(self) -> str:
         if not hasattr(self, "_dummy_hash"):

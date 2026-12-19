@@ -282,7 +282,9 @@ def _record(d: dict) -> str:
 지난 결과가 다음 결과를 보장하지는 않습니다.</p>"""
 
 
-def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False) -> str:
+def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "") -> str:
+    """app: 이용 화면 주소(홈페이지 주소에서 열렸을 때만 채워진다). 시작하기·로그인·내 화면 버튼이 그 주소로 간다."""
+    app = e(app)
     ok = d.get("ok")
     facts = ""
     if ok:
@@ -291,10 +293,13 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False)
     if d.get("record"):
         facts += f'<div><b class="num">{d["record"]["decided"]:,}건</b>결과까지 대조한 AI 조언</div>'
     facts = f'<div class="facts" data-enter="3">{facts}</div>' if facts else ""
-    go = ('<a class="btn pri" href="/">내 화면으로</a>' if logged_in else
-          f'<a class="btn pri" href="/signup">{b.trial_days:g}일 무료로 시작하기</a><a class="btn" href="/login">로그인</a>')
-    top = ('<a class="btn sm pri" href="/">내 화면으로</a>' if logged_in else
-           '<a class="btn sm login" href="/login">로그인</a><a class="btn sm pri" href="/signup">무료로 시작</a>')
+    go = (f'<a class="btn pri" href="{app}/">내 화면으로</a>' if logged_in else
+          f'<a class="btn pri" href="{app}/signup">{b.trial_days:g}일 무료로 시작하기</a><a class="btn" href="{app}/login">로그인</a>')
+    top = (f'<a class="btn sm pri" href="{app}/">내 화면으로</a>' if logged_in else
+           f'<a class="btn sm login" href="{app}/login">로그인</a><a class="btn sm pri" href="{app}/signup">무료로 시작</a>')
+    # 홈 화면에 설치한 앱이나 알림을 눌러 홈페이지 주소로 들어온 경우(주소 뒤에 #/… 가 붙는다)는 이용 화면으로 바로 보낸다
+    hop = (f'<script>(function(){{var a="{app}";if(location.hash.length>1||matchMedia("(display-mode: standalone)").matches)'
+           f'location.replace(a+"/"+location.hash);}})();</script>') if app else ""
     reg = f" | 통신판매업 신고 {e(c.mail_order_no)}" if c.mail_order_no else ""
     p_adv, p_ask = b.ai_price_won.get("advice", 0), b.ai_price_won.get("ask", 0)
     sample = _sample(d)
@@ -409,5 +414,5 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False)
   <p>{e(c.addr)} | {e(c.tel)} | {e(c.email)}</p>
   <p>코인레이더는 관측 정보와 AI 참고 의견을 제공하며 투자 자문·매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있고, 투자 판단과 결과의 책임은 이용자에게 있습니다.</p>
 </div></footer>
-<script>{_JS}</script>
+{hop}<script>{_JS}</script>
 </body></html>"""

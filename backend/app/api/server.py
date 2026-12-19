@@ -32,6 +32,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 from collections.abc import AsyncIterable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -51,7 +52,7 @@ from app.api import auth as auth_mod
 from app.api import landing, pages
 from app.api.landing import Showcase
 from app.api.billing import Billing, BillingError, Meter, StoryPay
-from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, login_page, parse_form, signup_page
+from app.api.auth import ENV_ADMIN, Auth, AuthMiddleware, client_ip, find_page, host_of, login_page, parse_form, safe_next, signup_page
 from app.common import actor
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
@@ -218,6 +219,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     if accounts is None:
         billing = None
     auth.billing = billing
+    auth.site = agent.live.server.site               # 홈페이지 주소와 이용 화면 주소 나누기
     advisor.meter = Meter(billing) if billing is not None else None
     auth_mod.FOOTER = pages.footer(company)
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
@@ -267,10 +269,10 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     app.add_middleware(AuthMiddleware, auth=auth)
 
     @app.get("/login", include_in_schema=False)
-    async def login_form() -> Response:
+    async def login_form(request: Request) -> Response:
         if not auth.enabled:
             return RedirectResponse("/", status_code=303)
-        return HTMLResponse(login_page(accounts=True, social=oauth.providers()))
+        return HTMLResponse(login_page(accounts=True, social=oauth.providers(), next=request.query_params.get("next", "")))
 
     LOCKED = "잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"
 
@@ -280,7 +282,17 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     def _set_cookie(resp: Response, request: Request, user: dict) -> Response:
         secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
         resp.set_cookie(auth.cfg.cookie_name, auth.issue(user["id"], user["sver"]), max_age=auth.cfg.session_days * 86400,
-                        httponly=True, secure=secure, samesite="lax")
+                        httponly=True, secure=secure, samesite="lax", domain=auth.cookie_domain(host_of(request.headers)))
+        return resp
+
+    def _go(request: Request, path: str = "/") -> RedirectResponse:
+        """로그인을 마친 뒤 갈 곳. 홈페이지 주소에서 로그인했으면 이용 화면 주소로 보낸다."""
+        return RedirectResponse(auth.app_prefix(host_of(request.headers)) + safe_next(path), status_code=303)
+
+    def _drop_cookie(resp: Response, request: Request, name: str) -> Response:
+        resp.delete_cookie(name)                             # 예전에 주소 하나에만 심은 쿠키
+        if (d := auth.cookie_domain(host_of(request.headers))):
+            resp.delete_cookie(name, domain=d)
         return resp
 
     @app.post("/login", include_in_schema=False)
@@ -293,14 +305,13 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         user, msg = await asyncio.to_thread(auth.attempt_user, ip, form.get("username", ""), form.get("password", ""))
         if user is None:
             await asyncio.sleep(1)
-            return HTMLResponse(login_page(msg, True, form=form, social=oauth.providers()), status_code=401)
-        return _set_cookie(RedirectResponse("/", status_code=303), request, user)
+            return HTMLResponse(login_page(msg, True, form=form, social=oauth.providers(), next=form.get("next", "")), status_code=401)
+        return _set_cookie(_go(request, form.get("next", "")), request, user)
 
     @app.api_route("/logout", methods=["GET", "POST"], include_in_schema=False)
-    async def logout() -> Response:
+    async def logout(request: Request) -> Response:
         resp = RedirectResponse("/login" if auth.enabled else "/", status_code=303)
-        resp.delete_cookie(auth.cfg.cookie_name)
-        return resp
+        return _drop_cookie(resp, request, auth.cfg.cookie_name)
 
     @app.get("/signup", include_in_schema=False)
     async def signup_form() -> Response:
@@ -323,7 +334,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         except AccountError as e:
             return HTMLResponse(signup_page(str(e), form, oauth.providers()), status_code=422)
         log.info("signup: user %s", user["id"])
-        return _set_cookie(RedirectResponse("/", status_code=303), request, user)     # 승인 없이 바로 로그인된다
+        return _set_cookie(_go(request), request, user)     # 승인 없이 바로 로그인된다
 
     # ---- 간편 로그인(구글·카카오). 앱 키가 서버에 등록된 제공자만 열린다
     state_cookie = auth.cfg.cookie_name + "_oauth"
@@ -335,6 +346,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     def _social_fail(msg: str, status: int = 401) -> Response:
         resp = HTMLResponse(login_page(msg, True, social=oauth.providers()), status_code=status)
         resp.delete_cookie(state_cookie)
+        if auth.site.cookie_domain:
+            resp.delete_cookie(state_cookie, domain=auth.site.cookie_domain)
         return resp
 
     @app.get("/auth/{provider}", include_in_schema=False)
@@ -344,7 +357,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         state = secrets.token_urlsafe(24)                    # 돌아올 때 같은 브라우저인지 확인하는 값
         resp = RedirectResponse(oauth.authorize_url(provider, _redirect_uri(request, provider), state), status_code=303)
         resp.set_cookie(state_cookie, f"{provider}.{state}", max_age=auth.cfg.oauth_state_min * 60, httponly=True,
-                        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https", samesite="lax")
+                        secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https", samesite="lax",
+                        domain=auth.cookie_domain(host_of(request.headers)))     # 시작(이용 화면 주소)과 돌아오는 주소(www)가 달라도 읽힌다
         return resp
 
     @app.get("/auth/{provider}/callback", include_in_schema=False)
@@ -366,9 +380,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if user is None:
             return _social_fail(msg, 403)
         log.info("social login: %s user %s", provider, user["id"])
-        resp = _set_cookie(RedirectResponse("/", status_code=303), request, user)
-        resp.delete_cookie(state_cookie)
-        return resp
+        return _drop_cookie(_set_cookie(_go(request), request, user), request, state_cookie)
 
     @app.get("/find", include_in_schema=False)
     async def find_form() -> Response:
@@ -505,10 +517,39 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             if billing is not None and u["role"] != "admin":
                 u["billing"] = billing.peek(u["id"])
         names = {u["id"]: (u["name"], u["username"]) for u in users}
-        refunds = [r | {"name": names.get(r["user_id"], ("?", "?"))[0], "username": names.get(r["user_id"], ("?", "?"))[1],
-                        "fee": billing.c.refund_fee_won}
-                   for r in billing.refunds()] if billing is not None else []
-        return {"users": users, "resets": accounts.resets(), "billing": billing is not None, "refunds": refunds}
+        who = lambda r: r | {"name": names.get(r["user_id"], ("?", "?"))[0], "username": names.get(r["user_id"], ("?", "?"))[1]}
+        refunds = [who(r) | {"fee": billing.c.refund_fee_won} for r in billing.refunds()] if billing is not None else []
+        out = {"users": users, "resets": accounts.resets(), "billing": billing is not None, "refunds": refunds,
+               "logins": accounts.logins(), "app_url": auth.site.app_url.rstrip("/"), "now": int(time.time() * 1000)}
+        if billing is not None:                              # 대시보드: 결제·이용 기간·충전금·AI 이용 집계
+            ov = billing.overview()
+            for u in users:
+                if u["role"] != "admin":
+                    u["stats"] = ov["per_user"].get(u["id"], {"paid_won": 0, "paid_n": 0, "passes": 0, "ai_n": 0, "ai_won": 0})
+                    if u.get("billing"):
+                        u["billing"]["days_left"] = ov["accounts"][u["id"]]["days_left"]
+                        u["plan"] = ("pass" if u["stats"]["passes"] else "trial") if u["billing"]["active"] else "expired"
+                    else:
+                        u["plan"] = "new"                    # 가입만 하고 아직 들어오지 않음(무료 기간 시작 전)
+            out |= {"now": ov["now"], "sums": ov["sums"], "pay_series": ov["series"], "ai": ov["ai"], "credit_total": ov["credit_total"],
+                    "refund_pending": ov["refund_pending"], "paid": [who(p) for p in ov["paid"]], "stuck": [who(p) for p in ov["stuck"]],
+                    "expiring_days": ov["expiring_days"], "stuck_min": ov["stuck_min"]}
+        return out
+
+    @app.get("/api/admin/users/{uid}/history")
+    async def admin_user_history(uid: int) -> dict:
+        if billing is None or need_accounts().get(uid) is None:
+            raise HTTPException(404, f"없는 회원: {uid}")
+        return await asyncio.to_thread(billing.history, uid)
+
+    @app.post("/api/admin/orders/{order_no}/check")
+    async def admin_order_check(order_no: str, request: Request) -> dict:
+        """끝나지 않은 주문을 결제 서버에 다시 물어본다. 승인돼 있으면 그때 지급한다(한 번만)."""
+        if billing is None:
+            raise HTTPException(404, "이용권 기능이 꺼져 있습니다")
+        state = await asyncio.to_thread(billing.confirm, order_no)
+        log.info("admin: order check %s -> %s by %s", order_no, state, (me(request) or {}).get("id"))
+        return {"state": state} | await asyncio.to_thread(admin_view)
 
     @app.post("/api/admin/refunds/{req_no}/{action}")
     async def admin_refund(req_no: str, action: str, request: Request) -> dict:
@@ -579,15 +620,23 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.get("/", response_model=None)
     async def index(request: Request):
-        if request.scope.get("state", {}).get("guest"):      # 로그인 전이면 서비스 소개
-            return HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg), headers={"Cache-Control": "no-cache"})
+        if request.scope.get("state", {}).get("guest"):      # 로그인 전이거나 홈페이지 주소이면 서비스 소개
+            return _landing(request)
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "private, no-cache"})
+
+    def _landing(request: Request) -> HTMLResponse:
+        token = request.cookies.get(auth.cfg.cookie_name)
+        user = auth.user(token) if auth.enabled and auth.accounts is not None else None
+        signed = user is not None or bool(auth.enabled and auth.accounts is None and auth.valid(token))
+        resp = HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg, logged_in=signed,
+                                                 app=auth.app_prefix(host_of(request.headers))), headers={"Cache-Control": "no-cache"})
+        if user is not None and auth.cookie_domain(host_of(request.headers)):
+            _set_cookie(resp, request, user)                 # 주소를 나누기 전에 로그인한 사람도 이용 화면 주소에서 다시 로그인하지 않게
+        return resp
 
     @app.get("/intro", include_in_schema=False)
     async def intro(request: Request) -> HTMLResponse:
-        token = request.cookies.get(auth.cfg.cookie_name)
-        signed = bool(auth.enabled and (auth.user(token) if auth.accounts is not None else auth.valid(token)))
-        return HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg, logged_in=signed), headers={"Cache-Control": "no-cache"})
+        return _landing(request)
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
     async def manifest() -> FileResponse:

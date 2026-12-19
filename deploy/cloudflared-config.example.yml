@@ -8,4 +8,6 @@ ingress:
     service: http://127.0.0.1:8765      # 에이전트는 127.0.0.1 에만 바인딩. 외부 포트는 열지 않는다
   - hostname: coininvest.co.kr
     service: http://127.0.0.1:8765
+  - hostname: r.coininvest.co.kr        # 이용 화면 주소(live.server.site.app_url)
+    service: http://127.0.0.1:8765
   - service: http_status:404

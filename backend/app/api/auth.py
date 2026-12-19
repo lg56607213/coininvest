@@ -20,10 +20,10 @@ import sys
 import time
 from dataclasses import dataclass, field
 from typing import Callable
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 from app.common.actor import ACTOR
-from app.common.config import AuthCfg
+from app.common.config import AuthCfg, SiteCfg
 
 ENV_HASH = "COIN_RADAR_PASSWORD_HASH"
 ENV_SECRET = "COIN_RADAR_SESSION_SECRET"
@@ -40,6 +40,25 @@ FOOTER = ""
 AGREE_SOCIAL = '<p class="dim" style="margin-top:10px">구글·카카오로 시작하면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보처리방침</a>에 동의한 것으로 봅니다.</p>'                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)
 ADMIN_PREFIXES = ("/admin", "/api/admin/")
 OPEN_PREFIXES = ("/static/icons/", "/auth/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
+# 홈페이지 주소(site.home_hosts)에서도 그대로 여는 경로. 나머지 화면은 이용 화면 주소(site.app_url)로 보낸다.
+# /auth/ = 구글·카카오에 등록한 돌아오는 주소, /api/ = 결제 서버 통보와 관리자 화면이 쓰는 주소, /admin = 관리자 페이지
+HOME_PATHS = {"/", "/intro", "/terms", "/privacy", "/refund", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/admin"}
+HOME_PREFIXES = ("/static/", "/api/", "/auth/")
+
+
+def host_of(headers) -> str:
+    """요청의 Host(소문자, 포트 없이). headers 는 ASGI scope 의 목록이거나 dict 같은 것."""
+    if isinstance(headers, (list, tuple)):
+        v = next((v.decode("latin-1") for k, v in headers if k == b"host"), "")
+    else:
+        v = headers.get("host", "")
+    return v.split(":")[0].strip().lower()
+
+
+def safe_next(v: str | None) -> str:
+    """로그인 뒤 돌아갈 경로. 이 사이트 안의 경로만 받는다(다른 사이트로 보내는 주소는 버린다)."""
+    v = (v or "").strip()
+    return v if v.startswith("/") and not v.startswith(("//", "/\\")) and "\n" not in v and "\r" not in v and len(v) <= 200 else "/"
 
 
 def hash_password(pw: str, iterations: int = 300_000, salt: bytes | None = None) -> str:
@@ -67,6 +86,7 @@ class Auth:
     clock: Callable[[], float] = time.time
     accounts: object | None = None                   # app.api.accounts.Accounts (없으면 비밀번호 하나로 잠그는 옛 방식)
     billing: object | None = None                    # app.api.billing.Billing (있으면 이용 기간이 끝난 회원을 결제 화면으로 보낸다)
+    site: SiteCfg = field(default_factory=SiteCfg)   # 홈페이지 주소와 이용 화면 주소 나누기
     _fail: dict = field(default_factory=dict)        # ip -> (연속 실패 수, 차단 해제 시각)
     _global: list = field(default_factory=list)      # 최근 1시간 실패 시각
 
@@ -78,6 +98,21 @@ class Auth:
     @property
     def enabled(self) -> bool:
         return bool(self.pw_hash and self.secret)
+
+    # ---- 주소 나누기
+    def is_home(self, host: str) -> bool:
+        return bool(self.site.app_url) and host in self.site.home_hosts
+
+    def is_app(self, host: str) -> bool:
+        return bool(self.site.app_url) and host == self.site.app_url.split("://")[-1].split("/")[0].lower()
+
+    def app_prefix(self, host: str) -> str:
+        """홈페이지 주소에서 이용 화면으로 보낼 때 앞에 붙일 주소. 이미 이용 화면 주소(또는 로컬)이면 빈 문자열."""
+        return self.site.app_url.rstrip("/") if self.is_home(host) else ""
+
+    def cookie_domain(self, host: str) -> str | None:
+        d = self.site.cookie_domain
+        return d if d and (host == d.lstrip(".") or host.endswith("." + d.lstrip("."))) else None
 
     # ---- 세션 쿠키
     def _sign(self, payload: str) -> str:
@@ -165,8 +200,17 @@ class AuthMiddleware:
         self.app, self.auth = app, auth
 
     async def __call__(self, scope, receive, send):
-        if (scope["type"] != "http" or not self.auth.enabled or scope["path"] in OPEN_PATHS
-                or scope["path"].startswith(OPEN_PREFIXES)):
+        if scope["type"] != "http" or not self.auth.enabled:
+            return await self.app(scope, receive, send)
+        path, host = scope["path"], host_of(scope.get("headers", []))
+        home, app_url = self.auth.is_home(host), self.auth.site.app_url.rstrip("/")
+        if home and path not in HOME_PATHS and not path.startswith(HOME_PREFIXES) and scope.get("method") in ("GET", "HEAD"):
+            q = scope.get("query_string", b"").decode("latin-1")      # 홈페이지 주소로 온 이용 화면 요청은 이용 화면 주소로
+            return await self._redirect(send, f"{app_url}{path}" + (f"?{q}" if q else ""))
+        if path in OPEN_PATHS or path.startswith(OPEN_PREFIXES):
+            return await self.app(scope, receive, send)
+        if home and path == "/":                    # 홈페이지 주소의 첫 화면은 로그인했어도 소개 화면(server.index)
+            scope.setdefault("state", {})["guest"] = True
             return await self.app(scope, receive, send)
         token = _cookies(scope).get(self.auth.cfg.cookie_name)
         if self.auth.accounts is None:
@@ -187,22 +231,27 @@ class AuthMiddleware:
                 await send({"type": "http.response.start", "status": 303, "headers": [(b"location", b"/subscribe")]})
                 return await send({"type": "http.response.body", "body": b""})
             scope.setdefault("state", {})["user"] = user
+            if not path.startswith("/static/"):
+                self.auth.accounts.touch(user["id"])        # 마지막 접속 시각(몇 분에 한 번만 적는다)
             tok = ACTOR.set(user)
             try:
                 return await self.app(scope, receive, send)
             finally:
                 ACTOR.reset(tok)
-        if scope["path"] == "/":                   # 로그인 전 첫 화면은 서비스 소개(server.index 가 guest 를 보고 고른다)
+        if path == "/" and not self.auth.is_app(host):   # 로그인 전 첫 화면은 서비스 소개(server.index 가 guest 를 보고 고른다)
             scope.setdefault("state", {})["guest"] = True
             return await self.app(scope, receive, send)
-        if scope["path"].startswith("/api/"):
-            body = '{"detail":"로그인이 필요합니다"}'.encode()
+        if path.startswith("/api/"):
             await send({"type": "http.response.start", "status": 401,
                         "headers": [(b"content-type", b"application/json; charset=utf-8")]})
-        else:
-            body = b""
-            await send({"type": "http.response.start", "status": 303, "headers": [(b"location", b"/login")]})
-        await send({"type": "http.response.body", "body": body})
+            return await send({"type": "http.response.body", "body": '{"detail":"로그인이 필요합니다"}'.encode()})
+        nxt = "" if path == "/" else "?next=" + quote(path, safe="/")     # 로그인한 뒤 가려던 화면으로 돌아온다
+        await self._redirect(send, f"{app_url if home else ''}/login{nxt}")
+
+    @staticmethod
+    async def _redirect(send, location: str) -> None:
+        await send({"type": "http.response.start", "status": 303, "headers": [(b"location", location.encode("latin-1"))]})
+        await send({"type": "http.response.body", "body": b""})
 
 
 def parse_form(body: bytes) -> dict[str, str]:
@@ -266,13 +315,14 @@ def _social(social, verb: str) -> str:
     return f'<p class="or">또는</p><div class="social">{links}</div>'
 
 
-def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: dict | None = None, social=()) -> str:
+def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: dict | None = None, social=(), next: str = "") -> str:
+    nxt = f'<input type="hidden" name="next" value="{html.escape(safe_next(next), quote=True)}">' if next and safe_next(next) != "/" else ""
     if not accounts:                                       # 계정 없이 비밀번호 하나로 잠그는 옛 방식
         return _page("로그인", f"""<form method="post" action="/login"><h1>Coin Radar</h1>{_msg(msg)}
 <input name="password" type="password" autocomplete="current-password" placeholder="비밀번호" autofocus required>
 <button type="submit">들어가기</button></form>""")
     return _page("로그인", f"""<h1>Coin Radar</h1>{_msg(msg, ok)}<form method="post" action="/login">
-<label>아이디<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" autofocus required></label>
+{nxt}<label>아이디<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" autofocus required></label>
 <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">로그인</button></form>{_social(social, "로그인")}
 <p class="links"><a href="/signup">회원가입</a><a href="/find">아이디·비밀번호 찾기</a></p>""")

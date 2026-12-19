@@ -4,41 +4,140 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#151a21">
+<meta name="robots" content="noindex">
 <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
-<title>Coin Radar · 관리자</title>
+<title>코인레이더 · 관리자</title>
 <link rel="stylesheet" href="/static/style.css">
 <style>
   html, body { height: auto; overflow: auto; }
-  .adm { max-width: 860px; margin: 0 auto; padding: 14px; }
-  .adm h2 { font-size: 15px; margin: 22px 0 8px; }
-  .adm .top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-  .adm .top h1 { font-size: 18px; margin: 0; color: var(--accent); }
+  .adm { max-width: 1180px; margin: 0 auto; padding: 14px 16px 60px; }
+  .atop { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .atop h1 { font-size: 18px; margin: 0; color: var(--accent); }
+  .atop .sp { flex: 1; }
+  .tabs { display: flex; gap: 4px; margin: 14px 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+  .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 9px 14px;
+    color: var(--dim); font-size: 14px; white-space: nowrap; }
+  .tabs button.on { color: var(--text); border-bottom-color: var(--accent); background: none; }
+  .tabs .n { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 5px; border-radius: 999px; background: var(--warn);
+    color: #111; font-size: 11px; font-weight: 700; text-align: center; }
+  #admMsg { min-height: 18px; margin: 10px 0 0; font-size: 13px; color: var(--down); } #admMsg.ok { color: var(--up); }
+  .adm h2 { font-size: 15px; margin: 24px 0 8px; } .adm h2 .dim { font-weight: 400; font-size: 13px; }
+  .note { color: var(--dim); font-size: 12.5px; margin: 0 0 10px; line-height: 1.55; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 14px; }
+  .kpi { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 13px 14px; min-width: 0; }
+  .kpi .t { color: var(--dim); font-size: 12.5px; } .kpi .v { font-size: 24px; font-weight: 700; margin: 4px 0 6px; font-variant-numeric: tabular-nums; }
+  .kpi .v small { font-size: 13px; font-weight: 400; color: var(--dim); margin-left: 4px; }
+  .kpi .s { font-size: 12.5px; color: var(--dim); line-height: 1.6; } .kpi .s b { color: var(--text); font-weight: 600; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; }
+  .box { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 13px 14px; min-width: 0; }
+  .box h3 { font-size: 13.5px; margin: 0 0 10px; } .box h3 span { color: var(--dim); font-weight: 400; margin-left: 6px; }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 92px; }
+  .bars i { flex: 1; min-height: 2px; background: #2a3a4f; border-radius: 3px 3px 0 0; position: relative; }
+  .bars i.has { background: var(--accent); } .bars i.today { outline: 1px solid var(--line); outline-offset: 2px; }
+  .axis { display: flex; justify-content: space-between; color: var(--dim); font-size: 11.5px; margin-top: 6px; }
+  .todo { list-style: none; margin: 0; padding: 0; } .todo li { display: flex; justify-content: space-between; gap: 10px; padding: 7px 0;
+    border-bottom: 1px solid var(--line); font-size: 13.5px; } .todo li:last-child { border: 0; }
+  .todo button { padding: 2px 9px; font-size: 12px; } .todo .z { color: var(--dim); }
+  .scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  table.t { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.t th, table.t td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: middle; }
+  table.t th { color: var(--dim); font-weight: 500; font-size: 12px; background: var(--panel2); position: sticky; top: 0; }
+  table.t tr:last-child td { border-bottom: 0; } table.t td.r, table.t th.r { text-align: right; font-variant-numeric: tabular-nums; }
+  table.t td .sub { color: var(--dim); font-size: 12px; } table.t td.wrap { white-space: normal; min-width: 220px; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .tag.pass, .tag.active { color: var(--up); border-color: var(--up); } .tag.trial { color: var(--accent); border-color: var(--accent); }
+  .tag.expired, .tag.suspended, .tag.rejected { color: var(--down); border-color: var(--down); }
+  .tag.pending, .tag.soon { color: var(--warn); border-color: var(--warn); }
+  .warn { color: var(--warn); } .acts { display: flex; gap: 5px; } .acts button { padding: 3px 9px; font-size: 12px; }
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 14px 0 10px; }
+  .filters input { flex: 1 1 200px; max-width: 320px; } .filters select { background: var(--panel2); border: 1px solid var(--line);
+    color: var(--text); padding: 5px 9px; border-radius: 6px; font: inherit; }
   .urow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line);
-    border-radius: 8px; background: var(--panel2); margin-bottom: 6px; }
-  .urow .who { flex: 1 1 220px; min-width: 0; }
-  .urow .who b { font-size: 14px; }
-  .urow .meta { color: var(--dim); font-size: 12px; margin-top: 2px; }
-  .tag { padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; color: var(--dim); white-space: nowrap; }
-  .tag.pending { color: var(--warn); border-color: var(--warn); } .tag.active { color: var(--up); border-color: var(--up); }
-  .tag.suspended, .tag.rejected { color: var(--down); border-color: var(--down); }
-  .urow .acts { display: flex; gap: 6px; }
-  #admMsg { color: var(--down); min-height: 18px; margin: 8px 0 0; }
+    border-radius: 8px; background: var(--panel); margin-bottom: 6px; }
+  .urow .who { flex: 1 1 240px; min-width: 0; } .urow .meta { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 18px;
+    width: min(560px, 92vw); max-height: 86vh; overflow: auto; } dialog::backdrop { background: rgba(0, 0, 0, .6); }
+  dialog h3 { margin: 0 0 4px; font-size: 16px; } dialog label { display: grid; gap: 4px; font-size: 13px; color: var(--dim); margin-top: 12px; }
+  dialog input { background: var(--panel2); border: 1px solid var(--line); color: var(--text); padding: 8px 10px; border-radius: 6px; font: inherit; }
+  dialog .quick { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; } dialog .quick button { padding: 3px 9px; font-size: 12px; }
+  dialog .end { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  dialog .pri { background: var(--accent); color: #0b1220; border-color: var(--accent); font-weight: 600; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <div class="adm">
-  <div class="top"><h1>관리자 페이지</h1><a href="/">← 화면으로</a><button id="admReload">새로 고침</button></div>
-  <p class="dim" style="margin:8px 0 0">가입하면 승인 없이 바로 쓸 수 있습니다(구글·카카오 간편 로그인 포함). 회원은 지우지 않고 정지만 합니다(되돌릴 수 있음).
-    AI 사용료 키는 회원마다 따로이며, 여기에는 등록 여부만 보입니다.</p>
+  <div class="atop"><h1>코인레이더 관리자</h1><span class="dim" id="admNow"></span><span class="sp"></span>
+    <a id="admHome" href="/intro">홈페이지</a><a id="admApp" href="/">이용 화면</a><button id="admReload">새로 고침</button></div>
+  <nav class="tabs" id="admTabs">
+    <button data-tab="dash">대시보드</button><button data-tab="users">회원·이용권</button><button data-tab="pay">결제</button>
+    <button data-tab="access">접속 기록</button><button data-tab="req">요청 처리</button>
+  </nav>
   <p id="admMsg"></p>
-  <div id="admRefundBox" hidden><h2>충전금 환불 요청 <span class="dim" id="admRefundN"></span></h2>
-  <p class="dim" style="margin:0 0 8px">요청은 담당자 메일로도 갑니다. 결제 서버 관리자 화면에서 해당 충전 결제를 취소한 뒤 [환불 완료]를 누르세요. 회원에게는 1영업일 소요로 안내됩니다.</p>
-  <div id="admRefunds"></div></div>
-  <h2>비밀번호 재설정 요청 <span class="dim" id="admResetN"></span></h2>
-  <div id="admResets"></div>
-  <h2>회원 <span class="dim" id="admUserN"></span></h2>
-  <div id="admUsers"></div>
+
+  <section id="tab-dash" hidden>
+    <div class="cards" id="dashCards"></div>
+    <h2>최근 14일</h2>
+    <div class="two"><div class="box"><h3>가입 <span id="chSignN"></span></h3><div class="bars" id="chSign"></div><div class="axis" id="axSign"></div></div>
+      <div class="box"><h3>결제 금액 <span id="chPayN"></span></h3><div class="bars" id="chPay"></div><div class="axis" id="axPay"></div></div></div>
+    <h2>처리할 일 · 살펴볼 회원</h2>
+    <div class="two"><div class="box"><h3>처리할 일</h3><ul class="todo" id="dashTodo"></ul></div>
+      <div class="box"><h3>이용 기간이 곧 끝나는 회원 <span id="dashSoonN"></span></h3><ul class="todo" id="dashSoon"></ul></div></div>
+    <h2>최근 결제 <span class="dim">최대 5건</span></h2><div class="scroll"><table class="t" id="dashPaid"></table></div>
+    <h2>최근 접속 <span class="dim">최대 5명</span></h2><div class="scroll"><table class="t" id="dashSeen"></table></div>
+  </section>
+
+  <section id="tab-users" hidden>
+    <div class="filters"><input type="search" id="uQ" placeholder="이름·아이디 검색">
+      <select id="uF"><option value="all">전체</option><option value="pass">이용권</option><option value="trial">무료 체험</option>
+        <option value="soon">만료 임박</option><option value="expired">만료</option><option value="new">가입만 함</option>
+        <option value="suspended">정지</option></select><span class="dim" id="uN"></span></div>
+    <p class="note">회원은 지우지 않고 정지만 합니다(되돌릴 수 있음). [기간·충전금]으로 이용 기간과 AI 충전금을 직접 더하거나 뺄 수 있고,
+      [내역]에서 그 회원의 결제·차감 기록을 봅니다. 누적 결제는 결제 완료 금액이며 환불로 취소한 금액은 빠지지 않습니다.</p>
+    <div class="scroll"><table class="t" id="uTable"></table></div>
+  </section>
+
+  <section id="tab-pay" hidden>
+    <div class="cards" id="payCards"></div>
+    <h2>결제 완료 <span class="dim" id="payN"></span></h2><div class="scroll"><table class="t" id="payTable"></table></div>
+    <h2>끝나지 않은 주문 <span class="dim" id="stuckN"></span></h2>
+    <p class="note" id="stuckNote"></p>
+    <div class="scroll"><table class="t" id="stuckTable"></table></div>
+  </section>
+
+  <section id="tab-access" hidden>
+    <div class="cards" id="accCards"></div>
+    <h2>회원별 마지막 접속</h2>
+    <p class="note">마지막 접속은 로그인을 유지한 채 화면을 연 시각입니다(2026-12-20부터 기록, 5분 단위). 그 전 회원은 마지막 로그인 시각만 있습니다.</p>
+    <div class="scroll"><table class="t" id="accTable"></table></div>
+    <h2>로그인 기록 <span class="dim" id="logN"></span></h2><div class="scroll"><table class="t" id="logTable"></table></div>
+  </section>
+
+  <section id="tab-req" hidden>
+    <h2>충전금 환불 요청 <span class="dim" id="admRefundN"></span></h2>
+    <p class="note">요청은 담당자 메일로도 갑니다. 결제 서버 관리자 화면에서 '환불' 금액만큼 해당 충전 결제를 취소한 뒤 [환불 완료]를 누르세요. 회원에게는 1영업일 소요로 안내됩니다.</p>
+    <div id="admRefunds"></div>
+    <h2>비밀번호 재설정 요청 <span class="dim" id="admResetN"></span></h2>
+    <div id="admResets"></div>
+  </section>
 </div>
+
+<dialog id="dlgBill"><form method="dialog" id="billForm">
+  <h3 id="billName"></h3><p class="note" id="billNow" style="margin:0"></p>
+  <label>이용 기간 더하기(일) — 빼려면 음수
+    <input id="billDays" type="number" step="0.5" value="0" inputmode="decimal"></label>
+  <div class="quick"><button type="button" data-days="1">+1일</button><button type="button" data-days="7">+7일</button>
+    <button type="button" data-days="30">+30일</button><button type="button" data-days="-7">−7일</button></div>
+  <label>AI 충전금 더하기(원) — 빼려면 음수
+    <input id="billWon" type="number" step="100" value="0" inputmode="numeric"></label>
+  <div class="quick"><button type="button" data-won="1000">+1,000</button><button type="button" data-won="5000">+5,000</button>
+    <button type="button" data-won="10000">+10,000</button><button type="button" data-won="-1000">−1,000</button></div>
+  <p class="note" style="margin-top:12px">관리자가 넣어 준 충전금은 환불 대상이 아닙니다. 장부에는 '관리자 조정'으로 남습니다.</p>
+  <div class="end"><button type="button" id="billCancel">닫기</button><button type="submit" class="pri">적용</button></div>
+</form></dialog>
+
+<dialog id="dlgHist"><h3 id="histName"></h3><div id="histBody"></div>
+  <div class="end"><button type="button" id="histClose">닫기</button></div></dialog>
 <script type="module" src="/static/admin.js"></script>
 </body>
 </html>

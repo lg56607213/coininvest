@@ -167,8 +167,19 @@ def test_each_member_has_own_book_rule_and_reset_starts_over(cfg, tmp_path, monk
     done = user.get("/api/paper").json()
     assert done["total"]["n"] == 1 and done["return_pct"] > 0 and done["equity_usdt"] > c.start_equity_usdt
     assert guest.post("/api/tool/paper/place", json={"uid": uid, "orders": [order | {"side": "short", "stop": 102, "tp1": 97, "tp2": None}]}, headers=h).json()["placed"][0]["ok"]
+    assert user.get("/api/paper").json()["request"] is None
+    q = user.post("/api/paper/start").json()["request"]                                    # [모의투자 시작]: 그때의 기준으로 접수
+    assert q["status"] == "waiting" and q["rule"] == rule and user.post("/api/paper/start").status_code == 422      # 처리 전에는 하나만
+    assert guest.get("/api/tool/paper/requests").status_code == 404
+    w = guest.get("/api/tool/paper/requests", headers=h).json()["waiting"]
+    assert [(x["id"], x["uid"], x["rule"]) for x in w] == [(q["id"], uid, rule)]
+    assert guest.post("/api/tool/paper/requests", json={"id": q["id"], "placed": 2, "note": "롱 2건"}, headers=h).json()["request"]["status"] == "done"
+    assert guest.post("/api/tool/paper/requests", json={"id": q["id"]}, headers=h).status_code == 422
+    q = user.get("/api/paper").json()["request"]
+    assert q["status"] == "done" and q["placed"] == 2 and user.post("/api/paper/start").json()["request"]["status"] == "waiting"      # 끝난 뒤에는 다시 시작할 수 있다
     v = user.post("/api/paper/reset").json()                                              # 초기화: 열린 건을 닫고 처음 금액으로 다시
     assert v["round"] == 2 and v["equity_usdt"] == c.start_equity_usdt and v["live"] == [] and v["closed"] == [] and v["total"]["n"] == 0
+    assert v["request"] is None and guest.get("/api/tool/paper/requests", headers=h).json()["waiting"] == []      # 초기화하면 기다리던 요청도 취소
     assert v["rule"] == rule and len(v["rounds"]) == 1 and v["rounds"][0]["equity_usdt"] == done["equity_usdt"] and v["rounds"][0]["n"] == 1
     assert v["rounds"][0]["return_pct"] == done["return_pct"]
     assert admin.get("/api/paper").json()["total"]["n"] == 1                                # 다른 회원의 장부는 그대로

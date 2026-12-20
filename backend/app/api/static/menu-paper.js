@@ -21,6 +21,12 @@ function render(v) {
   if (document.activeElement !== $("ppRule")) $("ppRule").value = v.rule || "";
   $("ppRule").maxLength = v.rule_chars;
   $("ppRuleAt").textContent = v.rule_ms ? `${when(v.rule_ms)}에 저장` : "아직 적지 않았습니다(적지 않으면 조건 없이 고릅니다)";
+  const q = v.request;
+  $("ppStart").disabled = q?.status === "waiting";
+  $("ppReq").innerHTML = !q ? '<span class="dim">[모의투자 시작]을 누르면 위 기준으로 종목을 채점해 모의 포지션을 넣습니다. 채점이 돌 때까지 기다려야 하며 바로 들어오지는 않습니다.</span>'
+    : q.status === "waiting" ? `<b class="up">요청 접수됨</b> <span class="dim">${when(q.created_ms)} · 채점이 끝나면 포지션이 들어옵니다. 기준: ${esc(q.rule || "조건 없음")}</span>`
+    : q.status === "done" ? `<span class="dim">마지막 실행 ${when(q.done_ms)} · ${q.placed}건 넣음${q.note ? ` · ${esc(q.note)}` : ""} · 다시 넣으려면 [모의투자 시작]을 누르세요.</span>`
+    : `<span class="dim">요청이 취소됐습니다${q.note ? ` (${esc(q.note)})` : ""}.</span>`;
   $("ppKpi").innerHTML = [
     ["수익률", `<b class="${cls(v.return_pct)}">${pct(v.return_pct)}</b>`, `열린 건 평가 포함 <span class="${cls(v.return_with_open_pct)}">${pct(v.return_with_open_pct)}</span>`],
     ["모의 자산", `<b>${usd(v.equity_usdt)}</b> <small>USDT</small>`, `처음 ${usd(v.start_equity_usdt)} · 평가 손익 <span class="${cls(v.unrealized_usdt)}">${usd(v.unrealized_usdt)}</span>`],
@@ -57,6 +63,11 @@ export function init() {
   $("ppReload").addEventListener("click", () => { say(""); load(); });
   $("ppSave").addEventListener("click", async () => {
     try { render(await api("/api/paper/rule", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: $("ppRule").value }) })); say("투자 기준을 저장했습니다. 다음 모의 진입부터 이 기준으로 고릅니다.", true); }
+    catch (e) { say(e.message); }
+  });
+  $("ppStart").addEventListener("click", async () => {
+    if ($("ppRule").value.trim() !== (V?.rule || "")) { say("기준을 고쳤으면 먼저 [기준 저장]을 눌러 주세요."); return; }
+    try { render(await postJSON("/api/paper/start", {})); say("요청을 접수했습니다. 채점이 끝나면 포지션이 들어옵니다.", true); }
     catch (e) { say(e.message); }
   });
   $("ppReset").addEventListener("click", async () => {

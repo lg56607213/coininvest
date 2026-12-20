@@ -18,6 +18,8 @@
 - 회원마다 장부가 따로 있다(uid). 회원은 자기 투자 기준(rule)을 적어 두고, 그 기준대로 한 모의 투자의 수익률을 보면서 기준을 고쳐 간다
   (2026-12-20 지시: "본인의 투자 판단을 할 때 중점적인 부분을 쓰고 그대로 투자하면 이익을 보는지 손해를 보는지 확인", "일주일간 확인 후 … 투자 스타일을 조금씩 변경").
 - 초기화: 열린 건을 닫고 새 회차(epoch)를 시작한다. 시작 금액은 항상 start_equity_usdt. 지난 회차의 결과는 paper_rounds 에 남는다.
+- 시작 요청(paper_requests): 회원이 [모의투자 시작]을 누르면 그때의 기준으로 요청이 접수된다. 운영자 도구가 대기 중인 요청을 읽어
+  그 기준으로 채점해 진입을 올리고 끝났다고 적는다(2026-12-20 지시: "모의투자 시작 버튼도 만들어줘"). 처리 전인 요청은 회원마다 하나다.
 - 기록은 지우지 않는다.
 """
 from __future__ import annotations
@@ -64,6 +66,9 @@ class PaperBook:
             CREATE TABLE IF NOT EXISTS paper_rounds (
               uid INTEGER NOT NULL, epoch INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '',
               equity_usdt REAL NOT NULL, n INTEGER NOT NULL, wins INTEGER NOT NULL, PRIMARY KEY (uid, epoch));
+            CREATE TABLE IF NOT EXISTS paper_requests (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, epoch INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '',
+              created_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', done_ms INTEGER, placed INTEGER, note TEXT NOT NULL DEFAULT '');
         """)
         have = {r[1] for r in self.db.execute("PRAGMA table_info(paper_trades)")}
         for col, typ in (("rule", "TEXT NOT NULL DEFAULT ''"), ("leverage", "REAL"), ("margin_usdt", "REAL"),
@@ -112,9 +117,39 @@ class PaperBook:
             self.db.execute("INSERT OR REPLACE INTO paper_rounds (uid, epoch, start_ms, end_ms, rule, equity_usdt, n, wins) VALUES (?,?,?,?,?,?,?,?)",
                             (uid, a["epoch"], a["start_ms"], now, a["rule"], self._equity(uid, a["epoch"]), len(done),
                              sum(1 for t in done if t["realized_usdt"] > 0)))
+            self.db.execute("UPDATE paper_requests SET status = 'canceled', done_ms = ?, note = '초기화로 취소' WHERE uid = ? AND status = 'waiting'", (now, uid))
             self.db.execute("UPDATE paper_accounts SET epoch = epoch + 1, start_ms = ? WHERE uid = ?", (now, uid))
             self.db.commit()
             return self._account(uid)
+
+    # ---- 시작 요청 -------------------------------------------------------------------
+    _REQ = ("id", "uid", "epoch", "rule", "created_ms", "status", "done_ms", "placed", "note")
+
+    def _requests(self, where: str, args: tuple = ()) -> list[dict]:
+        return [dict(zip(self._REQ, r)) for r in self.db.execute(f"SELECT {', '.join(self._REQ)} FROM paper_requests {where}", args).fetchall()]
+
+    def request(self, uid: int) -> dict:
+        """[모의투자 시작]: 지금 적혀 있는 기준으로 요청을 접수한다. 처리 전인 요청이 있으면 새로 만들지 않는다."""
+        with self._lock:
+            a = self._account(uid)
+            if self._requests("WHERE uid = ? AND status = 'waiting'", (uid,)):
+                raise PaperError("이미 접수된 요청이 있습니다. 채점이 끝나면 포지션이 들어옵니다")
+            cur = self.db.execute("INSERT INTO paper_requests (uid, epoch, rule, created_ms) VALUES (?,?,?,?)", (uid, a["epoch"], a["rule"], self._clock()))
+            self.db.commit()
+            return self._requests("WHERE id = ?", (cur.lastrowid,))[0]
+
+    def waiting(self) -> list[dict]:
+        with self._lock:
+            return self._requests("WHERE status = 'waiting' ORDER BY id")
+
+    def finish(self, rid: int, placed: int, note: str = "") -> dict:
+        with self._lock:
+            cur = self.db.execute("UPDATE paper_requests SET status = 'done', done_ms = ?, placed = ?, note = ? WHERE id = ? AND status = 'waiting'",
+                                  (self._clock(), placed, str(note or "")[:self.c.note_chars], rid))
+            self.db.commit()
+            if not cur.rowcount:
+                raise PaperError("대기 중인 요청이 아닙니다")
+            return self._requests("WHERE id = ?", (rid,))[0]
 
     def accounts(self) -> list[dict]:
         """장부가 있는 회원 모두: 투자 기준, 지금 자산, 열린 건·끝난 건 수(운영자 도구·관리자 화면)."""
@@ -297,6 +332,7 @@ class PaperBook:
             rows, eq = self._rows("WHERE uid = ? AND epoch = ?", (uid, a["epoch"])), self._equity(uid, a["epoch"])
             rounds = [dict(zip(("epoch", "start_ms", "end_ms", "rule", "equity_usdt", "n", "wins"), r)) for r in self.db.execute(
                 "SELECT epoch, start_ms, end_ms, rule, equity_usdt, n, wins FROM paper_rounds WHERE uid = ? ORDER BY epoch DESC", (uid,)).fetchall()]
+            req = self._requests("WHERE uid = ? AND epoch = ? ORDER BY id DESC LIMIT 1", (uid, a["epoch"]))
         for r in rounds:
             r["return_pct"] = round((r["equity_usdt"] / self.c.start_equity_usdt - 1) * 100, 2)
             r["equity_usdt"] = round(r["equity_usdt"], 2)
@@ -319,7 +355,7 @@ class PaperBook:
         margin = sum(t["margin_usdt"] or 0 for t in rows if t["status"] in LIVE)
         start = self.c.start_equity_usdt
         return {"now": self._clock(), "start_equity_usdt": start, "equity_usdt": round(eq, 2), "unrealized_usdt": round(unreal, 2),
-                "uid": uid, "rule": a["rule"], "rule_ms": a["rule_ms"], "round": a["epoch"] + 1, "start_ms": a["start_ms"], "rule_chars": self.c.rule_chars,
+                "uid": uid, "rule": a["rule"], "rule_ms": a["rule_ms"], "round": a["epoch"] + 1, "start_ms": a["start_ms"], "rule_chars": self.c.rule_chars, "request": req[0] if req else None,
                 "return_pct": round((eq / start - 1) * 100, 2), "return_with_open_pct": round(((eq + unreal) / start - 1) * 100, 2), "rounds": rounds,
                 "rules": {"risk_pct": self.c.risk_pct, "max_notional_x": self.c.max_notional_x, "fee_pct": self.c.fee_pct, "tp1_frac": self.c.tp1_frac,
                           "stop_to_entry": self.c.stop_to_entry, "pending_ttl_min": self.c.pending_ttl_min, "max_hold_hours": self.c.max_hold_hours,

@@ -217,6 +217,12 @@ class PaperRule(BaseModel):
     text: str
 
 
+class PaperDone(BaseModel):
+    id: int
+    placed: int = 0
+    note: str = ""
+
+
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                coin_info: CoinInfoService | None = None, push: PushService | None = None,
                advisor: AdvisorService | None = None, oauth: OAuth | None = None, billing: Billing | None = None) -> FastAPI:
@@ -1176,6 +1182,25 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             raise HTTPException(404, "모의 투자가 꺼져 있습니다")
         return {"accounts": await asyncio.to_thread(_paper_accounts)}
 
+    @app.get("/api/tool/paper/requests", include_in_schema=False)
+    async def tool_paper_requests(request: Request) -> dict:
+        """[모의투자 시작]으로 접수돼 처리를 기다리는 요청(회원·그때의 기준)."""
+        _tool_only(request)
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        return {"waiting": await asyncio.to_thread(paper.waiting)}
+
+    @app.post("/api/tool/paper/requests", include_in_schema=False)
+    async def tool_paper_request_done(body: PaperDone, request: Request) -> dict:
+        """요청 처리를 끝냈다고 적는다(올린 건수와 한 줄 메모)."""
+        _tool_only(request)
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        try:
+            return {"request": await asyncio.to_thread(paper.finish, body.id, body.placed, body.note)}
+        except PaperError as e:
+            raise HTTPException(422, str(e)) from None
+
     @app.post("/api/tool/paper/place", include_in_schema=False)
     async def tool_paper_place(body: PaperPlace, request: Request) -> dict:
         """모의 진입을 여러 건 올린다. 한 건이 안 돼도 나머지는 올리고, 안 된 이유를 건마다 돌려준다."""
@@ -1213,6 +1238,17 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             await asyncio.to_thread(paper.set_rule, u, body.text)
         except PaperError as e:
             raise HTTPException(422, str(e)) from None
+        return await asyncio.to_thread(_paper_view, u)
+
+    @app.post("/api/paper/start")
+    async def paper_start(request: Request) -> dict:
+        """[모의투자 시작]: 지금 기준으로 요청을 접수한다. 채점이 끝나면 포지션이 장부에 들어온다."""
+        u = _paper_mine(request)
+        try:
+            r = await asyncio.to_thread(paper.request, u)
+        except PaperError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("paper: start request #%s uid %s", r["id"], u)
         return await asyncio.to_thread(_paper_view, u)
 
     @app.post("/api/paper/reset")

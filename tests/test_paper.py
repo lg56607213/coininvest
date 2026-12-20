@@ -1,0 +1,116 @@
+"""모의 투자 장부(app.live.paper) 테스트. 거래소 주문은 없고, 가짜 자산·가짜 가격으로 규칙(진입·1차/2차 손절·익절·기한)만 확인한다."""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.live.paper import PaperBook, PaperError
+
+from test_billing import _setup
+
+SYM = "AAAUSDT"
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1_800_000_000_000
+
+    def __call__(self) -> int:
+        return self.t
+
+
+def _book(cfg, tmp_path):
+    clock = Clock()
+    return PaperBook(tmp_path / "p.sqlite", cfg.live.paper, clock), clock, cfg.live.paper
+
+
+def test_long_tp1_then_stop_moves_to_entry_then_tp2(cfg, tmp_path):
+    book, clock, c = _book(cfg, tmp_path)
+    t = book.place({"symbol": SYM, "side": "long", "entry": 100, "stop": 98, "tp1": 103, "tp2": 106, "score": 7.2, "prob": 55}, 100.0)
+    risk = c.start_equity_usdt * c.risk_pct / 100
+    assert t["status"] == "open" and t["fill_price"] == 100.0 and t["qty"] == pytest.approx(risk / 2)      # 수량 = 위험액 ÷ 손절 폭
+    assert book.step({SYM: 101.0}) == []                                                # 아무 가격에도 닿지 않음
+    ev = book.step({SYM: 103.5})
+    t = ev[0]["trade"]
+    assert [e["what"] for e in ev] == ["tp1"] and t["qty_open"] == pytest.approx(t["qty"] * (1 - c.tp1_frac)) and t["stop"] == 100.0
+    assert t["legs"][0]["price"] == 103                                                 # 익절은 정한 가격으로 체결(더 유리하게 잡지 않는다)
+    ev = book.step({SYM: 106.4})
+    t = ev[0]["trade"]
+    assert ev[0]["what"] == "tp2" and t["status"] == "closed" and t["exit_reason"] == "tp2"
+    q, fee = t["qty"], c.fee_pct / 100
+    want = q / 2 * 3 + q / 2 * 6 - (q / 2 * (100 + 103) + q / 2 * (100 + 106)) * fee
+    assert t["realized_usdt"] == pytest.approx(want)
+    v = book.view()
+    assert v["equity_usdt"] == pytest.approx(c.start_equity_usdt + want, abs=0.01) and v["total"]["n"] == 1 and v["total"]["tp1_rate"] == 100.0
+    assert v["by_score"]["7점대"]["n"] == 1 and v["by_side"]["long"]["ai_prob_avg"] == 55 and v["live"] == []
+
+
+def test_second_stop_at_entry_after_tp1_and_first_stop_uses_worse_price(cfg, tmp_path):
+    book, clock, c = _book(cfg, tmp_path)
+    book.place({"symbol": SYM, "side": "short", "entry": 50, "stop": 51, "tp1": 48, "tp2": 46}, 50.0)
+    book.step({SYM: 47.9})
+    ev = book.step({SYM: 50.2})                                                          # 1차 익절 뒤 진입가로 옮긴 손절(2차 손절)
+    t = ev[0]["trade"]
+    assert ev[0]["what"] == "stop2" and t["exit_reason"] == "stop2" and t["realized_usdt"] > 0 and t["legs"][1]["price"] == 50.2
+    book.place({"symbol": "BBBUSDT", "side": "long", "entry": 10, "stop": 9.5, "tp1": 11}, 10.0)
+    ev = book.step({"BBBUSDT": 9.2})                                                     # 손절가를 건너뛰어 내려갔으면 그 가격으로 정리
+    t = ev[0]["trade"]
+    assert ev[0]["what"] == "stop" and t["legs"][0]["price"] == 9.2 and t["realized_usdt"] < -t["risk_usdt"]
+    assert book.view()["total"]["wins"] == 1 and book.view()["total"]["n"] == 2
+
+
+def test_pending_fills_at_entry_or_expires_and_time_exit(cfg, tmp_path):
+    book, clock, c = _book(cfg, tmp_path)
+    t = book.place({"symbol": SYM, "side": "long", "entry": 95, "stop": 93, "tp1": 99}, 100.0)      # 눌림을 기다리는 진입
+    assert t["status"] == "pending" and book.step({SYM: 96.0}) == []
+    ev = book.step({SYM: 94.8})
+    assert ev[0]["what"] == "fill" and ev[0]["trade"]["fill_price"] == 95                 # 지정가는 정한 가격으로 체결
+    clock.t += int(c.max_hold_hours * 3_600_000) + 1
+    ev = book.step({SYM: 96.0})
+    assert ev[0]["what"] == "time" and ev[0]["trade"]["legs"][0]["price"] == 96.0
+    book.place({"symbol": SYM, "side": "short", "entry": 105, "stop": 107, "tp1": 101}, 100.0)
+    assert book.step({}) == []                                                           # 가격이 없으면 건드리지 않는다
+    clock.t += int(c.pending_ttl_min * 60_000) + 1
+    ev = book.step({})
+    assert ev[0]["what"] == "expired" and book.view()["unfilled"] == 1 and book.view()["total"]["n"] == 1
+
+
+def test_place_rejects_bad_orders(cfg, tmp_path):
+    book, clock, c = _book(cfg, tmp_path)
+    ok = {"symbol": SYM, "side": "long", "entry": 100, "stop": 98, "tp1": 103}
+    for bad, price in (({**ok, "stop": 101}, 100.0), ({**ok, "tp1": 99}, 100.0), ({**ok, "side": "buy"}, 100.0), (ok, None), (ok, 97.0),
+                       ({**ok, "entry": "x"}, 100.0)):
+        with pytest.raises(PaperError):
+            book.place(bad, price)
+    t = book.place({**ok, "stop": 99.99, "tp2": 102}, 100.0)                             # 손절이 아주 가까워도 포지션 금액은 자산의 max_notional_x 배까지
+    assert t["qty"] * 100 == pytest.approx(c.start_equity_usdt * c.max_notional_x) and t["tp2"] is None      # 1차보다 가까운 2차 익절가는 버린다
+    with pytest.raises(PaperError):
+        book.place(ok, 100.0)                                                            # 같은 종목·같은 방향은 하나만
+
+
+def test_paper_tool_and_admin_routes(cfg, tmp_path, monkeypatch):
+    admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path)
+    agent = admin.app.state.agent
+    agent.rows[SYM] = {"price": 100.0, "turnover_24h": 5e7}
+    agent.rows["OLDUSDT"] = {"price": 5.0, "stale": True}
+    guest = TestClient(admin.app, follow_redirects=False)
+    token = "t" * 40
+    body = {"batch": "b1", "orders": [{"symbol": SYM, "side": "long", "entry": 100, "stop": 98, "tp1": 103, "tp2": 106, "score": 7.0, "prob": 52},
+                                      {"symbol": "OLDUSDT", "side": "long", "entry": 5, "stop": 4, "tp1": 6},
+                                      {"symbol": SYM, "side": "short", "entry": 100, "stop": 98, "tp1": 97}]}
+    assert guest.post("/api/tool/paper/place", json=body).status_code == 404              # 비밀값 없이는 없는 주소
+    assert guest.get("/api/tool/paper").status_code == 404
+    monkeypatch.setenv("COIN_RADAR_TOOL_TOKEN", token)
+    assert admin.post("/api/tool/paper/place", json=body).status_code == 404              # 관리자 로그인으로도 열리지 않는다
+    h = {"X-Tool-Token": token}
+    placed = guest.post("/api/tool/paper/place", json=body, headers=h).json()["placed"]
+    assert [x["ok"] for x in placed] == [True, False, False] and "지금 가격" in placed[1]["error"]      # 오래된 값으로는 진입하지 않는다
+    v = guest.get("/api/tool/paper", headers=h).json()
+    assert len(v["live"]) == 1 and v["live"][0]["price"] == 100.0 and v["live"][0]["batch"] == "b1"
+    assert user.get("/api/admin/paper").status_code == 403 and guest.get("/api/admin/paper").status_code == 401
+    assert admin.get("/api/admin/paper").json()["live"][0]["symbol"] == SYM
+    agent.rows[SYM]["price"] = 101.0
+    d = admin.post(f"/api/admin/paper/{v['live'][0]['id']}/close").json()
+    assert d["live"] == [] and d["closed"][0]["exit_reason"] == "manual" and d["closed"][0]["realized_usdt"] > 0
+    assert admin.post(f"/api/admin/paper/{v['live'][0]['id']}/close").status_code == 422
+    assert fc.calls == []                                                               # 모델 호출 없음

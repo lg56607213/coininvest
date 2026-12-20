@@ -305,6 +305,20 @@ live:
       rvol_cap: 5.0             # 거르는 순서 = min(1시간 거래대금 배수, 이 값) + |1시간 등락률| ÷ chg_unit_pct + |1시간 미결제약정 변화| ÷ oi_unit_pct
       chg_unit_pct: 1.0
       oi_unit_pct: 2.0
+  paper:                        # 모의 투자 장부(2026-12-20 지시: "모의금액으로 투자", "1차·2차 손절·익절이 오면 그대로 진행"). 거래소에 주문을 보내지 않는다
+    enabled: true
+    start_equity_usdt: 10000    # 처음 모의 자산(USDT)
+    risk_pct: 1.0               # 한 건에 거는 위험액 = 자산의 이 비율(%). 수량 = 위험액 ÷ |진입가 − 손절가|
+    max_notional_x: 3.0         # 한 건의 포지션 금액 상한 = 자산 × 이 값(손절이 아주 가까워도 수량이 지나치게 커지지 않게)
+    fee_pct: 0.055              # 체결 금액에 대한 수수료(%). 진입·청산 때마다 뺀다(바이비트 시장가 기본 수수료 기준)
+    tp1_frac: 0.5               # 1차 익절가에서 정리하는 비율
+    stop_to_entry: true         # 1차 익절 뒤 남은 수량의 손절가를 진입가로 옮긴다(2차 손절)
+    pending_ttl_min: 60         # 진입가에 닿지 않으면 이 시간(분) 뒤 취소
+    max_hold_hours: 24          # 이 시간이 지나도 안 끝나면 그때 가격으로 정리
+    max_open: 20                # 동시에 열어 두는 건수 상한
+    check_sec: 2.0              # 가격을 확인하는 간격(초)
+    note_chars: 300
+    max_orders: 40              # 한 번에 올리는 건수 상한
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"
     coingecko_page: "https://www.coingecko.com/ko/coins"

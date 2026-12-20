@@ -77,7 +77,7 @@
     <a id="admHome" href="/intro">홈페이지</a><a id="admApp" href="/">이용 화면</a><button id="admReload">새로 고침</button></div>
   <nav class="tabs" id="admTabs">
     <button data-tab="dash">대시보드</button><button data-tab="users">회원·이용권</button><button data-tab="pay">결제</button>
-    <button data-tab="access">접속 기록</button><button data-tab="notice">공지</button><button data-tab="req">요청 처리</button>
+    <button data-tab="access">접속 기록</button><button data-tab="notice">공지</button><button data-tab="paper">모의 투자</button><button data-tab="req">요청 처리</button>
   </nav>
   <p id="admMsg"></p>
 
@@ -139,6 +139,15 @@
     <p class="note">공지는 로그인한 회원의 이용 화면 맨 위에 띠로 보입니다. 회원이 [닫기]를 누르면 그 기기에서는 다시 보이지 않습니다.
       휴대폰 알림은 알림을 켜 둔 회원 기기에만 갑니다.</p>
     <h2>올린 공지 <span class="dim" id="noticeN"></span></h2><div id="noticeList"></div>
+  </section>
+
+  <section id="tab-paper" hidden>
+    <p class="note">AI투자조언의 점수·진입가·손절가·익절가를 가짜 자산으로 그대로 따라 해 본 실측입니다. <b>거래소에 주문을 보내지 않습니다.</b>
+      진입한 뒤에는 서버가 가격만 보고 규칙대로 처리합니다(AI 호출 없음). <span id="paperRules"></span></p>
+    <div class="cards" id="paperCards"></div>
+    <h2>열려 있는 건 <span class="dim" id="paperLiveN"></span></h2><div class="scroll"><table class="t" id="paperLive"></table></div>
+    <h2>점수별 실측 <span class="dim">끝난 건 기준</span></h2><div class="scroll"><table class="t" id="paperScore"></table></div>
+    <h2>끝난 건 <span class="dim" id="paperDoneN"></span></h2><div class="scroll"><table class="t" id="paperDone"></table></div>
   </section>
 
   <section id="tab-req" hidden>

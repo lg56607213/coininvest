@@ -60,6 +60,7 @@ from app.common import actor
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
 from app.live.leading import lead_facts
+from app.live.paper import PaperBook, PaperError
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
@@ -205,6 +206,11 @@ class NoteIn(BaseModel):
     text: str
 
 
+class PaperPlace(BaseModel):
+    batch: str = ""
+    orders: list[dict]
+
+
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                coin_info: CoinInfoService | None = None, push: PushService | None = None,
                advisor: AdvisorService | None = None, oauth: OAuth | None = None, billing: Billing | None = None) -> FastAPI:
@@ -215,6 +221,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             await agent.start()
         watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
         expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
+        papers = asyncio.create_task(paper_loop(), name="paper") if start_agent and paper is not None else None
         try:
             yield
         finally:
@@ -222,6 +229,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 watcher.cancel()
             if expiry:
                 expiry.cancel()
+            if papers:
+                papers.cancel()
             if start_agent:
                 await agent.stop()
 
@@ -1086,13 +1095,88 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 "rule": f"24시간 거래대금 {sc.min_turnover_24h:,.0f} USDT 이상 중 min(1시간 거래대금 배수, {sc.rvol_cap:g}) + |1시간 등락률| ÷ {sc.chg_unit_pct:g} "
                         f"+ |1시간 미결제약정 변화| ÷ {sc.oi_unit_pct:g} 큰 순", "packs": packs}
 
-    @app.get("/api/tool/scan-pack", include_in_schema=False)
-    async def tool_scan_pack(request: Request, top: int = 0) -> dict:
-        """운영자 도구: 서버 환경의 비밀값을 아는 요청에만 연다(없거나 틀리면 없는 주소처럼 답한다)."""
+    def _tool_only(request: Request) -> None:
+        """운영자 도구 주소: 서버 환경의 비밀값을 아는 요청에만 연다(없거나 틀리면 없는 주소처럼 답한다)."""
         want, got = os.environ.get(ENV_TOOL, ""), request.headers.get("x-tool-token", "")
         if len(want) < 32 or not hmac.compare_digest(want.encode(), got.encode()):
             raise HTTPException(404)
+
+    @app.get("/api/tool/scan-pack", include_in_schema=False)
+    async def tool_scan_pack(request: Request, top: int = 0) -> dict:
+        """운영자 도구: 서버 환경의 비밀값을 아는 요청에만 연다(없거나 틀리면 없는 주소처럼 답한다)."""
+        _tool_only(request)
         return await asyncio.to_thread(_scan_pack, top or acfg.scan.top)
+
+    # ---- 모의 투자 장부(app.live.paper). 거래소에 주문을 보내지 않는다 ---------------------
+    pcfg = agent.live.paper
+    paper = PaperBook(events_db, pcfg) if pcfg.enabled else None
+    app.state.paper = paper
+
+    def _paper_prices(syms) -> dict:
+        """실시간 값이 살아 있는 종목의 지금 가격. 오래된 값으로는 체결·정리하지 않는다."""
+        return {s: r["price"] for s in syms if (r := agent.rows.get(s)) and r.get("price") and not r.get("stale")}
+
+    def _paper_view() -> dict:
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        return paper.view(_paper_prices(paper.symbols()))
+
+    def _paper_step() -> list[dict]:
+        return paper.step(_paper_prices(paper.symbols()))
+
+    async def paper_loop() -> None:
+        while True:
+            await asyncio.sleep(pcfg.check_sec)
+            try:
+                for ev in await asyncio.to_thread(_paper_step):
+                    t = ev["trade"]
+                    log.info("paper: #%s %s %s %s realized %.2f", t["id"], t["symbol"], t["side"], ev["what"], t["realized_usdt"])
+            except Exception:
+                log.exception("paper loop failed")
+
+    @app.get("/api/tool/paper", include_in_schema=False)
+    async def tool_paper(request: Request) -> dict:
+        _tool_only(request)
+        return await asyncio.to_thread(_paper_view)
+
+    @app.post("/api/tool/paper/place", include_in_schema=False)
+    async def tool_paper_place(body: PaperPlace, request: Request) -> dict:
+        """모의 진입을 여러 건 올린다. 한 건이 안 돼도 나머지는 올리고, 안 된 이유를 건마다 돌려준다."""
+        _tool_only(request)
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        if len(body.orders) > pcfg.max_orders:
+            raise HTTPException(422, f"한 번에 {pcfg.max_orders}건까지입니다")
+
+        def run() -> list[dict]:
+            out = []
+            for o in body.orders:
+                sym = str(o.get("symbol") or "").upper()
+                try:
+                    t = paper.place(o, _paper_prices([sym]).get(sym), body.batch)
+                    out.append({"symbol": sym, "side": t["side"], "ok": True, "id": t["id"], "status": t["status"], "fill_price": t["fill_price"]})
+                except PaperError as e:
+                    out.append({"symbol": sym, "side": o.get("side"), "ok": False, "error": str(e)})
+            return out
+        placed = await asyncio.to_thread(run)
+        log.info("paper: placed %s/%s batch %s", sum(1 for x in placed if x["ok"]), len(placed), body.batch)
+        return {"placed": placed}
+
+    @app.get("/api/admin/paper")
+    async def admin_paper() -> dict:
+        return await asyncio.to_thread(_paper_view)
+
+    @app.post("/api/admin/paper/{tid}/close")
+    async def admin_paper_close(tid: int, request: Request) -> dict:
+        """모의 포지션을 직접 닫는다(진입 대기는 취소, 보유 중은 지금 가격으로 정리)."""
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        try:
+            t = await asyncio.to_thread(lambda: paper.close(tid, _paper_prices(paper.symbols()).get(next((x["symbol"] for x in paper.live() if x["id"] == tid), ""))))
+        except PaperError as e:
+            raise HTTPException(422, str(e)) from None
+        log.info("admin: paper close #%s by %s", t["id"], (me(request) or {}).get("id"))
+        return await asyncio.to_thread(_paper_view)
 
     def advice_alerts(alerts: list[dict], now: int) -> list[dict]:
         """감시가 찾은 것(손절가·익절가 도달, 꺾임 조짐)을 신호로 남기고 알린 뒤, 조언을 다시 받는다."""

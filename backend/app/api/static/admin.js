@@ -3,7 +3,7 @@
 import { $, api, esc, kstFull, kstShort } from "./util.js";
 
 const DAY = 86400000, KST = 9 * 3600000;
-const TABS = ["dash", "users", "pay", "access", "notice", "req"];
+const TABS = ["dash", "users", "pay", "access", "notice", "paper", "req"];
 const ACTS = { pending: [["approve", "승인"], ["reject", "거절"]], active: [["suspend", "정지"]],
   suspended: [["restore", "정지 풀기"]], rejected: [["approve", "다시 승인"]] };
 const VIA = { google: "구글", kakao: "카카오" };
@@ -159,6 +159,49 @@ function renderNotice() {
     <div class="acts">${n.live ? `<button data-nend="${n.id}">내리기</button>` : ""}</div></div>`).join("") || '<div class="empty">올린 공지가 없습니다</div>';
 }
 
+// ---- 모의 투자: /api/admin/paper 를 따로 받는다(탭을 열어 둔 동안 PAPER_SEC 마다 다시) ----
+const PAPER_SEC = 10, SIDE = { long: "롱", short: "숏" }, PSTATE = { pending: "진입 대기", open: "보유 중" };
+let P = null, paperTimer = null;
+const usd = (n) => (n == null ? "-" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`);
+const sign = (n) => (n == null ? "" : n > 0 ? "up" : n < 0 ? "down" : "");
+const px = (n) => (n == null ? "-" : String(+Number(n).toPrecision(6)));
+const statRow = (name, x) => `<tr><td>${name}</td><td class="r">${x.n}</td><td class="r">${x.win_rate ?? "-"}${x.n ? "%" : ""}</td>
+  <td class="r">${x.tp1_rate ?? "-"}${x.n ? "%" : ""}</td><td class="r">${x.ai_prob_avg ?? "-"}${x.ai_prob_avg != null ? "%" : ""}</td>
+  <td class="r ${sign(x.pnl_usdt)}">${usd(x.pnl_usdt)}</td><td class="r">${x.avg_r ?? "-"}</td></tr>`;
+async function loadPaper() {
+  try { P = await api("/api/admin/paper"); if (tab === "paper") renderPaper(); }
+  catch (err) { if (tab === "paper") say(err.message); }
+}
+function renderPaper() {
+  clearTimeout(paperTimer);
+  paperTimer = setTimeout(() => { if (tab === "paper") loadPaper(); }, PAPER_SEC * 1000);
+  if (!P) { loadPaper(); return; }
+  const r = P.rules, t = P.total, gain = P.equity_usdt - P.start_equity_usdt;
+  $("paperRules").textContent = `한 건 위험액 자산의 ${r.risk_pct}% · 1차 익절에서 ${r.tp1_frac * 100}% 정리${r.stop_to_entry ? " 뒤 손절가를 진입가로" : ""} · 수수료 ${r.fee_pct}% · 진입 대기 ${r.pending_ttl_min}분 · 보유 최대 ${r.max_hold_hours}시간 · 가격 확인 ${r.check_sec}초마다`;
+  $("paperCards").innerHTML = [
+    kpi("모의 자산", `${usd(P.equity_usdt)}<small>USDT</small>`, `처음 <b>${usd(P.start_equity_usdt)}</b> · 실현 손익 <b class="${sign(gain)}">${usd(gain)}</b> · 평가 손익 <b class="${sign(P.unrealized_usdt)}">${usd(P.unrealized_usdt)}</b>`),
+    kpi("끝난 건", `${t.n}<small>건</small>`, `이익 <b>${t.wins}</b> · 승률 <b>${t.win_rate ?? "-"}${t.n ? "%" : ""}</b> · 진입 안 됨 <b>${P.unfilled}</b>`),
+    kpi("1차 익절가에 먼저 닿은 비율", `${t.tp1_rate ?? "-"}<small>${t.n ? "% 실측" : ""}</small>`, `AI 추정 평균 <b>${t.ai_prob_avg ?? "-"}${t.ai_prob_avg != null ? "%" : ""}</b> (추정과 실측을 견주는 값)`),
+    kpi("건당 평균", `${t.avg_r ?? "-"}<small>R</small>`, `평균 이익 <b>${usd(t.avg_win)}</b> · 평균 손실 <b>${usd(t.avg_loss)}</b> · 1R = 처음 건 위험액`),
+  ].join("");
+  $("paperLiveN").textContent = `${P.live.length}건`;
+  $("paperLive").innerHTML = table(["올린 시각", "종목", "상태", "점수›", "진입가›", "지금›", "손절가›", "1차 익절›", "2차 익절›", "평가 손익›", ""], P.live.map((x) =>
+    `<tr><td>${kstShort(x.created_ms)}</td><td><b>${esc(x.symbol)}</b> <span class="tag ${x.side === "long" ? "active" : "expired"}">${SIDE[x.side]}</span></td>
+      <td>${PSTATE[x.status]}${x.tp1_ms ? " · 1차 익절 뒤" : ""}</td><td class="r">${x.score ?? "-"}</td><td class="r">${px(x.fill_price ?? x.entry)}</td>
+      <td class="r">${px(x.price)}</td><td class="r">${px(x.stop)}</td><td class="r">${px(x.tp1)}</td><td class="r">${px(x.tp2)}</td>
+      <td class="r ${sign(x.unrealized_usdt)}">${usd(x.unrealized_usdt)}</td><td><button data-pclose="${x.id}">${x.status === "pending" ? "취소" : "지금 정리"}</button></td></tr>`), "열려 있는 건이 없습니다");
+  const head = ["구분", "건수›", "승률›", "1차 익절 먼저›", "AI 추정 평균›", "손익(USDT)›", "평균 R›"];
+  $("paperScore").innerHTML = table(head, [...Object.entries(P.by_score).map(([k, v]) => statRow(k, v)), statRow("롱", P.by_side.long), statRow("숏", P.by_side.short)]
+    .filter(() => t.n), "아직 끝난 건이 없습니다");
+  $("paperDoneN").textContent = `${P.closed.length}건`;
+  $("paperDone").innerHTML = table(["끝난 시각", "종목", "점수›", "AI 추정›", "진입가›", "결과", "손익(USDT)›", "R›"], P.closed.map((x) =>
+    `<tr><td>${kstShort(x.closed_ms)}</td><td><b>${esc(x.symbol)}</b> <span class="tag ${x.side === "long" ? "active" : "expired"}">${SIDE[x.side]}</span></td>
+      <td class="r">${x.score ?? "-"}</td><td class="r">${x.prob != null ? `${x.prob}%` : "-"}</td><td class="r">${px(x.fill_price ?? x.entry)}</td>
+      <td>${esc(x.reason_text)}${x.tp1_ms && x.exit_reason !== "tp1" ? ' <span class="sub">(1차 익절 뒤)</span>' : ""}</td>
+      <td class="r ${sign(x.realized_usdt)}">${x.status === "closed" ? usd(x.realized_usdt) : "-"}</td>
+      <td class="r">${x.status === "closed" && x.risk_usdt ? (x.realized_usdt / x.risk_usdt).toFixed(2) : "-"}</td></tr>`), "아직 끝난 건이 없습니다");
+}
+
 function renderReq() {
   const rf = D.refunds;
   $("admRefundN").textContent = `${rf.filter((r) => r.status === "REQUESTED").length}건 대기`;
@@ -176,7 +219,7 @@ function renderReq() {
     || '<div class="empty">기다리는 요청이 없습니다</div>';
 }
 
-const RENDER = { dash: renderDash, users: renderUsers, pay: renderPay, access: renderAccess, notice: renderNotice, req: renderReq };
+const RENDER = { dash: renderDash, users: renderUsers, pay: renderPay, access: renderAccess, notice: renderNotice, paper: renderPaper, req: renderReq };
 function render(d) {
   if (d) D = d;
   if (!D) return;
@@ -292,6 +335,11 @@ document.addEventListener("click", (e) => {
   if (d.won) { $("billWon").value = +$("billWon").value + +d.won; return; }
   if (d.bill) return openBill(+d.bill);
   if (d.hist) return openHist(+d.hist);
+  if (d.pclose) {
+    if (!confirm("이 모의 포지션을 닫을까요? 진입 대기는 취소되고, 보유 중이면 지금 가격으로 정리됩니다.")) return;
+    api(`/api/admin/paper/${d.pclose}/close`, { method: "POST" }).then((p) => { P = p; renderPaper(); say("닫았습니다.", true); }).catch((err) => say(err.message));
+    return;
+  }
   if (d.nend) { if (confirm("이 공지를 내릴까요?")) act(`/api/admin/notices/${d.nend}/end`, undefined, () => "공지를 내렸습니다."); return; }
   if (d.mark) {
     const v = prompt(`결제 서버에서 취소(환불)한 금액을 적어 주세요.\n결제 금액 ${won(+d.amount)} · 0을 적으면 기록을 지웁니다.`, +d.now || d.amount);

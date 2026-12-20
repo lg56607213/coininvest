@@ -312,6 +312,23 @@ class ScanCfg(BaseModel):
     oi_unit_pct: float = 2.0
 
 
+class PaperCfg(BaseModel):
+    """모의 투자 장부(app.live.paper): 가짜 자산으로 진입·손절·익절을 규칙대로 처리해 조언을 실측한다. 거래소 주문 없음."""
+    enabled: bool = True
+    start_equity_usdt: float = 10_000
+    risk_pct: float = 1.0
+    max_notional_x: float = 3.0
+    fee_pct: float = 0.055
+    tp1_frac: float = 0.5
+    stop_to_entry: bool = True
+    pending_ttl_min: float = 60
+    max_hold_hours: float = 24
+    max_open: int = 20
+    check_sec: float = 2.0
+    note_chars: int = 300
+    max_orders: int = 40
+
+
 class AdviceCfg(BaseModel):
     """AI투자조언(app.live.advice): 포지션별 점수·손절가·익절가·AI 추정 확률, 꺾임 감시."""
     enabled: bool
@@ -395,6 +412,7 @@ class LiveCfg(BaseModel):
     analysis: AnalysisCfg
     advisor: AdvisorCfg
     advice: AdviceCfg
+    paper: PaperCfg = PaperCfg()
     push: PushCfg
     coin_info: CoinInfoCfg
     watch: WatchCfg

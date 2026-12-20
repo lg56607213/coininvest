@@ -1,0 +1,233 @@
+"""모의 투자 장부 (2026-12-20 지시: "모의거래화면을 하나 만든 다음에 실제로 모의금액으로 투자", "1차 손절·1차 익절이 오면 그대로 진행하고
+2차 익절·2차 손절이 오면 그대로 진행"). AI투자조언의 점수·진입가·손절가·익절가가 실제로 얼마나 맞는지 실측으로 쌓기 위한 것이다.
+
+- 거래소에 주문을 보내지 않는다. 거래소 계정·키를 쓰지 않는다. 가짜 자산으로 이 장부(events.sqlite 의 paper_trades)에만 적는다.
+- 진입할 때 진입가·손절가·1차 익절가·2차 익절가를 정해 두면, 그 뒤는 가격만 보고 규칙대로 처리한다(모델을 부르지 않는다).
+  · 진입 대기: 가격이 진입가에 닿으면 진입가로 체결. 기한(pending_ttl_min) 안에 닿지 않으면 취소.
+  · 1차 손절: 손절가에 닿으면 전부 정리.
+  · 1차 익절: 1차 익절가에 닿으면 tp1_frac 만큼 정리하고, 남은 수량의 손절가를 진입가로 옮긴다(= 2차 손절).
+  · 2차 익절: 2차 익절가에 닿으면 남은 수량 정리. 2차 손절: 옮긴 손절가(진입가)에 닿으면 남은 수량 정리.
+  · 보유 기한(max_hold_hours)이 지나면 그때 가격으로 정리.
+- 체결 가정(실제보다 유리하게 잡지 않는다): 손절은 확인한 순간의 가격이 손절가보다 나쁘면 그 가격으로, 익절·진입(지정가)은 정한 가격으로 체결.
+  같은 확인에서 손절과 익절이 함께 해당하면 손절을 먼저 본다. 수수료는 체결 금액의 fee_pct 를 진입·청산 때마다 뺀다.
+  가격은 check_sec 마다 한 번 본다. 그 사이의 짧은 꼬리는 놓칠 수 있다.
+- 수량: 위험액(자산 × risk_pct) ÷ |진입가 − 손절가|. 포지션 금액은 자산 × max_notional_x 를 넘기지 않는다.
+- 기록은 지우지 않는다.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from pathlib import Path
+
+from app.common.config import PaperCfg
+from app.common.timeutil import now_ms
+
+SIDES = ("long", "short")
+LIVE = ("pending", "open")
+REASONS = {"stop": "1차 손절", "stop2": "2차 손절(진입가)", "tp1": "1차 익절", "tp2": "2차 익절", "time": "보유 기한", "manual": "직접 정리",
+           "expired": "진입가에 닿지 않아 취소", "canceled": "직접 취소"}
+COLS = ("id", "batch", "symbol", "side", "status", "score", "prob", "action", "note", "created_ms", "expire_ms", "deadline_ms", "price_at",
+        "entry", "stop0", "stop", "tp1", "tp2", "qty", "qty_open", "risk_usdt", "equity_at", "filled_ms", "fill_price", "tp1_ms",
+        "closed_ms", "exit_reason", "realized_usdt", "fee_usdt", "legs")
+
+
+class PaperError(Exception):
+    """화면·도구에 그대로 보여 줄 한국어 메시지."""
+
+
+class PaperBook:
+    def __init__(self, db_path: Path, cfg: PaperCfg, clock=now_ms):
+        self.c, self._clock = cfg, clock
+        self._lock = threading.Lock()
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(db_path, check_same_thread=False)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS paper_trades (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, batch TEXT NOT NULL DEFAULT '', symbol TEXT NOT NULL, side TEXT NOT NULL,
+              status TEXT NOT NULL, score REAL, prob REAL, action TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+              created_ms INTEGER NOT NULL, expire_ms INTEGER NOT NULL, deadline_ms INTEGER, price_at REAL NOT NULL,
+              entry REAL NOT NULL, stop0 REAL NOT NULL, stop REAL NOT NULL, tp1 REAL NOT NULL, tp2 REAL,
+              qty REAL NOT NULL, qty_open REAL NOT NULL, risk_usdt REAL NOT NULL, equity_at REAL NOT NULL,
+              filled_ms INTEGER, fill_price REAL, tp1_ms INTEGER, closed_ms INTEGER, exit_reason TEXT,
+              realized_usdt REAL NOT NULL DEFAULT 0, fee_usdt REAL NOT NULL DEFAULT 0, legs TEXT NOT NULL DEFAULT '[]');
+            CREATE INDEX IF NOT EXISTS paper_trades_status ON paper_trades(status, id);
+        """)
+        self.db.commit()
+
+    # ---- 읽기 ------------------------------------------------------------------------
+    def _rows(self, where: str = "", args: tuple = ()) -> list[dict]:
+        cur = self.db.execute(f"SELECT {', '.join(COLS)} FROM paper_trades {where} ORDER BY id", args)
+        return [dict(zip(COLS, r)) | {"legs": json.loads(r[-1])} for r in cur.fetchall()]
+
+    def live(self) -> list[dict]:
+        with self._lock:
+            return self._rows("WHERE status IN ('pending','open')")
+
+    def symbols(self) -> set[str]:
+        with self._lock:
+            return {r[0] for r in self.db.execute("SELECT DISTINCT symbol FROM paper_trades WHERE status IN ('pending','open')")}
+
+    def _equity(self) -> float:
+        return self.c.start_equity_usdt + (self.db.execute("SELECT COALESCE(SUM(realized_usdt), 0) FROM paper_trades").fetchone()[0] or 0)
+
+    def _save(self, t: dict) -> None:
+        keys = [k for k in COLS if k != "id"]
+        self.db.execute(f"UPDATE paper_trades SET {', '.join(k + ' = ?' for k in keys)} WHERE id = ?",
+                        [json.dumps(t[k], ensure_ascii=False) if k == "legs" else t[k] for k in keys] + [t["id"]])
+
+    # ---- 진입 ------------------------------------------------------------------------
+    def place(self, o: dict, price: float | None, batch: str = "") -> dict:
+        """모의 진입 하나를 장부에 올린다. 지금 가격이 진입가보다 유리하면 지금 가격으로 바로 체결, 아니면 진입가에 닿을 때까지 기다린다."""
+        sym, side = str(o.get("symbol") or "").upper(), o.get("side")
+        if side not in SIDES or not sym:
+            raise PaperError("종목과 방향(long | short)이 필요합니다")
+        if not price or price <= 0:
+            raise PaperError(f"{sym}: 지금 가격을 알 수 없습니다(실시간 값이 없거나 오래됨)")
+        try:
+            entry, stop, tp1 = float(o["entry"]), float(o["stop"]), float(o["tp1"])
+            tp2 = float(o["tp2"]) if o.get("tp2") else None
+        except (KeyError, TypeError, ValueError):
+            raise PaperError(f"{sym}: 진입가·손절가·1차 익절가는 숫자로 넣어야 합니다") from None
+        d = 1 if side == "long" else -1
+        if min(entry, stop, tp1) <= 0 or (entry - stop) * d <= 0 or (tp1 - entry) * d <= 0:
+            raise PaperError(f"{sym}: 롱은 손절가 < 진입가 < 1차 익절가, 숏은 그 반대여야 합니다")
+        if tp2 is not None and (tp2 - tp1) * d <= 0:
+            tp2 = None                                       # 2차 익절가가 1차보다 멀지 않으면 1차에서 전부 정리한다
+        if (price - stop) * d <= 0:
+            raise PaperError(f"{sym}: 지금 가격이 이미 손절가를 지났습니다")
+        now = self._clock()
+        with self._lock:
+            n = self.db.execute("SELECT COUNT(*), SUM(symbol = ? AND side = ?) FROM paper_trades WHERE status IN ('pending','open')",
+                                (sym, side)).fetchone()
+            if n[1]:
+                raise PaperError(f"{sym}: 같은 방향의 모의 포지션이 이미 있습니다")
+            if n[0] >= self.c.max_open:
+                raise PaperError(f"동시에 둘 수 있는 모의 포지션은 {self.c.max_open}개까지입니다")
+            eq = self._equity()
+            if eq <= 0:
+                raise PaperError("모의 자산이 남아 있지 않습니다")
+            qty = min(eq * self.c.risk_pct / 100 / abs(entry - stop), eq * self.c.max_notional_x / entry)
+            cur = self.db.execute(
+                "INSERT INTO paper_trades (batch, symbol, side, status, score, prob, action, note, created_ms, expire_ms, price_at, entry, stop0, stop,"
+                " tp1, tp2, qty, qty_open, risk_usdt, equity_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (batch, sym, side, "pending", o.get("score"), o.get("prob"), str(o.get("action") or ""), str(o.get("note") or "")[:self.c.note_chars],
+                 now, now + int(self.c.pending_ttl_min * 60_000), price, entry, stop, stop, tp1, tp2, qty, qty, qty * abs(entry - stop), eq))
+            t = self._rows("WHERE id = ?", (cur.lastrowid,))[0]
+            if (price - entry) * d <= 0:                     # 지금 가격이 진입가와 같거나 더 유리하다 → 지금 가격으로 체결
+                self._fill(t, price, now)
+                self._save(t)
+            self.db.commit()
+        return t
+
+    def _fill(self, t: dict, price: float, now: int) -> None:
+        t |= {"status": "open", "filled_ms": now, "fill_price": price, "deadline_ms": now + int(self.c.max_hold_hours * 3_600_000)}
+
+    def _exit(self, t: dict, qty: float, price: float, reason: str, now: int) -> None:
+        d = 1 if t["side"] == "long" else -1
+        fee = qty * (t["fill_price"] + price) * self.c.fee_pct / 100          # 이 수량의 진입·청산 수수료
+        pnl = qty * (price - t["fill_price"]) * d - fee
+        t["legs"].append({"ms": now, "price": price, "qty": qty, "reason": reason, "pnl_usdt": round(pnl, 4)})
+        t["qty_open"] -= qty
+        t["realized_usdt"] += pnl
+        t["fee_usdt"] += fee
+        if t["qty_open"] <= t["qty"] * 1e-9:
+            t |= {"qty_open": 0.0, "status": "closed", "closed_ms": now, "exit_reason": reason}
+
+    # ---- 가격 확인 -------------------------------------------------------------------
+    def step(self, prices: dict[str, float], now: int | None = None) -> list[dict]:
+        """열려 있는 건마다 가격을 한 번 본다. 바뀐 건을 {"trade", "what"} 목록으로 돌려준다. 가격이 없는 종목은 건드리지 않는다(기한 취소만 한다)."""
+        now = now or self._clock()
+        out: list[dict] = []
+        with self._lock:
+            for t in self._rows("WHERE status IN ('pending','open')"):
+                p, d, what = prices.get(t["symbol"]), 1 if t["side"] == "long" else -1, []
+                if t["status"] == "pending":
+                    if p and (p - t["entry"]) * d <= 0:
+                        self._fill(t, t["entry"], now)
+                        what.append("fill")
+                    elif now >= t["expire_ms"]:
+                        t |= {"status": "expired", "closed_ms": now, "exit_reason": "expired"}
+                        what.append("expired")
+                elif p:
+                    if (p - t["stop"]) * d <= 0:
+                        r = "stop2" if t["tp1_ms"] else "stop"
+                        self._exit(t, t["qty_open"], p, r, now)
+                        what.append(r)
+                    else:
+                        if not t["tp1_ms"] and (p - t["tp1"]) * d >= 0:
+                            t["tp1_ms"] = now
+                            self._exit(t, t["qty_open"] if t["tp2"] is None else t["qty"] * self.c.tp1_frac, t["tp1"], "tp1", now)
+                            if self.c.stop_to_entry:
+                                t["stop"] = t["fill_price"]
+                            what.append("tp1")
+                        if t["status"] == "open" and t["tp1_ms"] and t["tp2"] is not None and (p - t["tp2"]) * d >= 0:
+                            self._exit(t, t["qty_open"], t["tp2"], "tp2", now)
+                            what.append("tp2")
+                        if t["status"] == "open" and now >= t["deadline_ms"]:
+                            self._exit(t, t["qty_open"], p, "time", now)
+                            what.append("time")
+                if what:
+                    self._save(t)
+                    out += [{"trade": t, "what": w} for w in what]
+            if out:
+                self.db.commit()
+        return out
+
+    def close(self, tid: int, price: float | None) -> dict:
+        """관리자가 직접 닫는다: 진입 대기는 취소, 보유 중은 지금 가격으로 정리."""
+        now = self._clock()
+        with self._lock:
+            rows = self._rows("WHERE id = ? AND status IN ('pending','open')", (tid,))
+            if not rows:
+                raise PaperError("열려 있는 모의 포지션이 아닙니다")
+            t = rows[0]
+            if t["status"] == "pending":
+                t |= {"status": "canceled", "closed_ms": now, "exit_reason": "canceled"}
+            elif not price or price <= 0:
+                raise PaperError("지금 가격을 알 수 없어 정리하지 못했습니다")
+            else:
+                self._exit(t, t["qty_open"], price, "manual", now)
+            self._save(t)
+            self.db.commit()
+        return t
+
+    # ---- 성적 ------------------------------------------------------------------------
+    @staticmethod
+    def _stats(ts: list[dict]) -> dict:
+        """끝난 거래 묶음의 실측. r = 손익 ÷ 처음 건 위험액. tp1_first = 손절보다 1차 익절가에 먼저 닿은 건(조언의 AI 추정 확률과 견줄 값)."""
+        n, wins = len(ts), [t for t in ts if t["realized_usdt"] > 0]
+        loss = [t for t in ts if t["realized_usdt"] <= 0]
+        probs = [t["prob"] for t in ts if t["prob"] is not None]
+        avg = lambda xs: round(sum(xs) / len(xs), 2) if xs else None
+        return {"n": n, "wins": len(wins), "win_rate": round(len(wins) / n * 100, 1) if n else None,
+                "tp1_first": sum(1 for t in ts if t["tp1_ms"]), "tp1_rate": round(sum(1 for t in ts if t["tp1_ms"]) / n * 100, 1) if n else None,
+                "ai_prob_avg": avg(probs), "pnl_usdt": round(sum(t["realized_usdt"] for t in ts), 2),
+                "avg_win": avg([t["realized_usdt"] for t in wins]), "avg_loss": avg([t["realized_usdt"] for t in loss]),
+                "avg_r": avg([t["realized_usdt"] / t["risk_usdt"] for t in ts if t["risk_usdt"] > 0])}
+
+    def view(self, prices: dict[str, float] | None = None, limit: int = 200) -> dict:
+        prices = prices or {}
+        with self._lock:
+            rows, eq = self._rows(), self._equity()
+        done = [t for t in rows if t["status"] == "closed"]
+        unreal = 0.0
+        for t in rows:
+            t["reason_text"] = REASONS.get(t["exit_reason"] or "", "")
+            if t["status"] in LIVE:
+                p = prices.get(t["symbol"])
+                t["price"] = p
+                if t["status"] == "open" and p:
+                    t["unrealized_usdt"] = round(t["qty_open"] * (p - t["fill_price"]) * (1 if t["side"] == "long" else -1), 2)
+                    unreal += t["unrealized_usdt"]
+        bucket = lambda t: "점수 없음" if t["score"] is None else f"{int(t['score'])}점대"
+        by_score = {k: self._stats([t for t in done if bucket(t) == k]) for k in sorted({bucket(t) for t in done}, reverse=True)}
+        by_side = {s: self._stats([t for t in done if t["side"] == s]) for s in SIDES}
+        return {"now": self._clock(), "start_equity_usdt": self.c.start_equity_usdt, "equity_usdt": round(eq, 2), "unrealized_usdt": round(unreal, 2),
+                "rules": {"risk_pct": self.c.risk_pct, "max_notional_x": self.c.max_notional_x, "fee_pct": self.c.fee_pct, "tp1_frac": self.c.tp1_frac,
+                          "stop_to_entry": self.c.stop_to_entry, "pending_ttl_min": self.c.pending_ttl_min, "max_hold_hours": self.c.max_hold_hours,
+                          "max_open": self.c.max_open, "check_sec": self.c.check_sec},
+                "total": self._stats(done), "by_score": by_score, "by_side": by_side,
+                "unfilled": sum(1 for t in rows if t["status"] in ("expired", "canceled")),
+                "live": [t for t in rows if t["status"] in LIVE], "closed": [t for t in rows if t["status"] not in LIVE][::-1][:limit]}

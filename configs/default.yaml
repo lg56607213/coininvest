@@ -317,7 +317,7 @@ live:
     max_hold_hours: 24          # 이 시간이 지나도 안 끝나면 그때 가격으로 정리
     max_open: 20                # 동시에 열어 두는 건수 상한
     check_sec: 2.0              # 가격을 확인하는 간격(초)
-    note_chars: 300
+    note_chars: 600             # 건마다 적는 근거 글자 수
     max_orders: 40              # 한 번에 올리는 건수 상한
     default_leverage: 5         # 배율을 주지 않은 건의 배율. 증거금 = 포지션 금액 ÷ 배율
     max_leverage: 25            # 건마다 줄 수 있는 배율 상한

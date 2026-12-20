@@ -141,6 +141,21 @@ def test_each_member_has_own_book_rule_and_reset_starts_over(cfg, tmp_path, monk
     assert c.members is False and user.get("/api/me").json()["paper"] is False and admin.get("/api/me").json()["paper"] is True
     assert user.get("/api/paper").status_code == 404 and user.post("/api/paper/reset").status_code == 404      # 기본: 관리자에게만 열려 있다
     assert admin.get("/api/paper").status_code == 200
+    token = "t" * 40
+    monkeypatch.setenv("COIN_RADAR_TOOL_TOKEN", token)
+    guest, h = TestClient(admin.app, follow_redirects=False), {"X-Tool-Token": token}
+    me_name = user.get("/api/me").json()["user"]["username"]
+    assert guest.post("/api/tool/paper/share", json={"viewer": me_name}).status_code == 404
+    assert guest.post("/api/tool/paper/share", json={"viewer": "nobody-x"}, headers=h).status_code == 422
+    assert len(guest.post("/api/tool/paper/share", json={"viewer": me_name}, headers=h).json()["shares"]) == 1      # 대표 장부를 이 회원에게 보기 전용으로
+    assert user.get("/api/me").json()["paper"] is True
+    sv = user.get("/api/paper").json()
+    assert sv["readonly"] is True and sv["uid"] == 0 and sv["owner_name"]
+    for path, kw in (("/api/paper/reset", {}), ("/api/paper/start", {})):
+        assert user.post(path, **kw).status_code == 404                                   # 보기만 된다
+    assert user.put("/api/paper/rule", json={"text": "x"}).status_code == 404 and admin.get("/api/paper").json()["rule"] == ""
+    assert guest.post("/api/tool/paper/share", json={"viewer": me_name, "on": False}, headers=h).json()["shares"] == []
+    assert user.get("/api/paper").status_code == 404 and admin.get("/api/paper").json()["readonly"] is False
     monkeypatch.setattr(c, "members", True)                                              # 회원에게 연 뒤
     assert user.get("/api/me").json()["paper"] is True
     agent.rows[SYM] = {"price": 100.0}
@@ -150,9 +165,6 @@ def test_each_member_has_own_book_rule_and_reset_starts_over(cfg, tmp_path, monk
     assert user.put("/api/paper/rule", json={"text": "x" * (c.rule_chars + 1)}).status_code == 422
     rule = "매수세와 미결제약정, 펀딩비를 중점으로"
     assert user.put("/api/paper/rule", json={"text": rule}).json()["rule"] == rule
-    token = "t" * 40
-    monkeypatch.setenv("COIN_RADAR_TOOL_TOKEN", token)
-    guest, h = TestClient(admin.app, follow_redirects=False), {"X-Tool-Token": token}
     accts = guest.get("/api/tool/paper/accounts", headers=h).json()["accounts"]
     assert [(a["uid"], a["rule"]) for a in accts] == [(0, ""), (uid, rule)]                         # 운영자 도구가 회원의 기준을 읽는다
     order = {"symbol": SYM, "side": "long", "entry": 100, "stop": 98, "tp1": 103, "tp2": 106, "leverage": 5}

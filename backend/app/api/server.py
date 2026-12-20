@@ -217,6 +217,12 @@ class PaperRule(BaseModel):
     text: str
 
 
+class PaperShare(BaseModel):
+    viewer: str
+    owner: int = 0
+    on: bool = True
+
+
 class PaperDone(BaseModel):
     id: int
     placed: int = 0
@@ -1130,13 +1136,29 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     def _paper_open(request: Request) -> bool:
         """이 사람에게 [모의투자] 메뉴를 여는가. members 가 꺼져 있으면 관리자에게만 연다(회원 계정이 없는 PC 는 그대로 연다)."""
+        return paper is not None and (_paper_own(request) or paper.shared_owner(actor.uid()) is not None)
+
+    def _paper_own(request: Request) -> bool:
+        """자기 장부를 쓸 수 있는가(기준·시작·초기화)."""
         u = me(request)
         return agent.live.paper.enabled and (accounts is None or agent.live.paper.members or bool(u and u["role"] == "admin"))
 
     def _paper_mine(request: Request) -> int:
-        if paper is None or not _paper_open(request):
+        if paper is None or not _paper_own(request):
             raise HTTPException(404, "모의투자는 아직 열려 있지 않습니다")
         return actor.uid()
+
+    def _paper_shown(request: Request) -> dict:
+        """이 사람에게 보여 줄 장부: 자기 장부를 쓸 수 있으면 자기 것, 아니면 공유받은 장부(보기 전용)."""
+        if paper is None:
+            raise HTTPException(404, "모의투자는 아직 열려 있지 않습니다")
+        if _paper_own(request):
+            return _paper_view(actor.uid()) | {"readonly": False, "owner_name": None}
+        owner = paper.shared_owner(actor.uid())
+        if owner is None:
+            raise HTTPException(404, "모의투자는 아직 열려 있지 않습니다")
+        x = accounts.get(accounts.primary_admin_id() if owner == 0 else owner) if accounts is not None else None
+        return _paper_view(owner) | {"readonly": True, "owner_name": x["name"] if x else "?"}
 
     def _paper_view(u: int = 0) -> dict:
         if paper is None:
@@ -1181,6 +1203,20 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if paper is None:
             raise HTTPException(404, "모의 투자가 꺼져 있습니다")
         return {"accounts": await asyncio.to_thread(_paper_accounts)}
+
+    @app.post("/api/tool/paper/share", include_in_schema=False)
+    async def tool_paper_share(body: PaperShare, request: Request) -> dict:
+        """장부 주인(owner, 0 = 대표 관리자)의 모의투자를 한 회원(아이디)에게 보기 전용으로 보여 주거나 거둔다."""
+        _tool_only(request)
+        if paper is None or accounts is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        v = next((x for x in accounts.list() if x["username"] == body.viewer), None)
+        if v is None:
+            raise HTTPException(422, f"없는 아이디: {body.viewer}")
+        try:
+            return {"shares": await asyncio.to_thread(paper.share, body.owner, v["id"], body.on)}
+        except PaperError as e:
+            raise HTTPException(422, str(e)) from None
 
     @app.get("/api/tool/paper/requests", include_in_schema=False)
     async def tool_paper_requests(request: Request) -> dict:
@@ -1228,7 +1264,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     # 회원 자기 장부(이용 화면 [모의투자] 메뉴)
     @app.get("/api/paper")
     async def paper_mine(request: Request) -> dict:
-        return await asyncio.to_thread(_paper_view, _paper_mine(request))
+        u = actor.uid()
+
+        def run() -> dict:
+            with actor.scope(u):
+                return _paper_shown(request)
+        return await asyncio.to_thread(run)
 
     @app.put("/api/paper/rule")
     async def paper_rule(body: PaperRule, request: Request) -> dict:

@@ -20,6 +20,8 @@
 - 초기화: 열린 건을 닫고 새 회차(epoch)를 시작한다. 시작 금액은 항상 start_equity_usdt. 지난 회차의 결과는 paper_rounds 에 남는다.
 - 시작 요청(paper_requests): 회원이 [모의투자 시작]을 누르면 그때의 기준으로 요청이 접수된다. 운영자 도구가 대기 중인 요청을 읽어
   그 기준으로 채점해 진입을 올리고 끝났다고 적는다(2026-12-20 지시: "모의투자 시작 버튼도 만들어줘"). 처리 전인 요청은 회원마다 하나다.
+- 보기 전용 공유(paper_shares): 장부 주인이 다른 회원에게 자기 장부를 보여 줄 수 있다. 받은 회원은 보기만 하고 기준·시작·초기화·닫기는 못 한다
+  (2026-12-20 지시: "jos4488 아이디만 … 모의투자를 볼 수 있게만 공유").
 - 기록은 지우지 않는다.
 """
 from __future__ import annotations
@@ -66,6 +68,8 @@ class PaperBook:
             CREATE TABLE IF NOT EXISTS paper_rounds (
               uid INTEGER NOT NULL, epoch INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '',
               equity_usdt REAL NOT NULL, n INTEGER NOT NULL, wins INTEGER NOT NULL, PRIMARY KEY (uid, epoch));
+            CREATE TABLE IF NOT EXISTS paper_shares (
+              owner INTEGER NOT NULL, viewer INTEGER NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (owner, viewer));
             CREATE TABLE IF NOT EXISTS paper_requests (
               id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, epoch INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '',
               created_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', done_ms INTEGER, placed INTEGER, note TEXT NOT NULL DEFAULT '');
@@ -121,6 +125,28 @@ class PaperBook:
             self.db.execute("UPDATE paper_accounts SET epoch = epoch + 1, start_ms = ? WHERE uid = ?", (now, uid))
             self.db.commit()
             return self._account(uid)
+
+    # ---- 보기 전용 공유 ---------------------------------------------------------------
+    def share(self, owner: int, viewer: int, on: bool = True) -> list[dict]:
+        if owner == viewer:
+            raise PaperError("자기 장부는 공유할 필요가 없습니다")
+        with self._lock:
+            if on:
+                self.db.execute("INSERT OR IGNORE INTO paper_shares (owner, viewer, created_ms) VALUES (?,?,?)", (owner, viewer, self._clock()))
+            else:
+                self.db.execute("DELETE FROM paper_shares WHERE owner = ? AND viewer = ?", (owner, viewer))
+            self.db.commit()
+        return self.shares()
+
+    def shares(self) -> list[dict]:
+        with self._lock:
+            return [{"owner": r[0], "viewer": r[1], "created_ms": r[2]} for r in self.db.execute("SELECT owner, viewer, created_ms FROM paper_shares ORDER BY created_ms")]
+
+    def shared_owner(self, viewer: int) -> int | None:
+        """이 회원에게 장부를 보여 주는 주인(여럿이면 가장 먼저 공유한 사람). 없으면 None."""
+        with self._lock:
+            r = self.db.execute("SELECT owner FROM paper_shares WHERE viewer = ? ORDER BY created_ms LIMIT 1", (viewer,)).fetchone()
+        return None if r is None else r[0]
 
     # ---- 시작 요청 -------------------------------------------------------------------
     _REQ = ("id", "uid", "epoch", "rule", "created_ms", "status", "done_ms", "placed", "note")

@@ -325,7 +325,7 @@ class PaperCfg(BaseModel):
     max_hold_hours: float = 24
     max_open: int = 20
     check_sec: float = 2.0
-    note_chars: int = 300
+    note_chars: int = 600
     max_orders: int = 40
     default_leverage: float = 5
     max_leverage: float = 25

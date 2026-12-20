@@ -4,6 +4,7 @@ import { $, api, esc, postJSON } from "./util.js";
 
 const TZ = "Asia/Seoul", EVERY_SEC = 10;
 const SIDE = { long: "롱", short: "숏" }, STATE = { pending: "진입 대기", open: "보유 중" };
+const LEG = { stop: "1차 손절", stop2: "2차 손절", tp1: "1차 익절", tp2: "2차 익절", time: "기한 정리", manual: "직접 정리" };
 let V = null;
 const when = (ms) => (ms ? new Date(ms).toLocaleString("ko-KR", { timeZone: TZ, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
 const usd = (n) => (n == null ? "-" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`);
@@ -14,8 +15,21 @@ const tbl = (head, rows, empty) => (rows.length ? `<div class="ppScroll"><table 
   : `<div class="empty">${empty}</div>`);
 const sym = (x) => `<a href="#/s/${esc(x.symbol)}"><b>${esc(x.symbol.replace(/USDT$/, ""))}</b></a> <span class="${x.side === "long" ? "up" : "down"}">${SIDE[x.side]}</span>`;
 
+// 건마다 왜 들어갔는지: AI 점수·추정 확률(추정이며 실측 아님), 근거, 그때의 투자 기준, 올린 시각과 그때 가격, 나눠 정리한 내역
+function why(x, span) {
+  const legs = (x.legs || []).map((l) => `${when(l.ms)} ${px(l.price)}에 ${LEG[l.reason] || l.reason} (${usd(l.pnl_usdt)})`).join(" → ");
+  const head = [x.score != null ? `AI 점수(추정) ${x.score}` : "", x.prob != null ? `1차 익절 먼저 닿을 추정 ${x.prob}%` : "", x.action ? esc(x.action) : ""].filter(Boolean).join(" · ");
+  return `<tr class="ppWhy"><td colspan="${span}">${head ? `<b>${head}</b><br>` : ""}${x.note ? `근거: ${esc(x.note)}<br>` : ""}${x.rule ? `기준: ${esc(x.rule)}<br>` : ""}
+    <span class="dim">${when(x.created_ms)}에 올림 · 그때 가격 ${px(x.price_at)} · 손절가 ${px(x.stop0)} · 익절가 ${px(x.tp1)}${x.tp2 != null ? ` / ${px(x.tp2)}` : ""}${legs ? ` · 정리: ${legs}` : ""}</span></td></tr>`;
+}
+
 function render(v) {
   V = v;
+  const ro = Boolean(v.readonly);
+  $("ppShared").hidden = !ro;
+  $("ppShared").textContent = ro ? `${v.owner_name} 님이 공유한 모의투자입니다(보기 전용).` : "";
+  $("ppRuleTitle").textContent = ro ? "투자 기준" : "내 투자 기준 — 투자할 때 중점으로 보는 것을 적어 주세요";
+  $("ppRule").readOnly = ro; $("ppBtns").hidden = ro; $("ppReset").hidden = ro; $("ppReq").hidden = ro;
   const t = v.total, r = v.rules, days = Math.max(0, (v.now - v.start_ms) / 86400000);
   $("ppRound").textContent = `${v.round}회차 · ${when(v.start_ms)} 시작 · ${days.toFixed(1)}일째`;
   if (document.activeElement !== $("ppRule")) $("ppRule").value = v.rule || "";
@@ -36,14 +50,13 @@ function render(v) {
   $("ppLive").innerHTML = tbl(["종목", "상태", "배율", "증거금", "진입가", "지금", "손절가", "1차 익절", "2차 익절", "평가 손익", ""], v.live.map((x) =>
     `<tr><td>${sym(x)}</td><td>${STATE[x.status]}${x.tp1_ms ? "<br><small>1차 익절 뒤</small>" : ""}</td><td>${x.leverage ? `${x.leverage}배` : "-"}</td><td>${usd(x.margin_usdt)}</td>
       <td>${px(x.fill_price ?? x.entry)}</td><td>${px(x.price)}</td><td>${px(x.stop)}</td><td>${px(x.tp1)}</td><td>${px(x.tp2)}</td>
-      <td class="${cls(x.unrealized_usdt)}">${usd(x.unrealized_usdt)}</td><td><button data-ppclose="${x.id}">${x.status === "pending" ? "취소" : "지금 정리"}</button></td></tr>
-     <tr class="ppWhy"><td colspan="11">${[x.score != null ? `AI 점수(추정) ${x.score}` : "", esc(x.note || ""), x.rule ? `기준: ${esc(x.rule)}` : ""].filter(Boolean).join(" · ")}</td></tr>`),
+      <td class="${cls(x.unrealized_usdt)}">${usd(x.unrealized_usdt)}</td><td>${ro ? "" : `<button data-ppclose="${x.id}">${x.status === "pending" ? "취소" : "지금 정리"}</button>`}</td></tr>${why(x, 11)}`),
     "열려 있는 모의 포지션이 없습니다.");
   $("ppDone").innerHTML = tbl(["끝난 시각", "종목", "배율", "진입가", "결과", "손익(USDT)", "증거금 대비"], v.closed.map((x) =>
     `<tr><td>${when(x.closed_ms)}</td><td>${sym(x)}</td><td>${x.leverage ? `${x.leverage}배` : "-"}</td><td>${px(x.fill_price ?? x.entry)}</td>
       <td>${esc(x.reason_text)}${x.tp1_ms && x.exit_reason !== "tp1" ? " <small>(1차 익절 뒤)</small>" : ""}</td>
       <td class="${cls(x.realized_usdt)}">${x.status === "closed" ? usd(x.realized_usdt) : "-"}</td>
-      <td class="${cls(x.realized_usdt)}">${x.status === "closed" && x.margin_usdt ? pct(x.realized_usdt / x.margin_usdt * 100) : "-"}</td></tr>`),
+      <td class="${cls(x.realized_usdt)}">${x.status === "closed" && x.margin_usdt ? pct(x.realized_usdt / x.margin_usdt * 100) : "-"}</td></tr>${why(x, 7)}`),
     "아직 끝난 건이 없습니다.");
   $("ppRounds").innerHTML = tbl(["회차", "기간", "그때의 투자 기준", "끝난 건", "수익률", "마지막 자산"], v.rounds.map((x) =>
     `<tr><td>${x.epoch + 1}회차</td><td>${when(x.start_ms)} ~ ${when(x.end_ms)}</td><td class="ppWrap">${esc(x.rule || "조건 없음")}</td><td>${x.n}건 (이익 ${x.wins})</td>

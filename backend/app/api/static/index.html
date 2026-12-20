@@ -121,6 +121,10 @@
     <p class="dim" style="margin:0">내 투자 기준대로 하면 이익이 나는지 가짜 자산(처음 1만 USDT)으로 먼저 확인해 보는 곳입니다. <b>실제 주문은 하지 않습니다.</b>
       모의 포지션이 들어온 뒤에는 실시간 가격에 따라 손절·익절이 자동으로 처리됩니다. 일주일쯤 지켜본 뒤 수익률을 보고 기준을 고쳐 보세요.</p>
     <p id="ppShared" class="up" style="margin:0" hidden></p>
+    <div class="ppKpi" id="ppKpi"></div>
+    <div class="card"><div class="ppTabs" id="ppTabs"></div>
+      <div id="ppLive"></div><div id="ppOrd" hidden></div><div id="ppDone" hidden></div>
+      <p class="dim" style="margin:8px 0 0">줄을 누르면 왜 들어갔는지(분석 근거·계획·비용·진행 내역)가 펼쳐집니다. 청산가는 배율만으로 어림한 값입니다.</p></div>
     <div class="card"><h4 id="ppRuleTitle">내 투자 기준 — 투자할 때 중점으로 보는 것을 적어 주세요</h4>
       <textarea id="ppRule" rows="3" placeholder="예: 매수세와 미결제약정, 펀딩비를 중점으로 본다. 거래가 늘며 오르는 종목만 롱, 펀딩비가 과열이면 피한다."></textarea>
       <div class="ppRow" id="ppBtns"><button id="ppSave">기준 저장</button><button id="ppStart" class="primary">모의투자 시작</button><span class="dim" id="ppRuleAt"></span></div>
@@ -131,9 +135,6 @@
         <b>AI 판단</b>: 포착된 그 종목만 AI가 분석해 롱·숏, 배율, 비중, 손절가·익절가를 정해 넣습니다(방향·배율·폭 칸은 쓰지 않습니다. 분석이 10분 안에 돌지 못하면 그 포착은 버립니다).
         <b>정해 둔 폭</b>: AI 없이 아래 방향·배율·폭으로 그 순간 바로 넣습니다. 같은 조건에 같은 종목은 6시간 안에 다시 포착하지 않습니다.</p>
       <div id="ppAuto"></div><p class="dim" id="ppSig" style="margin:8px 0 0"></p></div>
-    <div class="ppKpi" id="ppKpi"></div>
-    <div class="card"><h4>열려 있는 건</h4><div id="ppLive"></div></div>
-    <div class="card"><h4>끝난 건 (이번 회차)</h4><div id="ppDone"></div></div>
     <div class="card"><h4>지난 회차</h4><div id="ppRounds"></div></div>
     <p class="dim" id="ppRules" style="margin:0"></p>
     <p class="dim" style="margin:0">AI 점수와 진입 판단은 AI 추정이며 실측이 아닙니다. 이 화면의 손익은 수수료와 펀딩비(보유 중 정산 시각을 지날 때)를 반영한 모의 계산이고, 실제 거래에서는 체결 가격·수수료·미끄러짐이 달라 결과가 다를 수 있습니다.</p>

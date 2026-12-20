@@ -3,7 +3,7 @@
 import { $, api, esc, postJSON } from "./util.js";
 
 const TZ = "Asia/Seoul", EVERY_SEC = 10;
-const SIDE = { long: "롱", short: "숏" }, STATE = { pending: "진입 대기", open: "보유 중" };
+const SIDE = { long: "롱", short: "숏" };
 const LEG = { stop: "1차 손절", stop2: "2차 손절", tp1: "1차 익절", tp2: "2차 익절", time: "기한 정리", manual: "직접 정리", funding: "펀딩비" };
 let V = null;
 const when = (ms) => (ms ? new Date(ms).toLocaleString("ko-KR", { timeZone: TZ, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
@@ -13,14 +13,51 @@ const cls = (n) => (n > 0 ? "up" : n < 0 ? "down" : "");
 const px = (n) => (n == null ? "-" : String(+Number(n).toPrecision(6)));
 const tbl = (head, rows, empty) => (rows.length ? `<div class="ppScroll"><table class="pp"><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
   : `<div class="empty">${empty}</div>`);
-const sym = (x) => `<a href="#/s/${esc(x.symbol)}"><b>${esc(x.symbol.replace(/USDT$/, ""))}</b></a> <span class="${x.side === "long" ? "up" : "down"}">${SIDE[x.side]}</span>`;
 
-// 건마다 왜 들어갔는지: AI 점수·추정 확률(추정이며 실측 아님), 근거, 그때의 투자 기준, 올린 시각과 그때 가격, 나눠 정리한 내역
-function why(x, span) {
-  const legs = (x.legs || []).map((l) => `${when(l.ms)} ${px(l.price)}에 ${LEG[l.reason] || l.reason} (${usd(l.pnl_usdt)})`).join(" → ");
+// 줄을 누르면 펼쳐지는 분석: 왜 들어갔는지(AI 점수·추정 확률은 추정이며 실측 아님), 계획(진입·손절·익절·손익비), 비용(수수료·펀딩비), 진행 내역
+const opened = new Set();
+let tab = "pos";
+const dl = (rows) => `<dl>${rows.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
+function detail(x, span) {
+  const e = x.fill_price ?? x.entry, d = x.side === "long" ? 1 : -1, gap = (to) => (to == null || !e ? "" : ` <small class="dim">(${pct((to - e) / e * 100 * d)})</small>`);
+  const rr = x.stop0 != null && e !== x.stop0 ? Math.abs(x.tp1 - e) / Math.abs(e - x.stop0) : null;
+  const legs = (x.legs || []).map((l) => `<li>${when(l.ms)} · ${LEG[l.reason] || l.reason}${l.reason === "funding" ? ` ${l.rate_pct}%` : ` ${px(l.price)}`} · <span class="${cls(l.pnl_usdt)}">${usd(l.pnl_usdt)} USDT</span></li>`).join("");
   const head = [x.score != null ? `AI 점수(추정) ${x.score}` : "", x.prob != null ? `1차 익절 먼저 닿을 추정 ${x.prob}%` : "", x.action ? esc(x.action) : ""].filter(Boolean).join(" · ");
-  return `<tr class="ppWhy"><td colspan="${span}">${head ? `<b>${head}</b><br>` : ""}${x.note ? `근거: ${esc(x.note)}<br>` : ""}${x.rule ? `기준: ${esc(x.rule)}<br>` : ""}
-    <span class="dim">${when(x.created_ms)}에 올림 · 그때 가격 ${px(x.price_at)} · 손절가 ${px(x.stop0)} · 익절가 ${px(x.tp1)}${x.tp2 != null ? ` / ${px(x.tp2)}` : ""}${legs ? ` · 정리: ${legs}` : ""}</span></td></tr>`;
+  return `<tr class="ppDetail"${opened.has(x.id) ? "" : " hidden"} data-ppfor="${x.id}"><td colspan="${span}"><div class="ppD">
+    <div><h5>왜 들어갔나</h5>${head ? `<p><b>${head}</b></p>` : ""}<p>${x.note ? esc(x.note) : '<span class="dim">적어 둔 근거가 없습니다.</span>'}</p>${x.rule ? `<p class="dim" style="margin-top:6px">기준: ${esc(x.rule)}</p>` : ""}</div>
+    <div><h5>계획</h5>${dl([["올린 시각", when(x.created_ms)], ["그때 가격", px(x.price_at)], ["진입가", px(x.entry)], ["손절가(처음)", px(x.stop0) + gap(x.stop0)],
+      ["1차 익절가", px(x.tp1) + gap(x.tp1)], x.tp2 != null && ["2차 익절가", px(x.tp2) + gap(x.tp2)], rr != null && ["손익비(1차)", `1 : ${rr.toFixed(2)}`],
+      ["손절 시 손실", `${usd(-Math.abs(x.risk_usdt))} USDT`], x.status === "pending" && ["진입 기한", when(x.expire_ms)], x.status === "open" && ["보유 기한", when(x.deadline_ms)]])}</div>
+    <div><h5>비용·실현</h5>${dl([["체결 시각", when(x.filled_ms)], ["낸 수수료", `${usd(x.fee_usdt)} USDT${x.status === "open" ? ' <small class="dim">(정리할 때 빠짐)</small>' : ""}`], ["펀딩비", `<span class="${cls(x.funding_usdt)}">${usd(x.funding_usdt || 0)} USDT</span>`],
+      x.status === "open" && ["다음 펀딩 정산", when(x.fund_next_ms)], ["실현 손익", `<span class="${cls(x.realized_usdt)}">${usd(x.realized_usdt)} USDT</span>`]])}</div>
+    <div><h5>진행 내역</h5>${legs ? `<ol>${legs}</ol>` : '<p class="dim">아직 정리된 수량이 없습니다.</p>'}</div></div></td></tr>`;
+}
+const row = (x, cells) => `<tr class="ppPos ${x.side}${opened.has(x.id) ? " open" : ""}" data-ppid="${x.id}">${cells.map((c) => `<td>${c}</td>`).join("")}</tr>${detail(x, cells.length)}`;
+const name = (x) => `<b class="big">${esc(x.symbol)}</b><span class="ppTag ${x.side}">${SIDE[x.side]}</span><span class="ppTag">${x.leverage || "-"}x</span>`;
+const tpsl = (x) => `<span class="up">${px(x.tp1)}${x.tp2 != null ? ` / ${px(x.tp2)}` : ""}</span><small class="down">${px(x.stop)}${x.tp1_ms ? " (진입가로 옮김)" : ""}</small>`;
+
+function renderBook(v, ro) {
+  const pos = v.live.filter((x) => x.status === "open"), ord = v.live.filter((x) => x.status === "pending");
+  $("ppTabs").innerHTML = [["pos", `포지션(${pos.length})`], ["ord", `대기 주문(${ord.length})`], ["done", `끝난 건(${v.closed.length})`]]
+    .map(([k, t]) => `<button data-pptab="${k}"${tab === k ? ' class="on"' : ""}>${t}</button>`).join("");
+  $("ppLive").hidden = tab !== "pos"; $("ppOrd").hidden = tab !== "ord"; $("ppDone").hidden = tab !== "done";
+  const btn = (x, t) => (ro ? "" : `<button data-ppclose="${x.id}">${t}</button>`);
+  $("ppLive").innerHTML = tbl(["계약", "수량", "포지션 가치", "진입가", "시장가", "청산가(추정)", "증거금", "미실현 손익(수익률)", "실현 손익", "익절 / 손절", ""], pos.map((x) => {
+    const part = x.qty ? x.qty_open / x.qty : 1, m = (x.margin_usdt || 0) * part, d = x.side === "long" ? 1 : -1;
+    return row(x, [name(x), `<span class="${x.side === "long" ? "up" : "down"}">${px(x.qty_open)}</span>${x.tp1_ms ? "<small>1차 익절 뒤</small>" : ""}`, x.price ? usd(x.qty_open * x.price) : "-", px(x.fill_price), px(x.price),
+      x.leverage ? px(x.fill_price * (1 - d / x.leverage)) : "-", usd(m),
+      `<b class="${cls(x.unrealized_usdt)}">${usd(x.unrealized_usdt)} USDT</b><small class="${cls(x.unrealized_usdt)}">${x.unrealized_usdt != null && m ? pct(x.unrealized_usdt / m * 100) : "-"}</small>`,
+      `<span class="${cls(x.realized_usdt)}">${usd(x.realized_usdt)}</span>`, tpsl(x), btn(x, "시장가 정리")]);
+  }), "열려 있는 포지션이 없습니다.");
+  $("ppOrd").innerHTML = tbl(["계약", "수량", "주문 가치", "주문가(지정가)", "시장가", "진입가까지", "증거금", "익절 / 손절", "올린 시각", "취소 기한", ""], ord.map((x) =>
+    row(x, [name(x), px(x.qty), usd(x.qty * x.entry), px(x.entry), px(x.price), x.price ? pct((x.entry - x.price) / x.price * 100) : "-", usd(x.margin_usdt), tpsl(x), when(x.created_ms), when(x.expire_ms), btn(x, "취소")])),
+    "진입가를 기다리는 주문이 없습니다.");
+  $("ppDone").innerHTML = tbl(["계약", "끝난 시각", "진입가", "결과", "실현 손익", "수익률(증거금 대비)", "수수료", "펀딩비"], v.closed.map((x) => {
+    const ok = x.status === "closed";
+    return row(x, [name(x), when(x.closed_ms), px(x.fill_price ?? x.entry), `${esc(x.reason_text)}${x.tp1_ms && x.exit_reason !== "tp1" ? "<small>1차 익절 뒤</small>" : ""}`,
+      ok ? `<b class="${cls(x.realized_usdt)}">${usd(x.realized_usdt)} USDT</b>` : "-", ok && x.margin_usdt ? `<span class="${cls(x.realized_usdt)}">${pct(x.realized_usdt / x.margin_usdt * 100)}</span>` : "-",
+      ok ? usd(x.fee_usdt) : "-", ok ? `<span class="${cls(x.funding_usdt)}">${usd(x.funding_usdt || 0)}</span>` : "-"]);
+  }), "아직 끝난 건이 없습니다.");
 }
 
 // 조건 자동 진입: 조건마다 켬·방향·배율·증거금·손절·익절 폭·확인 간격. 고치는 중에는 10초 갱신이 입력값을 덮지 않는다.
@@ -67,17 +104,7 @@ function render(v) {
     ["끝난 건", `<b>${t.n}</b> <small>건</small>`, `이익 ${t.wins} · 승률 ${t.win_rate ?? "-"}${t.n ? "%" : ""} · 진입 안 됨 ${v.unfilled}`],
     ["열린 건", `<b>${v.live.length}</b> <small>건</small>`, `쓰는 증거금 ${usd(v.margin_used_usdt)} USDT`],
   ].map(([a, b, c]) => `<div class="ppK"><span>${a}</span><div>${b}</div><small>${c}</small></div>`).join("");
-  $("ppLive").innerHTML = tbl(["종목", "상태", "배율", "증거금", "진입가", "지금", "손절가", "1차 익절", "2차 익절", "평가 손익", ""], v.live.map((x) =>
-    `<tr><td>${sym(x)}</td><td>${STATE[x.status]}${x.tp1_ms ? "<br><small>1차 익절 뒤</small>" : ""}</td><td>${x.leverage ? `${x.leverage}배` : "-"}</td><td>${usd(x.margin_usdt)}</td>
-      <td>${px(x.fill_price ?? x.entry)}</td><td>${px(x.price)}</td><td>${px(x.stop)}</td><td>${px(x.tp1)}</td><td>${px(x.tp2)}</td>
-      <td class="${cls(x.unrealized_usdt)}">${usd(x.unrealized_usdt)}</td><td>${ro ? "" : `<button data-ppclose="${x.id}">${x.status === "pending" ? "취소" : "지금 정리"}</button>`}</td></tr>${why(x, 11)}`),
-    "열려 있는 모의 포지션이 없습니다.");
-  $("ppDone").innerHTML = tbl(["끝난 시각", "종목", "배율", "진입가", "결과", "손익(USDT)", "증거금 대비"], v.closed.map((x) =>
-    `<tr><td>${when(x.closed_ms)}</td><td>${sym(x)}</td><td>${x.leverage ? `${x.leverage}배` : "-"}</td><td>${px(x.fill_price ?? x.entry)}</td>
-      <td>${esc(x.reason_text)}${x.tp1_ms && x.exit_reason !== "tp1" ? " <small>(1차 익절 뒤)</small>" : ""}</td>
-      <td class="${cls(x.realized_usdt)}">${x.status === "closed" ? usd(x.realized_usdt) : "-"}</td>
-      <td class="${cls(x.realized_usdt)}">${x.status === "closed" && x.margin_usdt ? pct(x.realized_usdt / x.margin_usdt * 100) : "-"}</td></tr>${why(x, 7)}`),
-    "아직 끝난 건이 없습니다.");
+  renderBook(v, ro);
   $("ppRounds").innerHTML = tbl(["회차", "기간", "그때의 투자 기준", "끝난 건", "수익률", "마지막 자산"], v.rounds.map((x) =>
     `<tr><td>${x.epoch + 1}회차</td><td>${when(x.start_ms)} ~ ${when(x.end_ms)}</td><td class="ppWrap">${esc(x.rule || "조건 없음")}</td><td>${x.n}건 (이익 ${x.wins})</td>
       <td class="${cls(x.return_pct)}">${pct(x.return_pct)}</td><td>${usd(x.equity_usdt)}</td></tr>`), "초기화한 적이 없습니다. 초기화하면 그 회차의 결과가 여기에 남습니다.");
@@ -125,6 +152,14 @@ export function init() {
     catch (e) { say(e.message); }
   });
   $("view-paper").addEventListener("click", async (e) => {
+    const tb = e.target.closest("button[data-pptab]");
+    if (tb) { tab = tb.dataset.pptab; if (V) renderBook(V, Boolean(V.readonly)); return; }
+    const tr = e.target.closest("tr.ppPos");
+    if (tr && !e.target.closest("a, button")) {                     // 줄을 누르면 분석을 펼치고 접는다(10초 갱신에도 펼친 상태 유지)
+      const id = Number(tr.dataset.ppid), on = !opened.has(id);
+      on ? opened.add(id) : opened.delete(id);
+      tr.classList.toggle("open", on); tr.nextElementSibling.hidden = !on; return;
+    }
     const b = e.target.closest("button[data-ppclose]"); if (!b) return;
     if (!confirm("이 모의 포지션을 닫을까요? 진입 대기는 취소되고, 보유 중이면 지금 가격으로 정리됩니다.")) return;
     try { render(await postJSON(`/api/paper/${b.dataset.ppclose}/close`, {})); say("닫았습니다.", true); }

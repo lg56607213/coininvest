@@ -429,5 +429,19 @@ table.pp th, table.pp td { padding: 6px 8px; border-bottom: 1px solid var(--line
 table.pp th { color: var(--dim); font-weight: 500; } table.pp th:first-child, table.pp td:first-child, table.pp td.ppWrap { text-align: left; }
 table.pp td.ppWrap { white-space: normal; min-width: 180px; } table.pp td small { color: var(--dim); }
 table.pp #ppAuto input[type=number], #ppAuto select { padding: 4px 6px; }
+.ppTabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.ppTabs button { border: 0; background: none; padding: 6px 0 9px; color: var(--dim); font-size: 14px; border-bottom: 2px solid transparent; border-radius: 0; }
+.ppTabs button.on { color: var(--text); border-bottom-color: var(--warn); font-weight: 600; background: none; }
+tr.ppPos { cursor: pointer; } tr.ppPos td { cursor: pointer; padding: 9px 8px; } tr.ppPos:hover td, tr.ppPos.open td { background: var(--panel2); }
+tr.ppPos td:first-child { border-left: 3px solid var(--line); } tr.ppPos.long td:first-child { border-left-color: var(--up); } tr.ppPos.short td:first-child { border-left-color: var(--down); }
+tr.ppPos td small { display: block; font-size: 11.5px; } tr.ppPos td b.big { font-size: 14px; }
+.ppTag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 4px; border: 1px solid var(--line); color: var(--dim); }
+.ppTag.long { color: var(--up); border-color: var(--up); } .ppTag.short { color: var(--down); border-color: var(--down); }
+tr.ppDetail td { text-align: left; white-space: normal; background: var(--panel2); padding: 12px 14px 14px; }
+.ppD { display: grid; grid-template-columns: minmax(260px, 1.6fr) repeat(auto-fit, minmax(190px, 1fr)); gap: 14px 22px; }
+.ppD h5 { margin: 0 0 6px; font-size: 12px; color: var(--dim); font-weight: 500; } .ppD p { margin: 0; line-height: 1.6; font-size: 13px; }
+.ppD dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12.5px; } .ppD dt { color: var(--dim); } .ppD dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.ppD ol { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.7; }
+@media (max-width: 720px) { .ppD { grid-template-columns: 1fr; } }
 tr.ppWhy td { text-align: left; white-space: normal; color: var(--dim); font-size: 12px; padding-top: 0; }
 table.pp button { padding: 3px 8px; font-size: 12px; }

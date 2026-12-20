@@ -70,6 +70,12 @@ class PaperBook:
               equity_usdt REAL NOT NULL, n INTEGER NOT NULL, wins INTEGER NOT NULL, PRIMARY KEY (uid, epoch));
             CREATE TABLE IF NOT EXISTS paper_shares (
               owner INTEGER NOT NULL, viewer INTEGER NOT NULL, created_ms INTEGER NOT NULL, PRIMARY KEY (owner, viewer));
+            CREATE TABLE IF NOT EXISTS paper_auto (
+              uid INTEGER NOT NULL, cond TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 0, side TEXT NOT NULL, leverage REAL NOT NULL,
+              margin_pct REAL NOT NULL, stop_pct REAL NOT NULL, tp1_pct REAL NOT NULL, tp2_pct REAL, updated_ms INTEGER NOT NULL, PRIMARY KEY (uid, cond));
+            CREATE TABLE IF NOT EXISTS paper_signals (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, cond TEXT NOT NULL, name TEXT NOT NULL DEFAULT '', symbol TEXT NOT NULL,
+              price REAL, brief TEXT NOT NULL DEFAULT '', created_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', done_ms INTEGER, note TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS paper_requests (
               id INTEGER PRIMARY KEY AUTOINCREMENT, uid INTEGER NOT NULL, epoch INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '',
               created_ms INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'waiting', done_ms INTEGER, placed INTEGER, note TEXT NOT NULL DEFAULT '');
@@ -79,6 +85,8 @@ class PaperBook:
                          ("uid", "INTEGER NOT NULL DEFAULT 0"), ("epoch", "INTEGER NOT NULL DEFAULT 0")):
             if col not in have:
                 self.db.execute(f"ALTER TABLE paper_trades ADD COLUMN {col} {typ}")
+        if "mode" not in {r[1] for r in self.db.execute("PRAGMA table_info(paper_auto)")}:
+            self.db.execute("ALTER TABLE paper_auto ADD COLUMN mode TEXT NOT NULL DEFAULT 'ai'")
         self.db.commit()
 
     # ---- 읽기 ------------------------------------------------------------------------
@@ -147,6 +155,98 @@ class PaperBook:
         with self._lock:
             r = self.db.execute("SELECT owner FROM paper_shares WHERE viewer = ? ORDER BY created_ms LIMIT 1", (viewer,)).fetchone()
         return None if r is None else r[0]
+
+    # ---- 조건 자동 진입: 조건(숫자 규칙)에 새로 걸린 종목을 그 순간 가격으로 올린다. AI 호출 없음 ----------
+    _AUTO = ("enabled", "side", "leverage", "margin_pct", "stop_pct", "tp1_pct", "tp2_pct", "updated_ms", "mode")
+    MODES = ("ai", "fixed")      # ai = 포착한 종목을 AI 가 분석해 방향·크기·손절·익절을 정한다 / fixed = 아래에 정해 둔 방향·폭으로 바로 진입
+
+    def auto_get(self, uid: int, cond: str) -> dict:
+        a = self.c.auto
+        d = {"enabled": False, "side": "long", "leverage": a.leverage, "margin_pct": a.margin_pct, "stop_pct": a.stop_pct,
+             "tp1_pct": a.tp1_pct, "tp2_pct": a.tp2_pct, "updated_ms": None, "mode": "ai"}
+        with self._lock:
+            r = self.db.execute(f"SELECT {', '.join(self._AUTO)} FROM paper_auto WHERE uid = ? AND cond = ?", (uid, cond)).fetchone()
+        if r:
+            d = dict(zip(self._AUTO, r)) | {"enabled": bool(r[0])}
+        return d
+
+    def auto_set(self, uid: int, cond: str, spec: dict) -> dict:
+        """조건 하나의 자동 진입 설정: 켬, 방향, 배율, 증거금 비율, 손절·익절 폭(%)."""
+        try:
+            side, lev, mp = spec["side"], float(spec["leverage"]), float(spec["margin_pct"])
+            sp, t1 = float(spec["stop_pct"]), float(spec["tp1_pct"])
+            t2 = float(spec["tp2_pct"]) if spec.get("tp2_pct") else None
+        except (KeyError, TypeError, ValueError):
+            raise PaperError("방향·배율·증거금·손절·익절 폭을 숫자로 넣어 주세요") from None
+        mode = spec.get("mode") or "ai"
+        if side not in SIDES or mode not in self.MODES:
+            raise PaperError("방향은 롱 또는 숏, 진입 방식은 AI 판단 또는 정해 둔 폭입니다")
+        if not 1 <= lev <= self.c.max_leverage:
+            raise PaperError(f"배율은 1~{self.c.max_leverage:g}배입니다")
+        if not 0 < mp <= self.c.max_margin_pct:
+            raise PaperError(f"증거금 비율은 {self.c.max_margin_pct:g}%까지입니다")
+        if sp <= 0 or t1 <= 0 or (side == "short" and max(t1, t2 or 0) >= 100):
+            raise PaperError("손절·익절 폭은 0보다 커야 하고, 숏의 익절 폭은 100%보다 작아야 합니다")
+        if sp >= 100 / lev:
+            raise PaperError(f"{lev:g}배에서는 손절 폭 {sp:g}%에 닿기 전에 청산됩니다(손절 폭을 {100 / lev:g}%보다 작게)")
+        if t2 is not None and t2 <= t1:
+            raise PaperError("2차 익절 폭은 1차보다 커야 합니다(쓰지 않으려면 비워 두세요)")
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO paper_auto (uid, cond, enabled, side, leverage, margin_pct, stop_pct, tp1_pct, tp2_pct, updated_ms, mode)"
+                            " VALUES (?,?,?,?,?,?,?,?,?,?,?)", (uid, cond, int(bool(spec.get("enabled"))), side, lev, mp, sp, t1, t2, self._clock(), mode))
+            self.db.commit()
+        return self.auto_get(uid, cond)
+
+    def auto_place(self, uid: int, cond: str, name: str, symbol: str, price: float | None, note: str = "") -> dict:
+        """조건에 걸린 종목을 지금 가격에 올린다(바로 체결). 손절가·익절가는 설정한 폭(%)으로 정한다."""
+        s = self.auto_get(uid, cond)
+        if not s["enabled"]:
+            raise PaperError(f"{name}: 자동 진입이 꺼져 있습니다")
+        if not price or price <= 0:
+            raise PaperError(f"{symbol}: 지금 가격을 알 수 없습니다(실시간 값이 없거나 오래됨)")
+        d = 1 if s["side"] == "long" else -1
+        o = {"symbol": symbol, "side": s["side"], "entry": price, "stop": price * (1 - d * s["stop_pct"] / 100),
+             "tp1": price * (1 + d * s["tp1_pct"] / 100), "tp2": price * (1 + d * s["tp2_pct"] / 100) if s["tp2_pct"] else None,
+             "leverage": s["leverage"], "margin_pct": s["margin_pct"], "action": "조건 자동 진입", "note": note}
+        return self.place(o, price, batch=f"auto:{cond}", rule=f"조건 자동 진입: {name}", uid=uid)
+
+    # ---- 포착 대기 목록: 진입 방식이 'AI 판단'인 조건에 걸린 종목. 운영자 도구가 가져가 그 종목만 분석해 place 로 올린다 ----
+    _SIG = ("id", "uid", "cond", "name", "symbol", "price", "brief", "created_ms", "status", "done_ms", "note")
+
+    def _signals(self, where: str, args: tuple = ()) -> list[dict]:
+        return [dict(zip(self._SIG, r)) for r in self.db.execute(f"SELECT {', '.join(self._SIG)} FROM paper_signals {where}", args).fetchall()]
+
+    def signal_add(self, uid: int, cond: str, name: str, symbol: str, price: float | None, brief: str = "") -> dict | None:
+        """포착 하나를 대기 목록에 올린다. 같은 장부에 같은 종목이 이미 기다리고 있으면 올리지 않는다."""
+        with self._lock:
+            if self.db.execute("SELECT 1 FROM paper_signals WHERE uid = ? AND symbol = ? AND status = 'waiting'", (uid, symbol)).fetchone():
+                return None
+            cur = self.db.execute("INSERT INTO paper_signals (uid, cond, name, symbol, price, brief, created_ms) VALUES (?,?,?,?,?,?,?)",
+                                  (uid, cond, name, symbol, price, brief[:200], self._clock()))
+            self.db.commit()
+            return self._signals("WHERE id = ?", (cur.lastrowid,))[0]
+
+    def signals_waiting(self) -> list[dict]:
+        """기다리는 포착(오래된 순). signal_ttl_min 을 넘긴 것은 '늦음'으로 닫고 주지 않는다."""
+        now = self._clock()
+        with self._lock:
+            self.db.execute("UPDATE paper_signals SET status = 'expired', done_ms = ?, note = '분석이 늦어 버림' WHERE status = 'waiting' AND created_ms < ?",
+                            (now, now - int(self.c.auto.signal_ttl_min * 60_000)))
+            self.db.commit()
+            return self._signals("WHERE status = 'waiting' ORDER BY id")
+
+    def signals_done(self, ids: list[int], note: str = "") -> int:
+        with self._lock:
+            n = 0
+            for i in ids:
+                n += self.db.execute("UPDATE paper_signals SET status = 'done', done_ms = ?, note = ? WHERE id = ? AND status = 'waiting'",
+                                     (self._clock(), note[:200], i)).rowcount
+            self.db.commit()
+        return n
+
+    def signals_recent(self, uid: int, limit: int = 8) -> list[dict]:
+        with self._lock:
+            return self._signals("WHERE uid = ? ORDER BY id DESC LIMIT ?", (uid, limit))
 
     # ---- 시작 요청 -------------------------------------------------------------------
     _REQ = ("id", "uid", "epoch", "rule", "created_ms", "status", "done_ms", "placed", "note")

@@ -217,6 +217,24 @@ class PaperRule(BaseModel):
     text: str
 
 
+class PaperAuto(BaseModel):
+    cond: str
+    enabled: bool = False
+    side: str = "long"
+    mode: str = "ai"
+    leverage: float
+    margin_pct: float
+    stop_pct: float
+    tp1_pct: float
+    tp2_pct: float | None = None
+    interval_min: float | None = None
+
+
+class PaperSignalsDone(BaseModel):
+    ids: list[int]
+    note: str = ""
+
+
 class PaperShare(BaseModel):
     viewer: str
     owner: int = 0
@@ -320,6 +338,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     def push_cond(done: list[dict]) -> None:       # 조건 자동 확인: 푸시만 보낸다(자동 의견 훅에는 넣지 않는다 = 사용료 없음)
         if push.ready:
             for d in done:                             # 조건을 돌린 그 회원의 기기로만
+                pb = getattr(app.state, "paper", None)     # 모의 자동 진입을 켠 조건은 1분마다 돌 수 있다 → 새로 걸린 종목이 있을 때만 알린다
+                if pb is not None and not d["new"] and not d["error"] and pb.auto_get(d.get("uid", 0), d["cond"].id)["enabled"]:
+                    continue
                 for p in cond_payloads([d]):
                     threading.Thread(target=push.send, args=(p,), kwargs={"kind": "cond", "owner": d.get("uid", 0)}, daemon=True).start()
     agent.cond_hooks.append(push_cond)
@@ -1079,7 +1100,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     app.state.advice = advice
     app.state.agent = agent
 
-    def _scan_pack(top: int) -> dict:
+    def _scan_pack(top: int, symbols: list[str] | None = None) -> dict:
         """종목 훑기 자료. 모델을 부르지 않는다: 실시간 값으로 먼저 거르고(거래가 몰리고 움직임이 큰 순), 고른 종목마다
         AI투자조언에 넘기는 것과 같은 자료를 롱·숏(지금 가격에 진입 검토)으로 묶어 돌려준다."""
         sc, now = acfg.scan, user_conditions.now_ms()
@@ -1087,7 +1108,10 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                           + abs(r.get("oi_chg_1h") or 0) / sc.oi_unit_pct)
         rows = [(s, r) for s, r in list(agent.rows.items())
                 if r.get("price") and not r.get("stale") and (r.get("turnover_24h") or 0) >= sc.min_turnover_24h]
-        picked = sorted(rows, key=lambda x: rank(x[1]), reverse=True)[:max(1, min(top, sc.max_top))]
+        if symbols is not None:                             # 조건에 포착된 종목만(거래대금 기준으로 거르지 않는다: 조건이 이미 골랐다)
+            picked = [(s, r) for s in symbols if (r := agent.rows.get(s)) and r.get("price") and not r.get("stale")][:sc.max_top]
+        else:
+            picked = sorted(rows, key=lambda x: rank(x[1]), reverse=True)[:max(1, min(top, sc.max_top))]
         packs = []
         with actor.scope(0):
             rec = advice_book.record()["lead"]
@@ -1153,12 +1177,53 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if paper is None:
             raise HTTPException(404, "모의투자는 아직 열려 있지 않습니다")
         if _paper_own(request):
-            return _paper_view(actor.uid()) | {"readonly": False, "owner_name": None}
+            return _paper_view(actor.uid()) | {"readonly": False, "owner_name": None, "auto": _paper_auto_list(actor.uid()),
+                                               "signals": paper.signals_recent(actor.uid())}
         owner = paper.shared_owner(actor.uid())
         if owner is None:
             raise HTTPException(404, "모의투자는 아직 열려 있지 않습니다")
         x = accounts.get(accounts.primary_admin_id() if owner == 0 else owner) if accounts is not None else None
         return _paper_view(owner) | {"readonly": True, "owner_name": x["name"] if x else "?"}
+
+    def _paper_gap(c) -> float:
+        """자동 진입을 처음 켤 때의 확인 간격(분): 봉 자료를 읽는 조건은 길게(거래소 호출 제한), 실시간 항목만 쓰는 조건은 짧게."""
+        return pcfg.auto.interval_ta_min if c.kind == "gradual" or user_conditions.needs_ta(c) else pcfg.auto.interval_min
+
+    def _paper_auto_list(u: int) -> list[dict]:
+        """내 조건마다: 자동 진입 설정 + 그 조건의 자동 확인 상태(켬·간격·마지막 확인)."""
+        out = []
+        for c in agent.conds.items():
+            au = agent.cond_auto.get(c.id) if uc_cfg.auto.enabled else {"enabled": False, "interval_min": None, "last_ms": None, "last_found": None, "last_error": None}
+            out.append({"cond": c.id, "name": c.name, "desc": c.desc, "check_on": au["enabled"], "interval_min": au["interval_min"] if au["enabled"] else _paper_gap(c),
+                        "last_ms": au["last_ms"], "last_found": au["last_found"], "last_error": au["last_error"],
+                        "ta": user_conditions.needs_ta(c)} | paper.auto_get(u, c.id))
+        return out
+
+    def paper_cond(done: list[dict]) -> None:
+        """조건 자동 확인에서 새로 걸린 종목 → 자동 진입을 켠 조건이면 그 순간 가격으로 모의 장부에 올린다. AI 호출 없음."""
+        if paper is None:
+            return
+        for d in done:
+            u, c = d.get("uid", 0), d["cond"]
+            if not d["new"] or (u and not pcfg.members) or not paper.auto_get(u, c.id)["enabled"]:
+                continue
+            for x in d["picks"]:
+                sym = x["symbol"]
+                if sym not in d["new"]:
+                    continue
+                try:
+                    if paper.auto_get(u, c.id)["mode"] == "ai":      # 포착만 하고, 방향·크기·손절·익절은 AI 분석이 정한다
+                        s = paper.signal_add(u, c.id, c.name, sym, _paper_prices([sym]).get(sym) or x.get("price"), user_conditions.pick_brief(c, x))
+                        log.info("paper signal: uid %s %s %s %s", u, c.id, sym, "queued" if s else "already waiting")
+                        continue
+                    t = paper.auto_place(u, c.id, c.name, sym, _paper_prices([sym]).get(sym), user_conditions.pick_brief(c, x))
+                    log.info("paper auto: uid %s %s %s %s @ %s", u, c.id, sym, t["side"], t["fill_price"])
+                except PaperError as e:
+                    log.info("paper auto skipped: uid %s %s %s", u, c.id, e)
+                except Exception:
+                    log.exception("paper auto failed: %s %s", c.id, sym)
+    agent.cond_hooks.append(paper_cond)
+    app.state.paper_cond = paper_cond
 
     def _paper_view(u: int = 0) -> dict:
         if paper is None:
@@ -1217,6 +1282,27 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             return {"shares": await asyncio.to_thread(paper.share, body.owner, v["id"], body.on)}
         except PaperError as e:
             raise HTTPException(422, str(e)) from None
+
+    @app.get("/api/tool/paper/signals", include_in_schema=False)
+    async def tool_paper_signals(request: Request) -> dict:
+        """조건에 포착돼 AI 분석을 기다리는 종목과 그 종목의 자료(scan-pack 과 같은 형식). 모델을 부르지 않는다."""
+        _tool_only(request)
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+
+        def run() -> dict:
+            w = paper.signals_waiting()
+            syms = list(dict.fromkeys(x["symbol"] for x in w))
+            return {"waiting": w, "rules": {str(u): paper.view({}, u)["rule"] for u in {x["uid"] for x in w}},
+                    "packs": _scan_pack(0, syms)["packs"] if syms else []}
+        return await asyncio.to_thread(run)
+
+    @app.post("/api/tool/paper/signals", include_in_schema=False)
+    async def tool_paper_signals_done(body: PaperSignalsDone, request: Request) -> dict:
+        _tool_only(request)
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        return {"done": await asyncio.to_thread(paper.signals_done, body.ids, body.note)}
 
     @app.get("/api/tool/paper/requests", include_in_schema=False)
     async def tool_paper_requests(request: Request) -> dict:
@@ -1280,6 +1366,24 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         except PaperError as e:
             raise HTTPException(422, str(e)) from None
         return await asyncio.to_thread(_paper_view, u)
+
+    @app.put("/api/paper/auto")
+    async def paper_auto(body: PaperAuto, request: Request) -> dict:
+        """조건 하나의 자동 진입 설정. 켜면 그 조건의 자동 확인도 켠다(간격은 여기서 준 값)."""
+        u = _paper_mine(request)
+        try:
+            c = agent.conds.get(body.cond, include_hidden=False)
+        except KeyError:
+            raise HTTPException(404, f"없는 조건: {body.cond}") from None
+        try:
+            paper.auto_set(u, c.id, body.model_dump())
+            if body.enabled and uc_cfg.auto.enabled:
+                was = agent.cond_auto.get(c.id)
+                gap = body.interval_min or (was["interval_min"] if was["enabled"] else _paper_gap(c))
+                agent.cond_auto.set(c.id, True, gap, None if was["enabled"] else False)      # 새로 켜는 조건은 '조회 없음' 알림을 끈다(1분마다 울리지 않게)
+        except (PaperError, ValueError) as e:
+            raise HTTPException(422, str(e)) from None
+        return _paper_shown(request)
 
     @app.post("/api/paper/start")
     async def paper_start(request: Request) -> dict:

@@ -312,6 +312,18 @@ class ScanCfg(BaseModel):
     oi_unit_pct: float = 2.0
 
 
+class PaperAutoCfg(BaseModel):
+    """조건 자동 진입의 처음 값(화면에서 조건마다 바꾼다)."""
+    leverage: float = 5
+    margin_pct: float = 5
+    stop_pct: float = 2
+    tp1_pct: float = 2
+    tp2_pct: float = 4
+    interval_min: float = 1
+    interval_ta_min: float = 5
+    signal_ttl_min: float = 10
+
+
 class PaperCfg(BaseModel):
     """모의 투자 장부(app.live.paper): 가짜 자산으로 진입·손절·익절을 규칙대로 처리해 조언을 실측한다. 거래소 주문 없음."""
     enabled: bool = True
@@ -322,7 +334,7 @@ class PaperCfg(BaseModel):
     tp1_frac: float = 0.5
     stop_to_entry: bool = True
     pending_ttl_min: float = 60
-    max_hold_hours: float = 24
+    max_hold_hours: float = 72
     max_open: int = 20
     check_sec: float = 2.0
     note_chars: int = 600
@@ -333,6 +345,7 @@ class PaperCfg(BaseModel):
     max_margin_pct: float = 30
     rule_chars: int = 200
     members: bool = False
+    auto: PaperAutoCfg = PaperAutoCfg()
 
 
 class AdviceCfg(BaseModel):

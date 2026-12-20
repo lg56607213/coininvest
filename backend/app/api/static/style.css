@@ -428,5 +428,6 @@ table.pp { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 table.pp th, table.pp td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; }
 table.pp th { color: var(--dim); font-weight: 500; } table.pp th:first-child, table.pp td:first-child, table.pp td.ppWrap { text-align: left; }
 table.pp td.ppWrap { white-space: normal; min-width: 180px; } table.pp td small { color: var(--dim); }
-table.pp tr.ppWhy td { text-align: left; white-space: normal; color: var(--dim); font-size: 12px; padding-top: 0; }
+table.pp #ppAuto input[type=number], #ppAuto select { padding: 4px 6px; }
+tr.ppWhy td { text-align: left; white-space: normal; color: var(--dim); font-size: 12px; padding-top: 0; }
 table.pp button { padding: 3px 8px; font-size: 12px; }

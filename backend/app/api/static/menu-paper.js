@@ -23,8 +23,28 @@ function why(x, span) {
     <span class="dim">${when(x.created_ms)}에 올림 · 그때 가격 ${px(x.price_at)} · 손절가 ${px(x.stop0)} · 익절가 ${px(x.tp1)}${x.tp2 != null ? ` / ${px(x.tp2)}` : ""}${legs ? ` · 정리: ${legs}` : ""}</span></td></tr>`;
 }
 
+// 조건 자동 진입: 조건마다 켬·방향·배율·증거금·손절·익절 폭·확인 간격. 고치는 중에는 10초 갱신이 입력값을 덮지 않는다.
+let autoDirty = false;
+function renderAuto(v) {
+  $("ppAutoCard").hidden = Boolean(v.readonly);
+  if (!v.auto || v.readonly || autoDirty || $("ppAuto").contains(document.activeElement)) return;
+  const num = (k, x, step, w) => `<input type="number" data-k="${k}" value="${x ?? ""}" step="${step}" min="0" style="width:${w || 62}px">`;
+  const SIG = { waiting: "분석 대기", done: "분석함", expired: "늦어서 버림" };
+  $("ppSig").innerHTML = (v.signals || []).length ? `최근 포착: ${v.signals.map((s) => `${when(s.created_ms)} <b>${esc(s.symbol.replace(/USDT$/, ""))}</b> ${esc(s.name)} — ${SIG[s.status] || s.status}${s.note ? ` (${esc(s.note)})` : ""}`).join(" · ")}` : "";
+  $("ppAuto").innerHTML = tbl(["조건", "켬", "진입 방식", "방향", "배율", "증거금 %", "손절 %", "1차 익절 %", "2차 익절 %", "확인 간격(분)", "마지막 확인", ""], v.auto.map((a) =>
+    `<tr data-cond="${esc(a.cond)}"><td><b>${esc(a.name)}</b>${a.desc ? `<br><small class="dim">${esc(a.desc)}</small>` : ""}</td>
+      <td><input type="checkbox" data-k="enabled"${a.enabled ? " checked" : ""}></td>
+      <td><select data-k="mode"><option value="ai"${a.mode !== "fixed" ? " selected" : ""}>AI 판단</option><option value="fixed"${a.mode === "fixed" ? " selected" : ""}>정해 둔 폭</option></select></td>
+      <td><select data-k="side"><option value="long"${a.side === "long" ? " selected" : ""}>롱</option><option value="short"${a.side === "short" ? " selected" : ""}>숏</option></select></td>
+      <td>${num("leverage", a.leverage, 1)}</td><td>${num("margin_pct", a.margin_pct, 0.5)}</td><td>${num("stop_pct", a.stop_pct, 0.1)}</td>
+      <td>${num("tp1_pct", a.tp1_pct, 0.1)}</td><td>${num("tp2_pct", a.tp2_pct, 0.1)}</td><td>${num("interval_min", a.interval_min, 1)}</td>
+      <td><small>${a.enabled && !a.check_on ? '<span class="down">조건 확인이 꺼져 있음</span>' : a.last_error ? `<span class="down">${esc(a.last_error)}</span>` : a.last_ms ? `${when(a.last_ms)} · ${a.last_found ?? 0}종목` : "-"}</small></td>
+      <td><button data-ppauto="${esc(a.cond)}">저장</button></td></tr>`), "조건이 없습니다. [조건] 메뉴에서 먼저 조건을 만들어 주세요.");
+}
+
 function render(v) {
   V = v;
+  renderAuto(v);
   const ro = Boolean(v.readonly);
   $("ppShared").hidden = !ro;
   $("ppShared").textContent = ro ? `${v.owner_name} 님이 공유한 모의투자입니다(보기 전용).` : "";
@@ -84,6 +104,20 @@ export function init() {
     if ($("ppRule").value.trim() !== (V?.rule || "")) { say("기준을 고쳤으면 먼저 [기준 저장]을 눌러 주세요."); return; }
     try { render(await postJSON("/api/paper/start", {})); say("요청을 접수했습니다. 채점이 끝나면 포지션이 들어옵니다.", true); }
     catch (e) { say(e.message); }
+  });
+  $("ppAuto").addEventListener("input", () => { autoDirty = true; });
+  $("ppAuto").addEventListener("click", async (e) => {
+    const cond = e.target.dataset?.ppauto;
+    if (!cond) return;
+    const tr = e.target.closest("tr"), f = (k) => tr.querySelector(`[data-k="${k}"]`), n = (k) => (f(k).value === "" ? null : Number(f(k).value));
+    const body = { cond, enabled: f("enabled").checked, mode: f("mode").value, side: f("side").value, leverage: n("leverage"), margin_pct: n("margin_pct"), stop_pct: n("stop_pct"),
+      tp1_pct: n("tp1_pct"), tp2_pct: n("tp2_pct"), interval_min: n("interval_min") };
+    try {
+      const v = await api("/api/paper/auto", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      autoDirty = false; document.activeElement?.blur(); render(v);
+      say(!body.enabled ? "저장했습니다(자동 진입 꺼짐)." : body.mode === "ai" ? "켰습니다. 이 조건에 새로 걸리는 종목은 AI 분석을 거쳐 방향·크기·손절·익절이 정해져 들어옵니다."
+        : "켰습니다. 이 조건에 새로 걸리는 종목은 정해 둔 방향·폭으로 바로 들어옵니다.", true);
+    } catch (err) { say(err.message); }
   });
   $("ppReset").addEventListener("click", async () => {
     if (!V || !confirm(`모의투자를 초기화할까요?\n\n열려 있는 ${V.live.length}건을 닫고, 자산을 ${usd(V.start_equity_usdt)} USDT로 되돌려 새 회차를 시작합니다.\n이번 회차의 수익률(${pct(V.return_pct)})은 [지난 회차]에 남습니다.`)) return;

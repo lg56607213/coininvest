@@ -198,3 +198,66 @@ def test_each_member_has_own_book_rule_and_reset_starts_over(cfg, tmp_path, monk
     d = admin.get(f"/api/admin/paper?uid={uid}").json()
     assert d["uid"] == uid and d["round"] == 2 and {a["uid"] for a in d["accounts"]} == {0, uid}
     assert user.get(f"/api/admin/paper?uid=0").status_code == 403
+
+
+def test_condition_hit_places_paper_position_without_model(cfg, tmp_path):
+    """조건에 새로 걸린 종목 → 자동 진입을 켠 조건이면 그 순간 가격으로 모의 포지션이 들어간다(AI 호출 없음)."""
+    admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path)
+    agent, hook = admin.app.state.agent, admin.app.state.paper_cond
+    agent.rows[SYM] = {"price": 100.0, "turnover_24h": 5e7}
+    c = agent.conds.get("u1")
+    done = [{"uid": 0, "cond": c, "picks": [{"symbol": SYM, "price": 100.0, "metrics": {"chg_1h": 3.2}}], "new": [SYM], "error": None, "ts": 1}]
+    hook(done)                                                                           # 켜지 않은 조건은 아무 일도 없다
+    assert admin.get("/api/paper").json()["live"] == []
+    spec = {"cond": "u1", "enabled": True, "mode": "fixed", "side": "short", "leverage": 10, "margin_pct": 5, "stop_pct": 2, "tp1_pct": 2, "tp2_pct": 4, "interval_min": 1}
+    assert user.put("/api/paper/auto", json=spec).status_code == 404                     # 자기 장부가 없는 회원은 못 쓴다
+    assert admin.put("/api/paper/auto", json=spec | {"stop_pct": 10}).status_code == 422  # 10배에서 손절 10% = 청산
+    assert admin.put("/api/paper/auto", json=spec | {"cond": "nope"}).status_code == 404
+    v = admin.put("/api/paper/auto", json=spec).json()
+    a = next(x for x in v["auto"] if x["cond"] == "u1")
+    assert a["enabled"] and a["side"] == "short" and a["check_on"] and a["interval_min"] == 1
+    assert agent.cond_auto.get("u1")["notify_empty"] is False                            # 새로 켠 조건은 1분마다 '조회 없음'을 울리지 않는다
+    hook(done)
+    t = admin.get("/api/paper").json()["live"][0]
+    assert (t["symbol"], t["side"], t["status"], t["fill_price"], t["leverage"]) == (SYM, "short", "open", 100.0, 10)
+    assert (round(t["stop"], 6), round(t["tp1"], 6), round(t["tp2"], 6)) == (102.0, 98.0, 96.0)
+    assert round(t["margin_usdt"], 2) == 500.0 and t["batch"] == "auto:u1" and "u1" not in t["rule"] and c.name in t["rule"]
+    hook(done)                                                                           # 같은 종목·같은 방향은 다시 들어가지 않는다
+    assert len(admin.get("/api/paper").json()["live"]) == 1
+    hook([done[0] | {"new": []}])                                                        # 새로 걸린 것이 아니면 들어가지 않는다
+    book = admin.app.state.paper
+    book.step({SYM: 97.9}, book._clock())                                                      # 1차 익절 → 손절가가 진입가로
+    book.step({SYM: 95.9}, book._clock())                                                      # 2차 익절
+    d = admin.get("/api/paper").json()
+    assert d["live"] == [] and d["closed"][0]["exit_reason"] == "tp2" and d["closed"][0]["realized_usdt"] > 0
+    assert admin.put("/api/paper/auto", json=spec | {"enabled": False}).json()["auto"][0]["enabled"] is False
+    agent.rows[SYM]["price"] = 100.0
+    hook(done)
+    assert admin.get("/api/paper").json()["live"] == [] and fc.calls == []
+
+
+def test_condition_hit_in_ai_mode_queues_signal_for_operator_tool(cfg, tmp_path, monkeypatch):
+    """진입 방식 'AI 판단': 포착은 대기 목록으로만 간다. 운영자 도구가 그 종목 자료를 받아 분석한 뒤 place 로 올린다."""
+    admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path)
+    agent, hook, book = admin.app.state.agent, admin.app.state.paper_cond, admin.app.state.paper
+    agent.rows[SYM] = {"price": 100.0, "turnover_24h": 5e7}
+    c = agent.conds.get("u1")
+    done = [{"uid": 0, "cond": c, "picks": [{"symbol": SYM, "price": 100.0, "metrics": {"chg_1h": 3.2}}], "new": [SYM], "error": None, "ts": 1}]
+    spec = {"cond": "u1", "enabled": True, "leverage": 5, "margin_pct": 5, "stop_pct": 2, "tp1_pct": 2}
+    assert next(x for x in admin.put("/api/paper/auto", json=spec).json()["auto"] if x["cond"] == "u1")["mode"] == "ai"    # 기본은 AI 판단
+    hook(done)
+    hook(done)                                                                           # 같은 종목이 기다리는 동안은 또 올리지 않는다
+    v = admin.get("/api/paper").json()
+    assert v["live"] == [] and [(s["symbol"], s["status"]) for s in v["signals"]] == [(SYM, "waiting")]
+    guest, token = TestClient(admin.app, follow_redirects=False), "t" * 40
+    assert guest.get("/api/tool/paper/signals").status_code == 404
+    monkeypatch.setenv("COIN_RADAR_TOOL_TOKEN", token)
+    h = {"X-Tool-Token": token}
+    w = guest.get("/api/tool/paper/signals", headers=h).json()
+    assert [x["symbol"] for x in w["waiting"]] == [SYM] and [x["symbol"] for x in w["packs"]] == [SYM]
+    assert guest.post("/api/tool/paper/signals", json={"ids": [w["waiting"][0]["id"]], "note": "숏 진입"}, headers=h).json() == {"done": 1}
+    assert guest.get("/api/tool/paper/signals", headers=h).json()["waiting"] == []
+    hook(done)                                                                           # 끝난 뒤 다시 포착되면 다시 기다린다
+    real = book._clock
+    book._clock = lambda: real() + 11 * 60_000                                           # 10분 안에 분석하지 못한 포착은 버린다
+    assert book.signals_waiting() == [] and book.signals_recent(0)[0]["status"] == "expired" and fc.calls == []

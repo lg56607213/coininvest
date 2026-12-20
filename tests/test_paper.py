@@ -114,3 +114,22 @@ def test_paper_tool_and_admin_routes(cfg, tmp_path, monkeypatch):
     assert d["live"] == [] and d["closed"][0]["exit_reason"] == "manual" and d["closed"][0]["realized_usdt"] > 0
     assert admin.post(f"/api/admin/paper/{v['live'][0]['id']}/close").status_code == 422
     assert fc.calls == []                                                               # 모델 호출 없음
+
+
+def test_leverage_margin_and_rule(cfg, tmp_path):
+    book, clock, c = _book(cfg, tmp_path)
+    eq = c.start_equity_usdt
+    t = book.place({"symbol": SYM, "side": "short", "entry": 100, "stop": 102, "tp1": 96, "leverage": 10, "margin_pct": 10}, 100.0, "b1", "매수세·미결제약정·펀딩비")
+    assert t["leverage"] == 10 and t["margin_usdt"] == pytest.approx(eq * 0.1) and t["qty"] * 100 == pytest.approx(eq)      # 증거금 × 배율 = 포지션 금액
+    with pytest.raises(PaperError, match="청산"):
+        book.place({"symbol": "BBBUSDT", "side": "long", "entry": 100, "stop": 95, "tp1": 110, "leverage": 20}, 100.0)      # 20배면 5% 전에 청산
+    with pytest.raises(PaperError, match="배율"):
+        book.place({"symbol": "BBBUSDT", "side": "long", "entry": 100, "stop": 99, "tp1": 110, "leverage": c.max_leverage + 1}, 100.0)
+    for i in range(3):
+        book.place({"symbol": f"C{i}USDT", "side": "long", "entry": 100, "stop": 99, "tp1": 110, "leverage": 2, "margin_pct": 30}, 100.0, "b1", "마음대로")
+    with pytest.raises(PaperError, match="증거금"):
+        book.place({"symbol": "DDDUSDT", "side": "long", "entry": 100, "stop": 99, "tp1": 110, "leverage": 2, "margin_pct": 30}, 100.0)      # 10% + 90% 사용 중
+    book.step({SYM: 95.5})
+    v = book.view()
+    assert list(v["by_rule"]) == ["마음대로", "매수세·미결제약정·펀딩비"] and v["by_rule"]["매수세·미결제약정·펀딩비"]["n"] == 1 and v["by_rule"]["마음대로"]["live"] == 3
+    assert v["margin_used_usdt"] == pytest.approx(eq * 0.9) and v["live"][0]["rule"] == "마음대로"

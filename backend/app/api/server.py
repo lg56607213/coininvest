@@ -208,6 +208,7 @@ class NoteIn(BaseModel):
 
 class PaperPlace(BaseModel):
     batch: str = ""
+    rule: str = ""
     orders: list[dict]
 
 
@@ -1153,8 +1154,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             for o in body.orders:
                 sym = str(o.get("symbol") or "").upper()
                 try:
-                    t = paper.place(o, _paper_prices([sym]).get(sym), body.batch)
-                    out.append({"symbol": sym, "side": t["side"], "ok": True, "id": t["id"], "status": t["status"], "fill_price": t["fill_price"]})
+                    t = paper.place(o, _paper_prices([sym]).get(sym), body.batch, body.rule)
+                    out.append({"symbol": sym, "side": t["side"], "ok": True, "id": t["id"], "status": t["status"], "fill_price": t["fill_price"],
+                                "leverage": t["leverage"], "margin_usdt": round(t["margin_usdt"], 2), "notional_usdt": round(t["qty"] * t["entry"], 2)})
                 except PaperError as e:
                     out.append({"symbol": sym, "side": o.get("side"), "ok": False, "error": str(e)})
             return out

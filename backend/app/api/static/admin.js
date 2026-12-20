@@ -179,24 +179,27 @@ function renderPaper() {
   const r = P.rules, t = P.total, gain = P.equity_usdt - P.start_equity_usdt;
   $("paperRules").textContent = `한 건 위험액 자산의 ${r.risk_pct}% · 1차 익절에서 ${r.tp1_frac * 100}% 정리${r.stop_to_entry ? " 뒤 손절가를 진입가로" : ""} · 수수료 ${r.fee_pct}% · 진입 대기 ${r.pending_ttl_min}분 · 보유 최대 ${r.max_hold_hours}시간 · 가격 확인 ${r.check_sec}초마다`;
   $("paperCards").innerHTML = [
-    kpi("모의 자산", `${usd(P.equity_usdt)}<small>USDT</small>`, `처음 <b>${usd(P.start_equity_usdt)}</b> · 실현 손익 <b class="${sign(gain)}">${usd(gain)}</b> · 평가 손익 <b class="${sign(P.unrealized_usdt)}">${usd(P.unrealized_usdt)}</b>`),
+    kpi("모의 자산", `${usd(P.equity_usdt)}<small>USDT</small>`, `처음 <b>${usd(P.start_equity_usdt)}</b> · 실현 손익 <b class="${sign(gain)}">${usd(gain)}</b> · 평가 손익 <b class="${sign(P.unrealized_usdt)}">${usd(P.unrealized_usdt)}</b> · 쓰는 증거금 <b>${usd(P.margin_used_usdt)}</b>`),
     kpi("끝난 건", `${t.n}<small>건</small>`, `이익 <b>${t.wins}</b> · 승률 <b>${t.win_rate ?? "-"}${t.n ? "%" : ""}</b> · 진입 안 됨 <b>${P.unfilled}</b>`),
     kpi("1차 익절가에 먼저 닿은 비율", `${t.tp1_rate ?? "-"}<small>${t.n ? "% 실측" : ""}</small>`, `AI 추정 평균 <b>${t.ai_prob_avg ?? "-"}${t.ai_prob_avg != null ? "%" : ""}</b> (추정과 실측을 견주는 값)`),
     kpi("건당 평균", `${t.avg_r ?? "-"}<small>R</small>`, `평균 이익 <b>${usd(t.avg_win)}</b> · 평균 손실 <b>${usd(t.avg_loss)}</b> · 1R = 처음 건 위험액`),
   ].join("");
   $("paperLiveN").textContent = `${P.live.length}건`;
-  $("paperLive").innerHTML = table(["올린 시각", "종목", "상태", "점수›", "진입가›", "지금›", "손절가›", "1차 익절›", "2차 익절›", "평가 손익›", ""], P.live.map((x) =>
+  $("paperLive").innerHTML = table(["올린 시각", "종목", "상태", "점수›", "배율›", "증거금›", "진입가›", "지금›", "손절가›", "1차 익절›", "2차 익절›", "평가 손익›", ""], P.live.map((x) =>
     `<tr><td>${kstShort(x.created_ms)}</td><td><b>${esc(x.symbol)}</b> <span class="tag ${x.side === "long" ? "active" : "expired"}">${SIDE[x.side]}</span></td>
-      <td>${PSTATE[x.status]}${x.tp1_ms ? " · 1차 익절 뒤" : ""}</td><td class="r">${x.score ?? "-"}</td><td class="r">${px(x.fill_price ?? x.entry)}</td>
+      <td>${PSTATE[x.status]}${x.tp1_ms ? " · 1차 익절 뒤" : ""}</td><td class="r">${x.score ?? "-"}</td><td class="r">${x.leverage ? `${x.leverage}배` : "-"}</td><td class="r">${usd(x.margin_usdt)}</td><td class="r">${px(x.fill_price ?? x.entry)}</td>
       <td class="r">${px(x.price)}</td><td class="r">${px(x.stop)}</td><td class="r">${px(x.tp1)}</td><td class="r">${px(x.tp2)}</td>
       <td class="r ${sign(x.unrealized_usdt)}">${usd(x.unrealized_usdt)}</td><td><button data-pclose="${x.id}">${x.status === "pending" ? "취소" : "지금 정리"}</button></td></tr>`), "열려 있는 건이 없습니다");
+  $("paperRule").innerHTML = table(["조건", "열린 건›", "끝난 건›", "승률›", "1차 익절 먼저›", "손익(USDT)›", "평균 R›"], Object.entries(P.by_rule || {}).map(([k, x]) =>
+    `<tr><td class="wrap">${esc(k)}</td><td class="r">${x.live}</td><td class="r">${x.n}</td><td class="r">${x.win_rate ?? "-"}${x.n ? "%" : ""}</td>
+      <td class="r">${x.tp1_rate ?? "-"}${x.n ? "%" : ""}</td><td class="r ${sign(x.pnl_usdt)}">${usd(x.pnl_usdt)}</td><td class="r">${x.avg_r ?? "-"}</td></tr>`), "아직 올린 건이 없습니다");
   const head = ["구분", "건수›", "승률›", "1차 익절 먼저›", "AI 추정 평균›", "손익(USDT)›", "평균 R›"];
   $("paperScore").innerHTML = table(head, [...Object.entries(P.by_score).map(([k, v]) => statRow(k, v)), statRow("롱", P.by_side.long), statRow("숏", P.by_side.short)]
     .filter(() => t.n), "아직 끝난 건이 없습니다");
   $("paperDoneN").textContent = `${P.closed.length}건`;
-  $("paperDone").innerHTML = table(["끝난 시각", "종목", "점수›", "AI 추정›", "진입가›", "결과", "손익(USDT)›", "R›"], P.closed.map((x) =>
+  $("paperDone").innerHTML = table(["끝난 시각", "종목", "점수›", "배율›", "진입가›", "결과", "손익(USDT)›", "R›"], P.closed.map((x) =>
     `<tr><td>${kstShort(x.closed_ms)}</td><td><b>${esc(x.symbol)}</b> <span class="tag ${x.side === "long" ? "active" : "expired"}">${SIDE[x.side]}</span></td>
-      <td class="r">${x.score ?? "-"}</td><td class="r">${x.prob != null ? `${x.prob}%` : "-"}</td><td class="r">${px(x.fill_price ?? x.entry)}</td>
+      <td class="r">${x.score ?? "-"}</td><td class="r">${x.leverage ? `${x.leverage}배` : "-"}</td><td class="r">${px(x.fill_price ?? x.entry)}</td>
       <td>${esc(x.reason_text)}${x.tp1_ms && x.exit_reason !== "tp1" ? ' <span class="sub">(1차 익절 뒤)</span>' : ""}</td>
       <td class="r ${sign(x.realized_usdt)}">${x.status === "closed" ? usd(x.realized_usdt) : "-"}</td>
       <td class="r">${x.status === "closed" && x.risk_usdt ? (x.realized_usdt / x.risk_usdt).toFixed(2) : "-"}</td></tr>`), "아직 끝난 건이 없습니다");

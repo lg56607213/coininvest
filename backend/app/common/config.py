@@ -327,6 +327,11 @@ class PaperCfg(BaseModel):
     check_sec: float = 2.0
     note_chars: int = 300
     max_orders: int = 40
+    default_leverage: float = 5
+    max_leverage: float = 25
+    max_risk_pct: float = 5
+    max_margin_pct: float = 30
+    rule_chars: int = 200
 
 
 class AdviceCfg(BaseModel):

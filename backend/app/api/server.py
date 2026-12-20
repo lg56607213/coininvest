@@ -468,7 +468,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     async def api_me(request: Request) -> dict:
         u = me(request)
         bill = await asyncio.to_thread(billing.view, u) if billing is not None and u else None
-        return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill}
+        return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill, "paper": _paper_open(request)}
 
     DOC_CACHE = {"Cache-Control": "public, max-age=300"}
 
@@ -1122,6 +1122,16 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         """실시간 값이 살아 있는 종목의 지금 가격. 오래된 값으로는 체결·정리하지 않는다."""
         return {s: r["price"] for s in syms if (r := agent.rows.get(s)) and r.get("price") and not r.get("stale")}
 
+    def _paper_open(request: Request) -> bool:
+        """이 사람에게 [모의투자] 메뉴를 여는가. members 가 꺼져 있으면 관리자에게만 연다(회원 계정이 없는 PC 는 그대로 연다)."""
+        u = me(request)
+        return agent.live.paper.enabled and (accounts is None or agent.live.paper.members or bool(u and u["role"] == "admin"))
+
+    def _paper_mine(request: Request) -> int:
+        if paper is None or not _paper_open(request):
+            raise HTTPException(404, "모의투자는 아직 열려 있지 않습니다")
+        return actor.uid()
+
     def _paper_view(u: int = 0) -> dict:
         if paper is None:
             raise HTTPException(404, "모의 투자가 꺼져 있습니다")
@@ -1192,15 +1202,13 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     # 회원 자기 장부(이용 화면 [모의투자] 메뉴)
     @app.get("/api/paper")
-    async def paper_mine() -> dict:
-        return await asyncio.to_thread(_paper_view, actor.uid())
+    async def paper_mine(request: Request) -> dict:
+        return await asyncio.to_thread(_paper_view, _paper_mine(request))
 
     @app.put("/api/paper/rule")
-    async def paper_rule(body: PaperRule) -> dict:
+    async def paper_rule(body: PaperRule, request: Request) -> dict:
         """내 투자 기준. 다음 모의 진입부터 이 기준으로 한다."""
-        if paper is None:
-            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
-        u = actor.uid()
+        u = _paper_mine(request)
         try:
             await asyncio.to_thread(paper.set_rule, u, body.text)
         except PaperError as e:
@@ -1208,20 +1216,16 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         return await asyncio.to_thread(_paper_view, u)
 
     @app.post("/api/paper/reset")
-    async def paper_reset() -> dict:
+    async def paper_reset(request: Request) -> dict:
         """초기화: 열린 건을 닫고 처음 금액으로 새 회차를 시작한다. 지난 회차의 결과는 남는다."""
-        if paper is None:
-            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
-        u = actor.uid()
+        u = _paper_mine(request)
         a = await asyncio.to_thread(paper.reset, u)
         log.info("paper: reset uid %s -> round %s", u, a["epoch"] + 1)
         return await asyncio.to_thread(_paper_view, u)
 
     @app.post("/api/paper/{tid}/close")
-    async def paper_close(tid: int) -> dict:
-        if paper is None:
-            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
-        u = actor.uid()
+    async def paper_close(tid: int, request: Request) -> dict:
+        u = _paper_mine(request)
         try:
             await asyncio.to_thread(_paper_close, tid, u)
         except PaperError as e:

@@ -324,6 +324,7 @@ live:
     max_risk_pct: 5             # 건마다 줄 수 있는 위험 비율(%) 상한
     max_margin_pct: 30          # 건마다 줄 수 있는 증거금 비율(자산의 %) 상한
     rule_chars: 200             # 조건(그 회차에 사용자가 준 기준) 글자 수
+    members: false              # false = [모의투자] 메뉴와 /api/paper 는 관리자만(2026-12-20 지시: "내 장부로만 먼저"). true 로 바꾸면 모든 회원에게 연다
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"
     coingecko_page: "https://www.coingecko.com/ko/coins"

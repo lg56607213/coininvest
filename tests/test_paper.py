@@ -138,6 +138,11 @@ def test_leverage_margin_and_rule(cfg, tmp_path):
 def test_each_member_has_own_book_rule_and_reset_starts_over(cfg, tmp_path, monkeypatch):
     admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path)
     c, agent = cfg.live.paper, admin.app.state.agent
+    assert c.members is False and user.get("/api/me").json()["paper"] is False and admin.get("/api/me").json()["paper"] is True
+    assert user.get("/api/paper").status_code == 404 and user.post("/api/paper/reset").status_code == 404      # 기본: 관리자에게만 열려 있다
+    assert admin.get("/api/paper").status_code == 200
+    monkeypatch.setattr(c, "members", True)                                              # 회원에게 연 뒤
+    assert user.get("/api/me").json()["paper"] is True
     agent.rows[SYM] = {"price": 100.0}
     uid = user.get("/api/me").json()["user"]["id"]
     v = user.get("/api/paper").json()
@@ -149,7 +154,7 @@ def test_each_member_has_own_book_rule_and_reset_starts_over(cfg, tmp_path, monk
     monkeypatch.setenv("COIN_RADAR_TOOL_TOKEN", token)
     guest, h = TestClient(admin.app, follow_redirects=False), {"X-Tool-Token": token}
     accts = guest.get("/api/tool/paper/accounts", headers=h).json()["accounts"]
-    assert [(a["uid"], a["rule"]) for a in accts] == [(uid, rule)]                         # 운영자 도구가 회원의 기준을 읽는다
+    assert [(a["uid"], a["rule"]) for a in accts] == [(0, ""), (uid, rule)]                         # 운영자 도구가 회원의 기준을 읽는다
     order = {"symbol": SYM, "side": "long", "entry": 100, "stop": 98, "tp1": 103, "tp2": 106, "leverage": 5}
     for u in (uid, 0):                                                                    # 회원 장부와 관리자 장부에 같은 종목을 따로
         assert guest.post("/api/tool/paper/place", json={"uid": u, "orders": [order]}, headers=h).json()["placed"][0]["ok"]

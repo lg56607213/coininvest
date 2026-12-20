@@ -332,6 +332,7 @@ class PaperCfg(BaseModel):
     max_risk_pct: float = 5
     max_margin_pct: float = 30
     rule_chars: int = 200
+    members: bool = False
 
 
 class AdviceCfg(BaseModel):

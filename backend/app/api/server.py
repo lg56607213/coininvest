@@ -209,7 +209,12 @@ class NoteIn(BaseModel):
 class PaperPlace(BaseModel):
     batch: str = ""
     rule: str = ""
+    uid: int = 0
     orders: list[dict]
+
+
+class PaperRule(BaseModel):
+    text: str
 
 
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
@@ -1117,10 +1122,23 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         """실시간 값이 살아 있는 종목의 지금 가격. 오래된 값으로는 체결·정리하지 않는다."""
         return {s: r["price"] for s in syms if (r := agent.rows.get(s)) and r.get("price") and not r.get("stale")}
 
-    def _paper_view() -> dict:
+    def _paper_view(u: int = 0) -> dict:
         if paper is None:
             raise HTTPException(404, "모의 투자가 꺼져 있습니다")
-        return paper.view(_paper_prices(paper.symbols()))
+        return paper.view(_paper_prices(paper.symbols()), u)
+
+    def _paper_close(tid: int, u: int | None) -> dict:
+        sym = next((x["symbol"] for x in paper.live() if x["id"] == tid), "")
+        return paper.close(tid, _paper_prices([sym]).get(sym), u)
+
+    def _paper_accounts() -> list[dict]:
+        names = {x["id"]: x for x in accounts.list()} if accounts is not None else {}
+        primary = accounts.primary_admin_id() if accounts is not None else None
+        out = []
+        for a in paper.accounts():
+            x = names.get(primary if a["uid"] == 0 else a["uid"])
+            out.append(a | {"name": x["name"] if x else "?", "username": x["username"] if x else "?"})
+        return out
 
     def _paper_step() -> list[dict]:
         return paper.step(_paper_prices(paper.symbols()))
@@ -1136,9 +1154,17 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 log.exception("paper loop failed")
 
     @app.get("/api/tool/paper", include_in_schema=False)
-    async def tool_paper(request: Request) -> dict:
+    async def tool_paper(request: Request, uid: int = 0) -> dict:
         _tool_only(request)
-        return await asyncio.to_thread(_paper_view)
+        return await asyncio.to_thread(_paper_view, uid)
+
+    @app.get("/api/tool/paper/accounts", include_in_schema=False)
+    async def tool_paper_accounts(request: Request) -> dict:
+        """장부가 있는 회원과 각자의 투자 기준(모의 진입을 올리기 전에 읽는다)."""
+        _tool_only(request)
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        return {"accounts": await asyncio.to_thread(_paper_accounts)}
 
     @app.post("/api/tool/paper/place", include_in_schema=False)
     async def tool_paper_place(body: PaperPlace, request: Request) -> dict:
@@ -1154,7 +1180,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             for o in body.orders:
                 sym = str(o.get("symbol") or "").upper()
                 try:
-                    t = paper.place(o, _paper_prices([sym]).get(sym), body.batch, body.rule)
+                    t = paper.place(o, _paper_prices([sym]).get(sym), body.batch, body.rule, body.uid)
                     out.append({"symbol": sym, "side": t["side"], "ok": True, "id": t["id"], "status": t["status"], "fill_price": t["fill_price"],
                                 "leverage": t["leverage"], "margin_usdt": round(t["margin_usdt"], 2), "notional_usdt": round(t["qty"] * t["entry"], 2)})
                 except PaperError as e:
@@ -1164,9 +1190,49 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         log.info("paper: placed %s/%s batch %s", sum(1 for x in placed if x["ok"]), len(placed), body.batch)
         return {"placed": placed}
 
+    # 회원 자기 장부(이용 화면 [모의투자] 메뉴)
+    @app.get("/api/paper")
+    async def paper_mine() -> dict:
+        return await asyncio.to_thread(_paper_view, actor.uid())
+
+    @app.put("/api/paper/rule")
+    async def paper_rule(body: PaperRule) -> dict:
+        """내 투자 기준. 다음 모의 진입부터 이 기준으로 한다."""
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        u = actor.uid()
+        try:
+            await asyncio.to_thread(paper.set_rule, u, body.text)
+        except PaperError as e:
+            raise HTTPException(422, str(e)) from None
+        return await asyncio.to_thread(_paper_view, u)
+
+    @app.post("/api/paper/reset")
+    async def paper_reset() -> dict:
+        """초기화: 열린 건을 닫고 처음 금액으로 새 회차를 시작한다. 지난 회차의 결과는 남는다."""
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        u = actor.uid()
+        a = await asyncio.to_thread(paper.reset, u)
+        log.info("paper: reset uid %s -> round %s", u, a["epoch"] + 1)
+        return await asyncio.to_thread(_paper_view, u)
+
+    @app.post("/api/paper/{tid}/close")
+    async def paper_close(tid: int) -> dict:
+        if paper is None:
+            raise HTTPException(404, "모의 투자가 꺼져 있습니다")
+        u = actor.uid()
+        try:
+            await asyncio.to_thread(_paper_close, tid, u)
+        except PaperError as e:
+            raise HTTPException(422, str(e)) from None
+        return await asyncio.to_thread(_paper_view, u)
+
     @app.get("/api/admin/paper")
-    async def admin_paper() -> dict:
-        return await asyncio.to_thread(_paper_view)
+    async def admin_paper(uid: int | None = None) -> dict:
+        """관리자: 회원별 장부 한눈에 + 고른 회원(기본은 나)의 장부."""
+        u = actor.uid() if uid is None else uid
+        return await asyncio.to_thread(lambda: _paper_view(u) | {"accounts": _paper_accounts()})
 
     @app.post("/api/admin/paper/{tid}/close")
     async def admin_paper_close(tid: int, request: Request) -> dict:
@@ -1174,11 +1240,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if paper is None:
             raise HTTPException(404, "모의 투자가 꺼져 있습니다")
         try:
-            t = await asyncio.to_thread(lambda: paper.close(tid, _paper_prices(paper.symbols()).get(next((x["symbol"] for x in paper.live() if x["id"] == tid), ""))))
+            t = await asyncio.to_thread(_paper_close, tid, None)
         except PaperError as e:
             raise HTTPException(422, str(e)) from None
         log.info("admin: paper close #%s by %s", t["id"], (me(request) or {}).get("id"))
-        return await asyncio.to_thread(_paper_view)
+        return await asyncio.to_thread(lambda: _paper_view(t["uid"]) | {"accounts": _paper_accounts()})
 
     def advice_alerts(alerts: list[dict], now: int) -> list[dict]:
         """감시가 찾은 것(손절가·익절가 도달, 꺾임 조짐)을 신호로 남기고 알린 뒤, 조언을 다시 받는다."""

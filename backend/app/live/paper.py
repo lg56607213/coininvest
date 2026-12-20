@@ -15,6 +15,9 @@
   건마다 위험 비율(risk_pct)이나 증거금 비율(margin_pct)과 배율(leverage)을 따로 줄 수 있다(2026-12-20 지시: "롱과 숏, 포지션을 잡고 배율을 조정하면서").
   증거금 = 포지션 금액 ÷ 배율. 열린 건의 증거금 합은 자산을 넘지 못하고, 손절가가 청산 가격(진입가에서 1/배율만큼 반대쪽)보다 멀면 받지 않는다.
 - 조건(rule): 그 회차에 사용자가 준 기준("마음대로", "매수세·미결제약정·펀딩비를 고려해서" 등)을 건마다 적어 두고, 조건별로 성적을 따로 낸다.
+- 회원마다 장부가 따로 있다(uid). 회원은 자기 투자 기준(rule)을 적어 두고, 그 기준대로 한 모의 투자의 수익률을 보면서 기준을 고쳐 간다
+  (2026-12-20 지시: "본인의 투자 판단을 할 때 중점적인 부분을 쓰고 그대로 투자하면 이익을 보는지 손해를 보는지 확인", "일주일간 확인 후 … 투자 스타일을 조금씩 변경").
+- 초기화: 열린 건을 닫고 새 회차(epoch)를 시작한다. 시작 금액은 항상 start_equity_usdt. 지난 회차의 결과는 paper_rounds 에 남는다.
 - 기록은 지우지 않는다.
 """
 from __future__ import annotations
@@ -29,11 +32,11 @@ from app.common.timeutil import now_ms
 
 SIDES = ("long", "short")
 LIVE = ("pending", "open")
-REASONS = {"stop": "1차 손절", "stop2": "2차 손절(진입가)", "tp1": "1차 익절", "tp2": "2차 익절", "time": "보유 기한", "manual": "직접 정리",
+REASONS = {"reset": "초기화로 닫힘", "stop": "1차 손절", "stop2": "2차 손절(진입가)", "tp1": "1차 익절", "tp2": "2차 익절", "time": "보유 기한", "manual": "직접 정리",
            "expired": "진입가에 닿지 않아 취소", "canceled": "직접 취소"}
 COLS = ("id", "batch", "symbol", "side", "status", "score", "prob", "action", "note", "created_ms", "expire_ms", "deadline_ms", "price_at",
         "entry", "stop0", "stop", "tp1", "tp2", "qty", "qty_open", "risk_usdt", "equity_at", "filled_ms", "fill_price", "tp1_ms",
-        "closed_ms", "exit_reason", "realized_usdt", "fee_usdt", "legs", "rule", "leverage", "margin_usdt")
+        "closed_ms", "exit_reason", "realized_usdt", "fee_usdt", "legs", "rule", "leverage", "margin_usdt", "uid", "epoch")
 
 
 class PaperError(Exception):
@@ -56,9 +59,15 @@ class PaperBook:
               filled_ms INTEGER, fill_price REAL, tp1_ms INTEGER, closed_ms INTEGER, exit_reason TEXT,
               realized_usdt REAL NOT NULL DEFAULT 0, fee_usdt REAL NOT NULL DEFAULT 0, legs TEXT NOT NULL DEFAULT '[]');
             CREATE INDEX IF NOT EXISTS paper_trades_status ON paper_trades(status, id);
+            CREATE TABLE IF NOT EXISTS paper_accounts (
+              uid INTEGER PRIMARY KEY, rule TEXT NOT NULL DEFAULT '', epoch INTEGER NOT NULL DEFAULT 0, start_ms INTEGER NOT NULL, rule_ms INTEGER);
+            CREATE TABLE IF NOT EXISTS paper_rounds (
+              uid INTEGER NOT NULL, epoch INTEGER NOT NULL, start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL, rule TEXT NOT NULL DEFAULT '',
+              equity_usdt REAL NOT NULL, n INTEGER NOT NULL, wins INTEGER NOT NULL, PRIMARY KEY (uid, epoch));
         """)
         have = {r[1] for r in self.db.execute("PRAGMA table_info(paper_trades)")}
-        for col, typ in (("rule", "TEXT NOT NULL DEFAULT ''"), ("leverage", "REAL"), ("margin_usdt", "REAL")):
+        for col, typ in (("rule", "TEXT NOT NULL DEFAULT ''"), ("leverage", "REAL"), ("margin_usdt", "REAL"),
+                         ("uid", "INTEGER NOT NULL DEFAULT 0"), ("epoch", "INTEGER NOT NULL DEFAULT 0")):
             if col not in have:
                 self.db.execute(f"ALTER TABLE paper_trades ADD COLUMN {col} {typ}")
         self.db.commit()
@@ -72,12 +81,60 @@ class PaperBook:
         with self._lock:
             return self._rows("WHERE status IN ('pending','open')")
 
+    # ---- 회원별 장부 -----------------------------------------------------------------
+    def _account(self, uid: int) -> dict:
+        r = self.db.execute("SELECT rule, epoch, start_ms, rule_ms FROM paper_accounts WHERE uid = ?", (uid,)).fetchone()
+        if r is None:
+            first = self.db.execute("SELECT MIN(created_ms) FROM paper_trades WHERE uid = ?", (uid,)).fetchone()[0]
+            r = ("", 0, first or self._clock(), None)
+            self.db.execute("INSERT INTO paper_accounts (uid, rule, epoch, start_ms) VALUES (?,?,?,?)", (uid, r[0], r[1], r[2]))
+        return {"uid": uid, "rule": r[0], "epoch": r[1], "start_ms": r[2], "rule_ms": r[3]}
+
+    def set_rule(self, uid: int, text: str) -> dict:
+        """내 투자 기준을 적는다. 다음 모의 진입부터 이 기준으로 한다(이미 들어간 건은 그때의 기준 그대로 남는다)."""
+        text = (text or "").strip()
+        if len(text) > self.c.rule_chars:
+            raise PaperError(f"투자 기준은 {self.c.rule_chars}자까지입니다")
+        with self._lock:
+            self._account(uid)
+            self.db.execute("UPDATE paper_accounts SET rule = ?, rule_ms = ? WHERE uid = ?", (text, self._clock(), uid))
+            self.db.commit()
+            return self._account(uid)
+
+    def reset(self, uid: int) -> dict:
+        """초기화: 열린 건을 닫고(손익에 넣지 않는다) 이번 회차의 결과를 남긴 뒤, 처음 금액으로 새 회차를 시작한다."""
+        now = self._clock()
+        with self._lock:
+            a = self._account(uid)
+            done = self._rows("WHERE uid = ? AND epoch = ? AND status = 'closed'", (uid, a["epoch"]))
+            self.db.execute("UPDATE paper_trades SET status = 'canceled', closed_ms = ?, exit_reason = 'reset' WHERE uid = ? AND status IN ('pending','open')",
+                            (now, uid))
+            self.db.execute("INSERT OR REPLACE INTO paper_rounds (uid, epoch, start_ms, end_ms, rule, equity_usdt, n, wins) VALUES (?,?,?,?,?,?,?,?)",
+                            (uid, a["epoch"], a["start_ms"], now, a["rule"], self._equity(uid, a["epoch"]), len(done),
+                             sum(1 for t in done if t["realized_usdt"] > 0)))
+            self.db.execute("UPDATE paper_accounts SET epoch = epoch + 1, start_ms = ? WHERE uid = ?", (now, uid))
+            self.db.commit()
+            return self._account(uid)
+
+    def accounts(self) -> list[dict]:
+        """장부가 있는 회원 모두: 투자 기준, 지금 자산, 열린 건·끝난 건 수(운영자 도구·관리자 화면)."""
+        with self._lock:
+            out = []
+            for (u,) in self.db.execute("SELECT uid FROM paper_accounts ORDER BY uid").fetchall():
+                a = self._account(u)
+                n = self.db.execute("SELECT COALESCE(SUM(status IN ('pending','open')), 0), COALESCE(SUM(status = 'closed'), 0) FROM paper_trades"
+                                    " WHERE uid = ? AND epoch = ?", (u, a["epoch"])).fetchone()
+                eq = self._equity(u, a["epoch"])
+                out.append(a | {"equity_usdt": round(eq, 2), "return_pct": round((eq / self.c.start_equity_usdt - 1) * 100, 2), "live": n[0], "closed": n[1]})
+            return out
+
     def symbols(self) -> set[str]:
         with self._lock:
             return {r[0] for r in self.db.execute("SELECT DISTINCT symbol FROM paper_trades WHERE status IN ('pending','open')")}
 
-    def _equity(self) -> float:
-        return self.c.start_equity_usdt + (self.db.execute("SELECT COALESCE(SUM(realized_usdt), 0) FROM paper_trades").fetchone()[0] or 0)
+    def _equity(self, uid: int, epoch: int) -> float:
+        return self.c.start_equity_usdt + (self.db.execute("SELECT COALESCE(SUM(realized_usdt), 0) FROM paper_trades WHERE uid = ? AND epoch = ?",
+                                                           (uid, epoch)).fetchone()[0] or 0)
 
     def _save(self, t: dict) -> None:
         keys = [k for k in COLS if k != "id"]
@@ -85,7 +142,7 @@ class PaperBook:
                         [json.dumps(t[k], ensure_ascii=False) if k == "legs" else t[k] for k in keys] + [t["id"]])
 
     # ---- 진입 ------------------------------------------------------------------------
-    def place(self, o: dict, price: float | None, batch: str = "", rule: str = "") -> dict:
+    def place(self, o: dict, price: float | None, batch: str = "", rule: str = "", uid: int = 0) -> dict:
         """모의 진입 하나를 장부에 올린다. 지금 가격이 진입가보다 유리하면 지금 가격으로 바로 체결, 아니면 진입가에 닿을 때까지 기다린다."""
         sym, side = str(o.get("symbol") or "").upper(), o.get("side")
         if side not in SIDES or not sym:
@@ -115,13 +172,14 @@ class PaperBook:
             raise PaperError(f"{sym}: {lev:g}배에서는 손절가에 닿기 전에 청산됩니다(손절 폭 {abs(entry - stop) / entry * 100:.2f}%)")
         now = self._clock()
         with self._lock:
-            n = self.db.execute("SELECT COUNT(*), SUM(symbol = ? AND side = ?) FROM paper_trades WHERE status IN ('pending','open')",
-                                (sym, side)).fetchone()
+            acct = self._account(uid)
+            n = self.db.execute("SELECT COUNT(*), SUM(symbol = ? AND side = ?) FROM paper_trades WHERE uid = ? AND status IN ('pending','open')",
+                                (sym, side, uid)).fetchone()
             if n[1]:
                 raise PaperError(f"{sym}: 같은 방향의 모의 포지션이 이미 있습니다")
             if n[0] >= self.c.max_open:
                 raise PaperError(f"동시에 둘 수 있는 모의 포지션은 {self.c.max_open}개까지입니다")
-            eq = self._equity()
+            eq = self._equity(uid, acct["epoch"])
             if eq <= 0:
                 raise PaperError("모의 자산이 남아 있지 않습니다")
             if margin_pct is not None:                       # 증거금 × 배율로 크기를 정한다
@@ -129,15 +187,15 @@ class PaperBook:
             else:                                            # 손절에 닿으면 자산의 risk_pct 를 잃는 크기
                 qty = min(eq * risk_pct / 100 / abs(entry - stop), eq * self.c.max_notional_x / entry)
             margin = qty * entry / lev
-            used = self.db.execute("SELECT COALESCE(SUM(margin_usdt), 0) FROM paper_trades WHERE status IN ('pending','open')").fetchone()[0] or 0
+            used = self.db.execute("SELECT COALESCE(SUM(margin_usdt), 0) FROM paper_trades WHERE uid = ? AND status IN ('pending','open')", (uid,)).fetchone()[0] or 0
             if used + margin > eq:
                 raise PaperError(f"{sym}: 증거금이 모자랍니다(쓰는 중 {used:,.0f} + 이번 {margin:,.0f} > 자산 {eq:,.0f} USDT)")
             cur = self.db.execute(
                 "INSERT INTO paper_trades (batch, symbol, side, status, score, prob, action, note, created_ms, expire_ms, price_at, entry, stop0, stop,"
-                " tp1, tp2, qty, qty_open, risk_usdt, equity_at, rule, leverage, margin_usdt) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " tp1, tp2, qty, qty_open, risk_usdt, equity_at, rule, leverage, margin_usdt, uid, epoch) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (batch, sym, side, "pending", o.get("score"), o.get("prob"), str(o.get("action") or ""), str(o.get("note") or "")[:self.c.note_chars],
                  now, now + int(self.c.pending_ttl_min * 60_000), price, entry, stop, stop, tp1, tp2, qty, qty, qty * abs(entry - stop), eq,
-                 str(rule or "")[:self.c.rule_chars], lev, margin))
+                 str(rule or acct["rule"] or "")[:self.c.rule_chars], lev, margin, uid, acct["epoch"]))
             t = self._rows("WHERE id = ?", (cur.lastrowid,))[0]
             if (price - entry) * d <= 0:                     # 지금 가격이 진입가와 같거나 더 유리하다 → 지금 가격으로 체결
                 self._fill(t, price, now)
@@ -199,12 +257,12 @@ class PaperBook:
                 self.db.commit()
         return out
 
-    def close(self, tid: int, price: float | None) -> dict:
-        """관리자가 직접 닫는다: 진입 대기는 취소, 보유 중은 지금 가격으로 정리."""
+    def close(self, tid: int, price: float | None, uid: int | None = None) -> dict:
+        """직접 닫는다: 진입 대기는 취소, 보유 중은 지금 가격으로 정리. uid 를 주면 그 회원의 건만 닫는다."""
         now = self._clock()
         with self._lock:
             rows = self._rows("WHERE id = ? AND status IN ('pending','open')", (tid,))
-            if not rows:
+            if not rows or (uid is not None and rows[0]["uid"] != uid):
                 raise PaperError("열려 있는 모의 포지션이 아닙니다")
             t = rows[0]
             if t["status"] == "pending":
@@ -231,10 +289,17 @@ class PaperBook:
                 "avg_win": avg([t["realized_usdt"] for t in wins]), "avg_loss": avg([t["realized_usdt"] for t in loss]),
                 "avg_r": avg([t["realized_usdt"] / t["risk_usdt"] for t in ts if t["risk_usdt"] > 0])}
 
-    def view(self, prices: dict[str, float] | None = None, limit: int = 200) -> dict:
+    def view(self, prices: dict[str, float] | None = None, uid: int = 0, limit: int = 200) -> dict:
         prices = prices or {}
         with self._lock:
-            rows, eq = self._rows(), self._equity()
+            a = self._account(uid)
+            self.db.commit()
+            rows, eq = self._rows("WHERE uid = ? AND epoch = ?", (uid, a["epoch"])), self._equity(uid, a["epoch"])
+            rounds = [dict(zip(("epoch", "start_ms", "end_ms", "rule", "equity_usdt", "n", "wins"), r)) for r in self.db.execute(
+                "SELECT epoch, start_ms, end_ms, rule, equity_usdt, n, wins FROM paper_rounds WHERE uid = ? ORDER BY epoch DESC", (uid,)).fetchall()]
+        for r in rounds:
+            r["return_pct"] = round((r["equity_usdt"] / self.c.start_equity_usdt - 1) * 100, 2)
+            r["equity_usdt"] = round(r["equity_usdt"], 2)
         done = [t for t in rows if t["status"] == "closed"]
         unreal = 0.0
         for t in rows:
@@ -252,7 +317,10 @@ class PaperBook:
         by_rule = {k: self._stats([t for t in done if (t["rule"] or "조건 없음") == k]) | {"live": sum(1 for t in rows if t["status"] in LIVE and (t["rule"] or "조건 없음") == k)}
                    for k in rules}
         margin = sum(t["margin_usdt"] or 0 for t in rows if t["status"] in LIVE)
-        return {"now": self._clock(), "start_equity_usdt": self.c.start_equity_usdt, "equity_usdt": round(eq, 2), "unrealized_usdt": round(unreal, 2),
+        start = self.c.start_equity_usdt
+        return {"now": self._clock(), "start_equity_usdt": start, "equity_usdt": round(eq, 2), "unrealized_usdt": round(unreal, 2),
+                "uid": uid, "rule": a["rule"], "rule_ms": a["rule_ms"], "round": a["epoch"] + 1, "start_ms": a["start_ms"], "rule_chars": self.c.rule_chars,
+                "return_pct": round((eq / start - 1) * 100, 2), "return_with_open_pct": round(((eq + unreal) / start - 1) * 100, 2), "rounds": rounds,
                 "rules": {"risk_pct": self.c.risk_pct, "max_notional_x": self.c.max_notional_x, "fee_pct": self.c.fee_pct, "tp1_frac": self.c.tp1_frac,
                           "stop_to_entry": self.c.stop_to_entry, "pending_ttl_min": self.c.pending_ttl_min, "max_hold_hours": self.c.max_hold_hours,
                           "max_open": self.c.max_open, "check_sec": self.c.check_sec,

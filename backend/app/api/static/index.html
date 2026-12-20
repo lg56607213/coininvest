@@ -25,6 +25,7 @@
     <a href="#/conditions" data-tab="conditions">검색조건</a>
     <a href="#/trades" data-tab="trades">추적관리</a>
     <a href="#/advice" data-tab="advice">AI투자조언</a>
+    <a href="#/paper" data-tab="paper">모의투자</a>
     <a href="#/alerts" data-tab="alerts">알림</a>
   </nav>
   <div id="holdStrip"></div>
@@ -113,6 +114,22 @@
     </div></div>
     <div id="wcards"></div>
     <p class="dim" style="margin:0">매도가·포지션금액·손익 기록과 이력·조건별 성적은 단계 D에서 붙입니다.</p>
+  </section>
+
+  <section class="view page" id="view-paper">
+    <div class="pagehead"><h2>모의투자</h2><span class="dim" id="ppRound"></span><button id="ppReload">새로 고침</button><button id="ppReset">초기화</button></div>
+    <p class="dim" style="margin:0">내 투자 기준대로 하면 이익이 나는지 가짜 자산(처음 1만 USDT)으로 먼저 확인해 보는 곳입니다. <b>실제 주문은 하지 않습니다.</b>
+      모의 포지션이 들어온 뒤에는 실시간 가격에 따라 손절·익절이 자동으로 처리됩니다. 일주일쯤 지켜본 뒤 수익률을 보고 기준을 고쳐 보세요.</p>
+    <div class="card"><h4>내 투자 기준 — 투자할 때 중점으로 보는 것을 적어 주세요</h4>
+      <textarea id="ppRule" rows="3" placeholder="예: 매수세와 미결제약정, 펀딩비를 중점으로 본다. 거래가 늘며 오르는 종목만 롱, 펀딩비가 과열이면 피한다."></textarea>
+      <div class="ppRow"><button id="ppSave" class="primary">기준 저장</button><span class="dim" id="ppRuleAt"></span></div>
+      <p class="dim" style="margin:8px 0 0">기준을 바꿔도 이미 들어간 건은 그때의 기준 그대로 남습니다. 기준을 바꾼 결과만 따로 보려면 [초기화]로 새 회차를 시작하세요. <span id="ppMsg"></span></p></div>
+    <div class="ppKpi" id="ppKpi"></div>
+    <div class="card"><h4>열려 있는 건</h4><div id="ppLive"></div></div>
+    <div class="card"><h4>끝난 건 (이번 회차)</h4><div id="ppDone"></div></div>
+    <div class="card"><h4>지난 회차</h4><div id="ppRounds"></div></div>
+    <p class="dim" id="ppRules" style="margin:0"></p>
+    <p class="dim" style="margin:0">AI 점수와 진입 판단은 AI 추정이며 실측이 아닙니다. 이 화면의 손익은 모의 계산이고, 실제 거래에서는 체결 가격·수수료·미끄러짐이 달라 결과가 다를 수 있습니다.</p>
   </section>
 
   <section class="view page" id="view-alerts">

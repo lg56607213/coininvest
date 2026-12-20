@@ -416,3 +416,17 @@ table.frames tr:last-child td { border-bottom: 0; }
 #noticeBar .nb { display: flex; gap: 10px; align-items: baseline; padding: 7px 14px; background: #13202f; font-size: 13px; line-height: 1.5; }
 #noticeBar .nb.soon { background: #2a2113; } #noticeBar .nb b { white-space: nowrap; } #noticeBar .nb span { flex: 1; min-width: 0; white-space: pre-wrap; }
 #noticeBar .nb a { white-space: nowrap; } #noticeBar .nb button { padding: 1px 8px; font-size: 12px; }
+
+/* 모의투자 */
+#view-paper textarea { width: 100%; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; resize: vertical; }
+.ppRow { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.ppKpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.ppK { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 11px 12px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ppK > span, .ppK > small { color: var(--dim); font-size: 12px; } .ppK b { font-size: 21px; font-variant-numeric: tabular-nums; } .ppK div small { color: var(--dim); }
+.ppScroll { overflow-x: auto; }
+table.pp { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+table.pp th, table.pp td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; }
+table.pp th { color: var(--dim); font-weight: 500; } table.pp th:first-child, table.pp td:first-child, table.pp td.ppWrap { text-align: left; }
+table.pp td.ppWrap { white-space: normal; min-width: 180px; } table.pp td small { color: var(--dim); }
+table.pp tr.ppWhy td { text-align: left; white-space: normal; color: var(--dim); font-size: 12px; padding-top: 0; }
+table.pp button { padding: 3px 8px; font-size: 12px; }

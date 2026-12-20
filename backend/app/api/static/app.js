@@ -8,11 +8,12 @@ import * as conditions from "./menu-conditions.js";
 import * as trades from "./menu-trades.js";
 import * as advice from "./menu-advice.js";
 import * as alerts from "./menu-alerts.js";
+import * as paper from "./menu-paper.js";
 import * as detail from "./detail.js";
 import * as push from "./push.js";
 import * as account from "./account.js";
 
-const VIEWS = { home, radar, ta, conditions, trades, advice, alerts };
+const VIEWS = { home, radar, ta, conditions, trades, advice, paper, alerts };
 let current = null, lastTab = "#/home", ready = false;
 
 function route() {

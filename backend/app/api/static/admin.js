@@ -161,7 +161,7 @@ function renderNotice() {
 
 // ---- 모의 투자: /api/admin/paper 를 따로 받는다(탭을 열어 둔 동안 PAPER_SEC 마다 다시) ----
 const PAPER_SEC = 10, SIDE = { long: "롱", short: "숏" }, PSTATE = { pending: "진입 대기", open: "보유 중" };
-let P = null, paperTimer = null;
+let P = null, paperTimer = null, paperUid = null;
 const usd = (n) => (n == null ? "-" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`);
 const sign = (n) => (n == null ? "" : n > 0 ? "up" : n < 0 ? "down" : "");
 const px = (n) => (n == null ? "-" : String(+Number(n).toPrecision(6)));
@@ -169,14 +169,19 @@ const statRow = (name, x) => `<tr><td>${name}</td><td class="r">${x.n}</td><td c
   <td class="r">${x.tp1_rate ?? "-"}${x.n ? "%" : ""}</td><td class="r">${x.ai_prob_avg ?? "-"}${x.ai_prob_avg != null ? "%" : ""}</td>
   <td class="r ${sign(x.pnl_usdt)}">${usd(x.pnl_usdt)}</td><td class="r">${x.avg_r ?? "-"}</td></tr>`;
 async function loadPaper() {
-  try { P = await api("/api/admin/paper"); if (tab === "paper") renderPaper(); }
+  try { P = await api(`/api/admin/paper${paperUid == null ? "" : `?uid=${paperUid}`}`); if (tab === "paper") renderPaper(); }
   catch (err) { if (tab === "paper") say(err.message); }
 }
 function renderPaper() {
   clearTimeout(paperTimer);
   paperTimer = setTimeout(() => { if (tab === "paper") loadPaper(); }, PAPER_SEC * 1000);
   if (!P) { loadPaper(); return; }
-  const r = P.rules, t = P.total, gain = P.equity_usdt - P.start_equity_usdt;
+  const r = P.rules, t = P.total, gain = P.equity_usdt - P.start_equity_usdt, cur = (P.accounts || []).find((a) => a.uid === P.uid);
+  $("paperAccts").innerHTML = table(["회원", "투자 기준", "회차›", "수익률›", "자산(USDT)›", "열린 건›", "끝난 건›", ""], (P.accounts || []).map((a) =>
+    `<tr><td>${who(a)}</td><td class="wrap">${esc(a.rule || "조건 없음")}</td><td class="r">${a.epoch + 1}</td><td class="r ${sign(a.return_pct)}">${a.return_pct}%</td>
+      <td class="r">${usd(a.equity_usdt)}</td><td class="r">${a.live}</td><td class="r">${a.closed}</td>
+      <td>${a.uid === P.uid ? '<span class="tag active">보는 중</span>' : `<button data-puid="${a.uid}">보기</button>`}</td></tr>`), "아직 모의투자 장부가 없습니다");
+  $("paperWho").innerHTML = `${cur ? `${esc(cur.name)} 님의 ` : ""}장부 <span class="dim">${P.round}회차 · 기준: ${esc(P.rule || "조건 없음")}</span>`;
   $("paperRules").textContent = `한 건 위험액 자산의 ${r.risk_pct}% · 1차 익절에서 ${r.tp1_frac * 100}% 정리${r.stop_to_entry ? " 뒤 손절가를 진입가로" : ""} · 수수료 ${r.fee_pct}% · 진입 대기 ${r.pending_ttl_min}분 · 보유 최대 ${r.max_hold_hours}시간 · 가격 확인 ${r.check_sec}초마다`;
   $("paperCards").innerHTML = [
     kpi("모의 자산", `${usd(P.equity_usdt)}<small>USDT</small>`, `처음 <b>${usd(P.start_equity_usdt)}</b> · 실현 손익 <b class="${sign(gain)}">${usd(gain)}</b> · 평가 손익 <b class="${sign(P.unrealized_usdt)}">${usd(P.unrealized_usdt)}</b> · 쓰는 증거금 <b>${usd(P.margin_used_usdt)}</b>`),
@@ -338,6 +343,7 @@ document.addEventListener("click", (e) => {
   if (d.won) { $("billWon").value = +$("billWon").value + +d.won; return; }
   if (d.bill) return openBill(+d.bill);
   if (d.hist) return openHist(+d.hist);
+  if (d.puid) { paperUid = +d.puid; loadPaper(); return; }
   if (d.pclose) {
     if (!confirm("이 모의 포지션을 닫을까요? 진입 대기는 취소되고, 보유 중이면 지금 가격으로 정리됩니다.")) return;
     api(`/api/admin/paper/${d.pclose}/close`, { method: "POST" }).then((p) => { P = p; renderPaper(); say("닫았습니다.", true); }).catch((err) => say(err.message));

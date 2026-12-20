@@ -133,3 +133,40 @@ def test_leverage_margin_and_rule(cfg, tmp_path):
     v = book.view()
     assert list(v["by_rule"]) == ["마음대로", "매수세·미결제약정·펀딩비"] and v["by_rule"]["매수세·미결제약정·펀딩비"]["n"] == 1 and v["by_rule"]["마음대로"]["live"] == 3
     assert v["margin_used_usdt"] == pytest.approx(eq * 0.9) and v["live"][0]["rule"] == "마음대로"
+
+
+def test_each_member_has_own_book_rule_and_reset_starts_over(cfg, tmp_path, monkeypatch):
+    admin, user, bill, pay, clock, fc = _setup(cfg, tmp_path)
+    c, agent = cfg.live.paper, admin.app.state.agent
+    agent.rows[SYM] = {"price": 100.0}
+    uid = user.get("/api/me").json()["user"]["id"]
+    v = user.get("/api/paper").json()
+    assert v["equity_usdt"] == c.start_equity_usdt and v["round"] == 1 and v["rule"] == "" and v["live"] == []
+    assert user.put("/api/paper/rule", json={"text": "x" * (c.rule_chars + 1)}).status_code == 422
+    rule = "매수세와 미결제약정, 펀딩비를 중점으로"
+    assert user.put("/api/paper/rule", json={"text": rule}).json()["rule"] == rule
+    token = "t" * 40
+    monkeypatch.setenv("COIN_RADAR_TOOL_TOKEN", token)
+    guest, h = TestClient(admin.app, follow_redirects=False), {"X-Tool-Token": token}
+    accts = guest.get("/api/tool/paper/accounts", headers=h).json()["accounts"]
+    assert [(a["uid"], a["rule"]) for a in accts] == [(uid, rule)]                         # 운영자 도구가 회원의 기준을 읽는다
+    order = {"symbol": SYM, "side": "long", "entry": 100, "stop": 98, "tp1": 103, "tp2": 106, "leverage": 5}
+    for u in (uid, 0):                                                                    # 회원 장부와 관리자 장부에 같은 종목을 따로
+        assert guest.post("/api/tool/paper/place", json={"uid": u, "orders": [order]}, headers=h).json()["placed"][0]["ok"]
+    mine = user.get("/api/paper").json()
+    assert len(mine["live"]) == 1 and mine["live"][0]["rule"] == rule                       # 조건을 따로 주지 않으면 회원이 적어 둔 기준이 붙는다
+    other = admin.get("/api/paper").json()["live"][0]
+    assert other["id"] != mine["live"][0]["id"] and user.post(f"/api/paper/{other['id']}/close").status_code == 422      # 남의 건은 못 닫는다
+    admin.app.state.paper.step({SYM: 103.0})
+    admin.app.state.paper.step({SYM: 106.0})
+    done = user.get("/api/paper").json()
+    assert done["total"]["n"] == 1 and done["return_pct"] > 0 and done["equity_usdt"] > c.start_equity_usdt
+    assert guest.post("/api/tool/paper/place", json={"uid": uid, "orders": [order | {"side": "short", "stop": 102, "tp1": 97, "tp2": None}]}, headers=h).json()["placed"][0]["ok"]
+    v = user.post("/api/paper/reset").json()                                              # 초기화: 열린 건을 닫고 처음 금액으로 다시
+    assert v["round"] == 2 and v["equity_usdt"] == c.start_equity_usdt and v["live"] == [] and v["closed"] == [] and v["total"]["n"] == 0
+    assert v["rule"] == rule and len(v["rounds"]) == 1 and v["rounds"][0]["equity_usdt"] == done["equity_usdt"] and v["rounds"][0]["n"] == 1
+    assert v["rounds"][0]["return_pct"] == done["return_pct"]
+    assert admin.get("/api/paper").json()["total"]["n"] == 1                                # 다른 회원의 장부는 그대로
+    d = admin.get(f"/api/admin/paper?uid={uid}").json()
+    assert d["uid"] == uid and d["round"] == 2 and {a["uid"] for a in d["accounts"]} == {0, uid}
+    assert user.get(f"/api/admin/paper?uid=0").status_code == 403

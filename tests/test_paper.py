@@ -261,3 +261,26 @@ def test_condition_hit_in_ai_mode_queues_signal_for_operator_tool(cfg, tmp_path,
     real = book._clock
     book._clock = lambda: real() + 11 * 60_000                                           # 10분 안에 분석하지 못한 포착은 버린다
     assert book.signals_waiting() == [] and book.signals_recent(0)[0]["status"] == "expired" and fc.calls == []
+
+
+def test_funding_is_paid_or_received_at_settlement_while_open(cfg, tmp_path):
+    """보유 중 정산 시각을 지나면 수량 × 그때 가격 × 정산 직전 비율만큼: 비율이 양수면 롱이 내고 숏이 받는다."""
+    book, clock, _ = _book(cfg, tmp_path)
+    book.place({"symbol": SYM, "side": "long", "entry": 100, "stop": 90, "tp1": 120, "margin_pct": 10, "leverage": 2}, 100.0)      # 수량 20
+    book.place({"symbol": "BBBUSDT", "side": "short", "entry": 50, "stop": 55, "tp1": 40, "margin_pct": 10, "leverage": 2}, 50.0)   # 수량 40
+    t0 = clock.t
+    nxt = t0 + 3_600_000
+    px = {SYM: 100.0, "BBBUSDT": 50.0}
+    assert book.step(px, funding={SYM: (0.001, nxt), "BBBUSDT": (0.001, nxt)}) == []          # 다음 정산 시각만 적어 둔다
+    clock.t = nxt - 1000
+    assert book.step(px, funding={SYM: (0.002, nxt), "BBBUSDT": (0.002, nxt)}) == []          # 정산 직전 비율 0.2%
+    clock.t = nxt + 2000
+    ev = book.step(px, funding={SYM: (0.0001, nxt + 28_800_000), "BBBUSDT": (0.0001, nxt + 28_800_000)})   # 정산 뒤에는 다음 회차 예상치가 온다
+    assert sorted(e["what"] for e in ev) == ["funding", "funding"]
+    v = book.view(px)
+    lo, sh = (next(t for t in v["live"] if t["side"] == s) for s in ("long", "short"))
+    assert round(lo["funding_usdt"], 4) == -4.0 and round(sh["funding_usdt"], 4) == 4.0      # 20 × 100 × 0.2% / 40 × 50 × 0.2%
+    assert lo["legs"][-1]["reason"] == "funding" and lo["legs"][-1]["rate_pct"] == 0.2 and lo["status"] == "open"
+    assert v["funding_usdt"] == 0.0 and round(v["equity_usdt"], 2) == 10000.0                # 낸 만큼 받은 경우 합은 0
+    assert lo["fund_next_ms"] == nxt + 28_800_000 and book.step(px, funding={SYM: (0.0001, nxt + 28_800_000)}) == []   # 같은 정산을 두 번 치지 않는다
+    assert book.step(px) == []                                                              # 펀딩 정보가 없으면 건드리지 않는다

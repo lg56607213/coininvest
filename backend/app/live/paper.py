@@ -40,7 +40,8 @@ REASONS = {"reset": "초기화로 닫힘", "stop": "1차 손절", "stop2": "2차
            "expired": "진입가에 닿지 않아 취소", "canceled": "직접 취소"}
 COLS = ("id", "batch", "symbol", "side", "status", "score", "prob", "action", "note", "created_ms", "expire_ms", "deadline_ms", "price_at",
         "entry", "stop0", "stop", "tp1", "tp2", "qty", "qty_open", "risk_usdt", "equity_at", "filled_ms", "fill_price", "tp1_ms",
-        "closed_ms", "exit_reason", "realized_usdt", "fee_usdt", "legs", "rule", "leverage", "margin_usdt", "uid", "epoch")
+        "closed_ms", "exit_reason", "realized_usdt", "fee_usdt", "legs", "rule", "leverage", "margin_usdt", "uid", "epoch",
+        "fund_next_ms", "funding_usdt")
 
 
 class PaperError(Exception):
@@ -51,6 +52,7 @@ class PaperBook:
     def __init__(self, db_path: Path, cfg: PaperCfg, clock=now_ms):
         self.c, self._clock = cfg, clock
         self._lock = threading.Lock()
+        self._fund_rate: dict[int, float] = {}        # 건별로 마지막에 본 펀딩비율(정산 순간에 쓴다)
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(db_path, check_same_thread=False)
         self.db.executescript("""
@@ -82,7 +84,8 @@ class PaperBook:
         """)
         have = {r[1] for r in self.db.execute("PRAGMA table_info(paper_trades)")}
         for col, typ in (("rule", "TEXT NOT NULL DEFAULT ''"), ("leverage", "REAL"), ("margin_usdt", "REAL"),
-                         ("uid", "INTEGER NOT NULL DEFAULT 0"), ("epoch", "INTEGER NOT NULL DEFAULT 0")):
+                         ("uid", "INTEGER NOT NULL DEFAULT 0"), ("epoch", "INTEGER NOT NULL DEFAULT 0"),
+                         ("fund_next_ms", "INTEGER"), ("funding_usdt", "REAL NOT NULL DEFAULT 0")):
             if col not in have:
                 self.db.execute(f"ALTER TABLE paper_trades ADD COLUMN {col} {typ}")
         if "mode" not in {r[1] for r in self.db.execute("PRAGMA table_info(paper_auto)")}:
@@ -379,13 +382,42 @@ class PaperBook:
             t |= {"qty_open": 0.0, "status": "closed", "closed_ms": now, "exit_reason": reason}
 
     # ---- 가격 확인 -------------------------------------------------------------------
-    def step(self, prices: dict[str, float], now: int | None = None) -> list[dict]:
+    def _funding(self, t: dict, p: float, f: tuple | None, now: int) -> bool | None:
+        """보유 중인 건의 펀딩비(2026-12-20 지시: "펀비로 인한 손해·이득과 거래비용까지 고려"). f = (펀딩비율, 다음 정산 시각).
+        정산 시각을 지나는 순간 들고 있던 수량 × 그때 가격 × 정산 직전 비율만큼 주고받는다(비율이 양수면 롱이 내고 숏이 받는다).
+        돌려주는 값: True = 정산함, False = 다음 정산 시각만 적어 둠, None = 바뀐 것 없음."""
+        if not f or f[0] is None or not f[1]:
+            return None
+        rate, nxt = f
+        if t["fund_next_ms"] and now >= t["fund_next_ms"]:
+            r = self._fund_rate.pop(t["id"], rate)
+            amt = -(1 if t["side"] == "long" else -1) * t["qty_open"] * p * r
+            t["legs"].append({"ms": now, "price": p, "qty": t["qty_open"], "reason": "funding", "pnl_usdt": round(amt, 4), "rate_pct": round(r * 100, 4)})
+            t["realized_usdt"] += amt
+            t["funding_usdt"] = (t["funding_usdt"] or 0) + amt
+            t["fund_next_ms"] = nxt if nxt > now else None
+            return True
+        self._fund_rate[t["id"]] = rate                       # 정산 직전에 본 비율을 쓴다(정산 뒤에는 다음 회차 예상치로 바뀐다)
+        if not t["fund_next_ms"] and nxt > now:
+            t["fund_next_ms"] = nxt
+            return False
+        return None
+
+    def step(self, prices: dict[str, float], now: int | None = None, funding: dict | None = None) -> list[dict]:
         """열려 있는 건마다 가격을 한 번 본다. 바뀐 건을 {"trade", "what"} 목록으로 돌려준다. 가격이 없는 종목은 건드리지 않는다(기한 취소만 한다)."""
         now = now or self._clock()
         out: list[dict] = []
+        dirty = False
         with self._lock:
             for t in self._rows("WHERE status IN ('pending','open')"):
                 p, d, what = prices.get(t["symbol"]), 1 if t["side"] == "long" else -1, []
+                if t["status"] == "open" and p:
+                    fd = self._funding(t, p, (funding or {}).get(t["symbol"]), now)
+                    if fd:
+                        what.append("funding")
+                    elif fd is False:
+                        self._save(t)
+                        dirty = True
                 if t["status"] == "pending":
                     if p and (p - t["entry"]) * d <= 0:
                         self._fill(t, t["entry"], now)
@@ -414,7 +446,7 @@ class PaperBook:
                 if what:
                     self._save(t)
                     out += [{"trade": t, "what": w} for w in what]
-            if out:
+            if out or dirty:
                 self.db.commit()
         return out
 
@@ -489,4 +521,5 @@ class PaperBook:
                           "default_leverage": self.c.default_leverage, "max_leverage": self.c.max_leverage},
                 "margin_used_usdt": round(margin, 2), "total": self._stats(done), "by_score": by_score, "by_side": by_side, "by_rule": by_rule,
                 "unfilled": sum(1 for t in rows if t["status"] in ("expired", "canceled")),
+                "fee_usdt": round(sum(t["fee_usdt"] or 0 for t in rows), 2), "funding_usdt": round(sum(t["funding_usdt"] or 0 for t in rows), 2),
                 "live": [t for t in rows if t["status"] in LIVE], "closed": [t for t in rows if t["status"] not in LIVE][::-1][:limit]}

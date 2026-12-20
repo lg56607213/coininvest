@@ -1244,7 +1244,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         return out
 
     def _paper_step() -> list[dict]:
-        return paper.step(_paper_prices(paper.symbols()))
+        syms = paper.symbols()
+        fund = {s: (r.get("funding"), r.get("next_funding_ms")) for s in syms if (r := agent.rows.get(s)) and not r.get("stale")}
+        return paper.step(_paper_prices(syms), funding=fund)
 
     async def paper_loop() -> None:
         while True:

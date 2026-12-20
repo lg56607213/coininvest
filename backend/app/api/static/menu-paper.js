@@ -4,7 +4,7 @@ import { $, api, esc, postJSON } from "./util.js";
 
 const TZ = "Asia/Seoul", EVERY_SEC = 10;
 const SIDE = { long: "롱", short: "숏" }, STATE = { pending: "진입 대기", open: "보유 중" };
-const LEG = { stop: "1차 손절", stop2: "2차 손절", tp1: "1차 익절", tp2: "2차 익절", time: "기한 정리", manual: "직접 정리" };
+const LEG = { stop: "1차 손절", stop2: "2차 손절", tp1: "1차 익절", tp2: "2차 익절", time: "기한 정리", manual: "직접 정리", funding: "펀딩비" };
 let V = null;
 const when = (ms) => (ms ? new Date(ms).toLocaleString("ko-KR", { timeZone: TZ, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
 const usd = (n) => (n == null ? "-" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`);
@@ -63,7 +63,7 @@ function render(v) {
     : `<span class="dim">요청이 취소됐습니다${q.note ? ` (${esc(q.note)})` : ""}.</span>`;
   $("ppKpi").innerHTML = [
     ["수익률", `<b class="${cls(v.return_pct)}">${pct(v.return_pct)}</b>`, `열린 건 평가 포함 <span class="${cls(v.return_with_open_pct)}">${pct(v.return_with_open_pct)}</span>`],
-    ["모의 자산", `<b>${usd(v.equity_usdt)}</b> <small>USDT</small>`, `처음 ${usd(v.start_equity_usdt)} · 평가 손익 <span class="${cls(v.unrealized_usdt)}">${usd(v.unrealized_usdt)}</span>`],
+    ["모의 자산", `<b>${usd(v.equity_usdt)}</b> <small>USDT</small>`, `처음 ${usd(v.start_equity_usdt)} · 평가 손익 <span class="${cls(v.unrealized_usdt)}">${usd(v.unrealized_usdt)}</span><br>낸 수수료 ${usd(v.fee_usdt)} · 펀딩비 <span class="${cls(v.funding_usdt)}">${usd(v.funding_usdt)}</span>`],
     ["끝난 건", `<b>${t.n}</b> <small>건</small>`, `이익 ${t.wins} · 승률 ${t.win_rate ?? "-"}${t.n ? "%" : ""} · 진입 안 됨 ${v.unfilled}`],
     ["열린 건", `<b>${v.live.length}</b> <small>건</small>`, `쓰는 증거금 ${usd(v.margin_used_usdt)} USDT`],
   ].map(([a, b, c]) => `<div class="ppK"><span>${a}</span><div>${b}</div><small>${c}</small></div>`).join("");

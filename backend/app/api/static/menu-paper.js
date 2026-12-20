@@ -65,9 +65,11 @@ function render(v) {
 }
 
 const say = (text, ok) => { $("ppMsg").textContent = text || ""; $("ppMsg").className = ok ? "up" : "down"; };
+// 서버가 잠깐 끊기면(재시작 등) 안내를 띄우고, 다음에 다시 읽히면 그 안내를 지운다. 저장·시작 같은 다른 안내는 건드리지 않는다.
+let failed = false;
 async function load() {
-  try { render(await api("/api/paper")); }
-  catch (e) { say(`모의투자 장부를 불러오지 못했습니다: ${e.message}`); }
+  try { render(await api("/api/paper")); if (failed) { failed = false; say(""); } }
+  catch (e) { failed = true; say(`모의투자 장부를 잠시 불러오지 못했습니다(${e.message}). ${EVERY_SEC}초마다 다시 시도합니다.`); }
 }
 
 export function show() { load(); }

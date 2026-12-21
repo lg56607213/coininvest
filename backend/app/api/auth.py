@@ -30,7 +30,7 @@ ENV_SECRET = "COIN_RADAR_SESSION_SECRET"
 ENV_ADMIN = "COIN_RADAR_ADMIN_ID"
 ENV_TOOL = "COIN_RADAR_TOOL_TOKEN"            # 운영자 도구 주소(/api/tool/…)의 비밀값. 서버 환경 파일에만 둔다. 없으면 그 주소는 닫혀 있다
 # 로그인 없이 열리는 경로: 로그인·가입·찾기 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
-OPEN_PATHS = {"/login", "/signup", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
+OPEN_PATHS = {"/login", "/signup", "/signup/code", "/signup/phone", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
               "/terms", "/privacy", "/refund",              # 약관·방침은 누구나 본다
               "/intro",                                    # 서비스 소개(로그인하지 않은 방문자가 / 에 오면 같은 화면을 본다)
               "/api/tool/paper", "/api/tool/paper/place", "/api/tool/paper/accounts", "/api/tool/paper/requests", "/api/tool/paper/share", "/api/tool/paper/signals",   # 운영자 도구(모의 투자 장부). 같은 비밀값을 확인한다
@@ -285,6 +285,7 @@ footer{margin-top:28px;padding-top:14px;border-top:1px solid #2c313a;font-size:1
 button.ghost{background:#171a20;border:1px solid #2c313a;color:#aab2c0}
 .row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #20242b}
 .social{display:grid;gap:10px;margin:0 0 22px}
+.pv{display:flex;gap:8px}.pv input{flex:1;min-width:0}.pv button{white-space:nowrap;padding:11px 12px}.pv button:disabled{opacity:.6;cursor:default}
 .social a{display:block;text-align:center;padding:12px;border-radius:8px;font-weight:600}
 .social .google{background:#fff;color:#1f1f1f}.social .kakao{background:#fee500;color:#191919}
 .or{display:flex;align-items:center;gap:10px;color:#8b93a1;font-size:13px;margin:0 0 14px}
@@ -331,17 +332,56 @@ def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: di
 <p class="links"><a href="/signup">회원가입</a><a href="/find">아이디·비밀번호 찾기</a></p>""")
 
 
-def signup_page(msg: str = "", form: dict | None = None, social=()) -> str:
+def _phone_fields(form: dict | None, verify: bool) -> str:
+    """휴대폰 번호 칸. verify = 문자 인증이 켜져 있다 → [인증번호 받기]와 인증번호 칸이 붙는다."""
+    phone = f'<input name="phone" id="phone" type="tel" inputmode="numeric" autocomplete="tel" value="{_val(form, "phone")}" required>'
+    if not verify:
+        return f"<label>휴대폰 번호{phone}</label>"
+    return f"""<label>휴대폰 번호<span class="pv">{phone}<button type="button" id="sendCode" class="ghost">인증번호 받기</button></span></label>
+<p class="dim" id="codeMsg" hidden></p>
+<label>인증번호<input name="code" id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8" value="{_val(form, "code")}" required></label>
+<script>
+(() => {{
+  const b = document.getElementById("sendCode"), m = document.getElementById("codeMsg");
+  let left = 0, timer = null;
+  const tick = () => {{ b.disabled = left > 0; b.textContent = left > 0 ? `다시 받기 (${{left}}초)` : "인증번호 받기"; if (left <= 0) clearInterval(timer); left--; }};
+  b.addEventListener("click", async () => {{
+    b.disabled = true; m.hidden = false; m.className = "dim"; m.textContent = "보내는 중…";
+    try {{
+      const r = await fetch("/signup/code", {{ method: "POST", headers: {{ "Content-Type": "application/json" }}, body: JSON.stringify({{ phone: document.getElementById("phone").value }}) }});
+      const d = await r.json().catch(() => ({{}}));
+      if (!r.ok) throw new Error(d.detail || "문자를 보내지 못했습니다");
+      m.className = "ok"; m.textContent = `문자로 인증번호를 보냈습니다. ${{d.ttl_min}}분 안에 입력해 주세요.`;
+      left = d.resend_sec; clearInterval(timer); tick(); timer = setInterval(tick, 1000); document.getElementById("code").focus();
+    }} catch (e) {{ m.className = "err"; m.textContent = e.message; b.disabled = false; }}
+  }});
+}})();
+</script>"""
+
+
+def signup_page(msg: str = "", form: dict | None = None, social=(), verify: bool = False) -> str:
+    why = ("이름과 휴대폰 번호는 본인 확인(가입 때 문자 인증, 아이디·비밀번호 찾기)에만 씁니다(번호는 끝 4자리만 남깁니다)." if verify
+           else "이름과 휴대폰 번호는 아이디·비밀번호를 찾을 때 본인 확인에만 씁니다(번호는 끝 4자리만 남깁니다).")
     return _page("회원가입", f"""<h1>회원가입</h1>{_msg(msg)}
-<p class="dim">가입하면 바로 쓸 수 있습니다. 이름과 휴대폰 번호는 아이디·비밀번호를 찾을 때 본인 확인에만 씁니다(번호는 끝 4자리만 남깁니다).</p>
+<p class="dim">가입하면 바로 쓸 수 있습니다. {why}</p>
 <form method="post" action="/signup">
 <label>아이디 (영문 소문자·숫자)<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" required></label>
 <label>비밀번호<input name="password" type="password" autocomplete="new-password" required></label>
 <label>비밀번호 확인<input name="password2" type="password" autocomplete="new-password" required></label>
 <label>이름<input name="name" autocomplete="name" value="{_val(form, 'name')}" required></label>
-<label>휴대폰 번호<input name="phone" type="tel" inputmode="numeric" autocomplete="tel" value="{_val(form, 'phone')}" required></label>
+{_phone_fields(form, verify)}
 <label class="agree"><input type="checkbox" name="agree" value="1" required{' checked' if _val(form, 'agree') else ''}> <span>(필수) <a href="/terms" target="_blank">이용약관</a>과 <a href="/privacy" target="_blank">개인정보처리방침</a>에 동의하며 만 14세 이상입니다</span></label>
 <button type="submit">가입하기</button></form>{_social(social, "시작하기")}{AGREE_SOCIAL if social else ""}
+<p class="links"><a href="/login">로그인 화면으로</a></p>""")
+
+
+def phone_page(label: str, msg: str = "", form: dict | None = None) -> str:
+    """간편 로그인으로 처음 들어온 사람: 휴대폰 문자 인증을 마치면 가입이 끝난다."""
+    return _page("휴대폰 인증", f"""<h1>휴대폰 인증</h1>{_msg(msg)}
+<p class="dim">{html.escape(label)} 계정을 확인했습니다. 휴대폰 문자 인증을 마치면 가입이 끝나고 바로 쓸 수 있습니다. 번호는 본인 확인에만 쓰며 끝 4자리만 남깁니다.</p>
+<form method="post" action="/signup/phone">
+{_phone_fields(form, True)}
+<button type="submit">인증하고 시작하기</button></form>
 <p class="links"><a href="/login">로그인 화면으로</a></p>""")
 
 

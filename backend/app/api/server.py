@@ -22,13 +22,14 @@ GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, �
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
 GET /api/events           최근 신호
 GET /api/health           상태 요약
-GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입(바로 로그인) · GET /auth/{google|kakao}[/callback] 간편 로그인 · /find 아이디·비밀번호 찾기 · /logout
+GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입(바로 로그인) · POST /signup/code 휴대폰 인증번호 문자 · GET|POST /signup/phone 간편 로그인 첫 가입의 휴대폰 인증(app.api.sms, 문자 키가 있을 때만) · GET /auth/{google|kakao}[/callback] 간편 로그인 · /find 아이디·비밀번호 찾기 · /logout
 GET /api/me · POST /api/me/password   내 계정 · 비밀번호 바꾸기
 GET /admin · GET /api/admin/users · POST /api/admin/users/{id}/{action} · /api/admin/resets/{id}/{action}   관리자(정지·비밀번호 재설정 승인)
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import io
 import json
@@ -50,12 +51,13 @@ import secrets
 
 from app.api.accounts import AccountError, Accounts
 from app.api.adminops import AdminOps, OpsError
-from app.api.oauth import OAuth, OAuthError
+from app.api.oauth import PROVIDERS, OAuth, OAuthError
+from app.api.sms import PhoneVerify, SmsError
 from app.api import auth as auth_mod
 from app.api import landing, pages
 from app.api.landing import Showcase
 from app.api.billing import Billing, BillingError, Meter, StoryPay
-from app.api.auth import ENV_ADMIN, ENV_TOOL, Auth, AuthMiddleware, client_ip, find_page, host_of, login_page, parse_form, safe_next, signup_page
+from app.api.auth import ENV_ADMIN, ENV_TOOL, Auth, AuthMiddleware, client_ip, find_page, host_of, login_page, parse_form, phone_page, safe_next, signup_page
 from app.common import actor
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
@@ -249,7 +251,8 @@ class PaperDone(BaseModel):
 
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                coin_info: CoinInfoService | None = None, push: PushService | None = None,
-               advisor: AdvisorService | None = None, oauth: OAuth | None = None, billing: Billing | None = None) -> FastAPI:
+               advisor: AdvisorService | None = None, oauth: OAuth | None = None, billing: Billing | None = None,
+               verify: PhoneVerify | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.loop = asyncio.get_running_loop()
@@ -282,6 +285,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     accounts = auth.accounts
     app.state.accounts = accounts
     oauth = oauth or OAuth(auth.cfg.oauth_timeout_sec)
+    if verify is None and accounts is not None:      # 가입 때 휴대폰 문자 인증. 문자 발송 키가 서버에 없으면 꺼져 있다
+        verify = PhoneVerify(auth.cfg.phone_verify, events_db, accounts._mac, accounts._phone)
+    pv = auth.cfg.phone_verify
+
+    def _verify_on() -> bool:
+        return verify is not None and verify.enabled
     if accounts is not None:
         agent.uids_fn = accounts.uids                # 추적·조건 자동 조회를 회원마다 돌린다
     push = push or PushService(agent.live.push, events_db, events_db.parent / agent.live.push.key_file)
@@ -395,7 +404,26 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.get("/signup", include_in_schema=False)
     async def signup_form() -> Response:
-        return HTMLResponse(signup_page(social=oauth.providers())) if auth.enabled else RedirectResponse("/", status_code=303)
+        return HTMLResponse(signup_page(social=oauth.providers(), verify=_verify_on())) if auth.enabled else RedirectResponse("/", status_code=303)
+
+    @app.post("/signup/code", include_in_schema=False)
+    async def signup_code(request: Request) -> dict:
+        """[인증번호 받기]: 적은 번호로 인증번호 문자를 보낸다."""
+        if not auth.enabled or not _verify_on():
+            raise HTTPException(404, "문자 인증을 쓰지 않습니다")
+        ip = _ip(request)
+        if auth.locked(ip):
+            raise HTTPException(429, LOCKED)
+        try:
+            phone = str((await request.json()).get("phone") or "")
+        except (ValueError, AttributeError):
+            raise HTTPException(422, "휴대폰 번호를 적어 주세요") from None
+        try:
+            if pv.one_account_per_phone and await asyncio.to_thread(accounts.phone_taken, phone):
+                raise HTTPException(409, accounts.TAKEN)
+            return await verify.request(phone, ip)
+        except (AccountError, SmsError) as e:
+            raise HTTPException(422, str(e)) from None
 
     @app.post("/signup", include_in_schema=False)
     async def signup_submit(request: Request) -> Response:
@@ -403,21 +431,42 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             return RedirectResponse("/", status_code=303)
         ip, form = _ip(request), parse_form(await request.body())
         if auth.locked(ip):
-            return HTMLResponse(signup_page(LOCKED, form, oauth.providers()), status_code=429)
+            return HTMLResponse(signup_page(LOCKED, form, oauth.providers(), _verify_on()), status_code=429)
         try:
             if form.get("password", "") != form.get("password2", ""):
                 raise AccountError("비밀번호 확인이 서로 다릅니다")
             if not form.get("agree"):
                 raise AccountError("이용약관과 개인정보처리방침에 동의해 주세요")
+            on = _verify_on()
+            if on:                                           # 문자로 받은 인증번호가 맞아야 계정을 만든다
+                await asyncio.to_thread(verify.check, form.get("phone", ""), form.get("code", ""))
             user = await asyncio.to_thread(accounts.signup, form.get("username", ""), form.get("password", ""),
-                                           form.get("name", ""), form.get("phone", ""))
-        except AccountError as e:
-            return HTMLResponse(signup_page(str(e), form, oauth.providers()), status_code=422)
+                                           form.get("name", ""), form.get("phone", ""), on and pv.one_account_per_phone)
+            if on:
+                await asyncio.to_thread(verify.consume, form.get("phone", ""))
+        except (AccountError, SmsError) as e:
+            return HTMLResponse(signup_page(str(e), form, oauth.providers(), _verify_on()), status_code=422)
         log.info("signup: user %s", user["id"])
         return _set_cookie(_go(request), request, user)     # 승인 없이 바로 로그인된다
 
     # ---- 간편 로그인(구글·카카오). 앱 키가 서버에 등록된 제공자만 열린다
     state_cookie = auth.cfg.cookie_name + "_oauth"
+    pending_cookie = auth.cfg.cookie_name + "_social"       # 간편 로그인 첫 가입: 구글·카카오 확인은 끝났고 휴대폰 인증을 기다리는 동안만 쓴다
+
+    def _pending_issue(provider: str, sub: str, name: str) -> str:
+        body = base64.urlsafe_b64encode(json.dumps({"p": provider, "s": sub, "n": name, "exp": int(auth.clock()) + int(pv.pending_min * 60)},
+                                                   ensure_ascii=False).encode()).decode()
+        return f"{body}.{auth._sign('social:' + body)}"
+
+    def _pending_parse(token: str | None) -> dict | None:
+        body, _, sig = (token or "").partition(".")
+        if not body or not hmac.compare_digest(sig, auth._sign("social:" + body)):
+            return None
+        try:
+            d = json.loads(base64.urlsafe_b64decode(body.encode()))
+        except ValueError:
+            return None
+        return d if d.get("exp", 0) > auth.clock() and d.get("p") in PROVIDERS and d.get("s") else None
 
     def _redirect_uri(request: Request, provider: str) -> str:
         base = oauth.public_url or f"{request.headers.get('x-forwarded-proto', request.url.scheme)}://{request.headers.get('host', '')}"
@@ -456,11 +505,45 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         except OAuthError as e:
             log.warning("social login failed: %s", provider)
             return _social_fail(str(e), 502)
+        if _verify_on() and not await asyncio.to_thread(accounts.social_known, provider, sub_id):
+            # 처음 온 사람: 계정을 만들기 전에 휴대폰 문자 인증을 거친다
+            resp = _drop_cookie(_go(request, "/signup/phone"), request, state_cookie)
+            resp.set_cookie(pending_cookie, _pending_issue(provider, sub_id, name), max_age=int(pv.pending_min * 60), httponly=True,
+                            secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https", samesite="lax",
+                            domain=auth.cookie_domain(host_of(request.headers)))
+            return resp
         user, msg = await asyncio.to_thread(accounts.social_login, provider, sub_id, name)
         if user is None:
             return _social_fail(msg, 403)
         log.info("social login: %s user %s", provider, user["id"])
         return _drop_cookie(_set_cookie(_go(request), request, user), request, state_cookie)
+
+    @app.get("/signup/phone", include_in_schema=False)
+    async def social_phone_form(request: Request) -> Response:
+        d = _pending_parse(request.cookies.get(pending_cookie)) if auth.enabled and _verify_on() else None
+        if d is None:
+            return RedirectResponse("/login", status_code=303)
+        return HTMLResponse(phone_page(PROVIDERS[d["p"]]["label"]))
+
+    @app.post("/signup/phone", include_in_schema=False)
+    async def social_phone_submit(request: Request) -> Response:
+        d = _pending_parse(request.cookies.get(pending_cookie)) if auth.enabled and _verify_on() else None
+        if d is None:
+            return _social_fail("간편 로그인을 끝내지 못했습니다(시간이 지났습니다). 다시 시도해 주세요")
+        ip, form = _ip(request), parse_form(await request.body())
+        label = PROVIDERS[d["p"]]["label"]
+        if auth.locked(ip):
+            return HTMLResponse(phone_page(label, LOCKED, form), status_code=429)
+        try:
+            await asyncio.to_thread(verify.check, form.get("phone", ""), form.get("code", ""))
+        except (AccountError, SmsError) as e:
+            return HTMLResponse(phone_page(label, str(e), form), status_code=422)
+        user, msg = await asyncio.to_thread(accounts.social_login, d["p"], d["s"], d.get("n", ""), form.get("phone", ""), pv.one_account_per_phone)
+        if user is None:
+            return HTMLResponse(phone_page(label, msg, form), status_code=422)
+        await asyncio.to_thread(verify.consume, form.get("phone", ""))
+        log.info("social signup: %s user %s", d["p"], user["id"])
+        return _drop_cookie(_set_cookie(_go(request), request, user), request, pending_cookie)
 
     @app.get("/find", include_in_schema=False)
     async def find_form() -> Response:

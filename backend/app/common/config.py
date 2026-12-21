@@ -90,6 +90,24 @@ class StorageCfg(BaseModel):
     parquet_compression: str
 
 
+class PhoneVerifyCfg(BaseModel):
+    """가입 때 휴대폰 문자 인증(app.api.sms). 값은 configs/default.yaml 에 둔다."""
+    enabled: bool
+    one_account_per_phone: bool
+    code_len: int = Field(ge=4, le=8)
+    code_ttl_min: float = Field(gt=0)
+    resend_sec: int = Field(ge=1)
+    max_tries: int = Field(ge=1)
+    verified_ttl_min: float = Field(gt=0)
+    max_per_phone_per_day: int = Field(ge=1)
+    max_per_ip_per_hour: int = Field(ge=1)
+    max_per_hour: int = Field(ge=1)
+    pending_min: float = Field(gt=0)
+    timeout_sec: float = Field(gt=0)
+    api_url: str
+    text: str
+
+
 class AuthCfg(BaseModel):
     cookie_name: str
     session_days: int
@@ -108,6 +126,7 @@ class AuthCfg(BaseModel):
     oauth_timeout_sec: float = Field(gt=0)
     seen_write_min: int = Field(default=5, ge=1)      # 회원의 '마지막 접속' 시각을 이 간격으로만 고쳐 적는다(요청마다 쓰지 않게)
     login_log_limit: int = Field(default=200, ge=10)  # 관리자 화면에 보이는 로그인 기록 수
+    phone_verify: PhoneVerifyCfg
 
 
 class BillingCfg(BaseModel):

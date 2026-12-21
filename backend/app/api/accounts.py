@@ -154,9 +154,18 @@ class Accounts:
                        (self._username(username), "관리자", pw_hash, "admin", "active", now, now))
         return self.get(self.primary_admin_id())
 
-    def signup(self, username: str, password: str, name: str, phone: str) -> dict:
+    TAKEN = "이미 가입된 휴대폰 번호입니다. 로그인하거나 아이디 찾기를 이용해 주세요"
+
+    def phone_taken(self, phone: str) -> bool:
+        with self._lock:
+            return self.db.execute("SELECT 1 FROM users WHERE phone_mac = ? LIMIT 1", (self._mac(self._phone(phone)),)).fetchone() is not None
+
+    def signup(self, username: str, password: str, name: str, phone: str, unique_phone: bool = False) -> dict:
+        """unique_phone = 휴대폰 인증이 켜져 있을 때: 이미 가입된 번호면 받지 않는다."""
         username, name, phone = self._username(username), self._name(name), self._phone(phone)
         pw_hash = self._hash(self._password(password))
+        if unique_phone and self.phone_taken(phone):
+            raise AccountError(self.TAKEN)
         self._room()
         now = self._clock()
         try:
@@ -174,8 +183,14 @@ class Accounts:
         if n >= self.c.max_signups_per_hour:
             raise AccountError("지금 가입이 몰려 잠시 받지 않습니다. 조금 뒤에 다시 시도해 주세요")
 
-    def social_login(self, provider: str, sub: str, name: str = "") -> tuple[dict | None, str]:
-        """(회원, 안내). 구글·카카오가 확인해 준 고유 번호(sub)로 회원을 찾고, 처음이면 바로 가입시킨다."""
+    def social_known(self, provider: str, sub: str) -> bool:
+        """이 구글·카카오 계정으로 이미 가입한 회원이 있는가."""
+        with self._lock:
+            return self.db.execute("SELECT 1 FROM oauth_ids WHERE provider = ? AND sub = ?", (provider, str(sub or ""))).fetchone() is not None
+
+    def social_login(self, provider: str, sub: str, name: str = "", phone: str | None = None, unique_phone: bool = False) -> tuple[dict | None, str]:
+        """(회원, 안내). 구글·카카오가 확인해 준 고유 번호(sub)로 회원을 찾고, 처음이면 바로 가입시킨다.
+        phone = 처음 가입할 때 문자 인증을 마친 번호(휴대폰 인증이 켜져 있을 때만 넘어온다)."""
         sub = str(sub or "")
         if not sub:
             return None, "간편 로그인 정보를 받지 못했습니다"
@@ -188,19 +203,23 @@ class Accounts:
             self._logged(u["id"], provider)
             return self.get(u["id"]), ""
         try:
+            phone = self._phone(phone) if phone else None
+            if phone and unique_phone and self.phone_taken(phone):
+                raise AccountError(self.TAKEN)
             self._room()
         except AccountError as e:
             return None, str(e)
         now = self._clock()
         name = " ".join((name or "").split())[: self.c.name_max_len] or "회원"
+        mac, tail = (self._mac(phone), phone[-4:]) if phone else (None, None)
         with self._lock:                                   # 회원과 연결 기록을 한 번에 만든다(같은 사람이 동시에 두 번 들어와도 하나만)
             try:
                 for _ in range(5):
                     username = f"{provider[:5]}_{secrets.token_hex(4)}"
                     if not self.db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
                         break
-                cur = self.db.execute("INSERT INTO users (username, name, pw_hash, status, created_ms, decided_ms) VALUES (?,?,?,?,?,?)",
-                                      (username, name, "", "active", now, now))
+                cur = self.db.execute("INSERT INTO users (username, name, pw_hash, phone_mac, phone_tail, status, created_ms, decided_ms) "
+                                      "VALUES (?,?,?,?,?,?,?,?)", (username, name, "", mac, tail, "active", now, now))
                 self.db.execute("INSERT INTO oauth_ids (provider, sub, user_id, created_ms) VALUES (?,?,?,?)",
                                 (provider, sub, cur.lastrowid, now))
                 self.db.execute("UPDATE users SET last_login_ms = ?, last_seen_ms = ? WHERE id = ?", (now, now, cur.lastrowid))

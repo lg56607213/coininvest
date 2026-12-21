@@ -112,6 +112,23 @@ live:
       oauth_timeout_sec: 10     # 구글·카카오 서버 응답을 기다리는 시간
       seen_write_min: 5         # 회원의 '마지막 접속' 시각을 고쳐 적는 간격(분)
       login_log_limit: 200      # 관리자 화면에 보이는 로그인 기록 수
+      # 가입 때 휴대폰 문자 인증(2026-12-21 지시). 문자 발송 키는 서버 환경변수에만(COIN_RADAR_SMS_API_KEY/SECRET, 발신번호 COIN_RADAR_SMS_FROM).
+      # 키가 없으면 꺼져 있고 지금까지처럼 인증 없이 가입된다. 간편 로그인 첫 가입도 같은 인증을 거친다
+      phone_verify:
+        enabled: true
+        one_account_per_phone: true   # 인증이 켜져 있을 때: 이미 가입된 번호로는 새 계정을 만들 수 없다(무료 기간 되풀이 방지). 켜기 전 회원은 그대로
+        code_len: 6               # 인증번호 자릿수
+        code_ttl_min: 5           # 인증번호 유효 시간(분)
+        resend_sec: 60            # 같은 번호로 다시 받을 수 있는 간격(초)
+        max_tries: 5              # 인증번호 하나에 틀릴 수 있는 횟수
+        verified_ttl_min: 30      # 인증번호가 맞은 뒤 가입을 마칠 때까지 주는 시간(분)
+        max_per_phone_per_day: 5  # 같은 번호로 하루에 보내는 횟수
+        max_per_ip_per_hour: 10   # 같은 IP 에서 1시간에 보내는 횟수
+        max_per_hour: 100         # 전체 1시간 발송 상한(요금 보호)
+        pending_min: 30           # 간편 로그인 첫 가입: 구글·카카오 확인 뒤 휴대폰 인증을 마칠 때까지 주는 시간(분)
+        timeout_sec: 10           # 문자 업체 응답을 기다리는 시간
+        api_url: https://api.solapi.com/messages/v4/send-many/fast     # SOLAPI 문자 발송 주소
+        text: "[코인레이더] 인증번호 {code} ({min}분 안에 입력해 주세요)"
     # 이용권·AI 충전(2026-12-17 지시). 회원 계정이 켜진 서버에서만 동작한다. 금액은 부가세 포함 결제 금액(원)
     billing:
       enabled: true

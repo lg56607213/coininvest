@@ -391,6 +391,7 @@ class AdviceCfg(BaseModel):
     zone_min_bars: int
     zone_vol_mult: float
     zone_max: int
+    entry_reach_atr: float
     monitor_sec: float
     facts_sec: float
     auto_refresh: bool

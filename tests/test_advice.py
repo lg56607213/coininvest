@@ -333,7 +333,7 @@ def test_lead_snapshot_is_saved_with_advice_and_counted_by_outcome(cfg, tmp_path
     svc.request(pos["id"], "new", now=T0)
     svc.drain()
     p = book.get(pos["id"])
-    assert p["lead"] == lead and svc.view(p, {"price": 100.0})["levels"]["entry"] == {"price": 98.5, "from_now_pct": -1.5}
+    assert p["lead"] == lead and svc.view(p, {"price": 100.0})["levels"]["entry"] == {"price": 98.5, "from_now_pct": -1.5, "far": False}
     assert [a["rule"] for a in svc.tick({SYM: {"price": 106.5}}, T0 + 1000)] == ["advice_tp1"]
     rec = book.record()["lead"]
     assert rec == {"with": {"tp1": 1, "sl": 0}, "against": {"tp1": 0, "sl": 0}, "none": {"tp1": 0, "sl": 0}}
@@ -345,3 +345,23 @@ def test_lead_snapshot_is_saved_with_advice_and_counted_by_outcome(cfg, tmp_path
     with pytest.raises(ValueError):
         clean_plan(_plan(entry_suggest=None))
     assert level_view("long", 100.0, 100.0, _plan(entry_suggest={"price": 0, "reason": ""}))["entry"] is None      # 0 = 제안 없음
+
+
+def test_entry_price_must_be_within_reach_of_current_price(cfg, tmp_path):
+    """2026-12-22 지시: 닿지 않을 전저점·전고점 진입가를 내지 않는다 — 범위를 모델에 주고, 넘으면 화면에 표시한다."""
+    from app.live.advice import entry_reach_pct
+    c = cfg.live.advice
+    bars = _bars([100 + i * 0.5 for i in range(21)], [1000.0] * 21)
+    f = swing_facts(bars, "long", c)
+    reach = entry_reach_pct(f, c)
+    assert reach == pytest.approx(f["atr_pct"] * c.entry_reach_atr, abs=0.01) and entry_reach_pct({"atr_pct": None}, c) is None
+    book = AdviceBook(tmp_path / "e.sqlite")
+    pos = book.add(SYM, "long", 110.0, False, "", T0)
+    text = position_context(book.get(pos["id"]), 110.0, f, bars, bars[:3], c)
+    assert f"[진입가 범위] 지금 가격 110에서 ±{reach:g}%" in text and "진입가는 이 안에서만 냅니다" in text
+    near = level_view("long", 110.0, 110.0, _plan(entry_suggest={"price": 110.0 * (1 - reach / 200), "reason": ""}), reach)
+    far = level_view("long", 110.0, 110.0, _plan(entry_suggest={"price": 110.0 * (1 - reach / 50), "reason": ""}), reach)
+    assert near["entry"]["far"] is False and far["entry"]["far"] is True
+    assert level_view("long", 110.0, 110.0, _plan())["entry"]["far"] is False          # 범위를 모르면 표시하지 않는다
+    assert "거래 흐름으로 정합니다" in SYSTEM and "[진입가 범위] 밖의 가격은 진입가로 내지 않습니다" in SYSTEM
+    assert "지지 후보의 위쪽 가장자리 근처" not in SYSTEM

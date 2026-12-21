@@ -92,11 +92,21 @@ SYSTEM = """당신은 한 개인 투자자의 포지션 조언자입니다. 사�
   · 밀릴 때와 오를 때의 거래대금: 밀릴 때 거래가 더 크면 파는 쪽이 적극적이고, 오를 때 더 크면 사는 쪽이 적극적입니다.
   · 거래가 몰린 가격대: 큰 거래와 함께 내린 가격대는 다시 오면 저항이 두꺼운 자리(숏 진입 후보·롱의 익절 후보), 큰 거래와 함께 오른 가격대는 지지 후보(롱 진입 후보·숏의 익절 후보)입니다. \
 "그 뒤 다시 닿은 봉"이 많을수록 그 자리의 힘은 닳았다고 봅니다.
-- entry_suggest: 진입 전이면 미리 걸어 둘 진입 가격입니다. 롱은 지지 후보의 위쪽 가장자리 근처, 숏은 저항 후보의 아래쪽 가장자리 근처처럼 자료에 있는 자리에서 고르고, \
-선행 흐름이 이미 이 방향이고 지금 가격이 그 자리에서 멀지 않으면 지금 가격을 그대로 적습니다. reason 에는 왜 그 가격인지와 그 가격에 닿지 않고 가 버리면 어떻게 볼지를 적습니다. \
-보유 중이면 더 들어가거나 정리 뒤 다시 들어간다면 볼 가격을 적고, 그런 자리가 없으면 price 를 0으로 둡니다.
+- entry_suggest: 진입 전이면 지금 들어가거나 곧 닿을 진입 가격입니다. 정하는 방법은 아래 "진입 가격은 거래 흐름으로 정합니다"를 따릅니다. \
+보유 중이면 더 들어가거나 정리 뒤 다시 들어간다면 볼 가격을 같은 방법으로 적고, 그런 자리가 없으면 price 를 0으로 둡니다.
 - [선행 관측 사후 대조]가 있으면 이 사용자의 지난 조언에서 선행 흐름별로 실제 결과가 어땠는지입니다. 건수가 적으면 참고만 하고, 건수가 쌓였으면 win_prob_pct 를 잡을 때 반영하고 prob_basis 에 적습니다.
 - [선행 관측]이 '판단할 수 없습니다'이면 그 항목은 쓰지 않고 unknowns 에 적습니다.
+
+진입 가격은 거래 흐름으로 정합니다(사용자의 2026-12-22 요청):
+- 사용자의 불만은 조언이 최근 전저점·전고점 근처에 진입가를 걸어 두라고만 하고, 그 가격은 오지 않아 결국 아무것도 하지 못한다는 것입니다. \
+닿지 않을 가격을 내놓고 오지 않으면 그만인 조언은 쓰지 않습니다.
+- 진입 여부와 진입가의 첫 근거는 지금 진행 중인 움직임의 거래 흐름입니다: [선행 관측]의 짧은 봉 흐름, 밀릴 때와 오를 때의 거래대금, [되밀림]의 거래대금 비율, 최근 5분봉 표의 봉별 거래대금. \
+가격이 밀리는 동안 거래가 줄면 파는 힘이 약한 눌림이고(롱에 유리), 거래가 늘며 밀리면 파는 쪽이 밀어내는 중입니다(숏에 유리, 롱은 보류). 오를 때도 같은 방법으로 뒤집어 읽습니다.
+- 거래 흐름이 이 방향을 받치면 entry_suggest 는 지금 가격이거나, [진입가 범위] 안의 가까운 눌림(숏은 반등) 가격입니다. [진입가 범위] 밖의 가격은 진입가로 내지 않습니다.
+- 전저점·전고점과 멀리 있는 '거래가 몰린 가격대'는 진입가가 아니라 손절가·익절가의 근거로 씁니다. 그 자리가 [진입가 범위] 안에 있을 때만 진입가로 써도 됩니다.
+- 거래 흐름이 이 방향을 받치지 않으면 먼 가격을 걸어 두라고 하지 않습니다. action 을 "진입 보류"로 하고 entry_suggest.price 를 0으로 둡니다. \
+action_reason 에 지금 왜 아닌지를 거래대금 숫자로 적고, 자료가 반대 방향을 가리키면 그렇게 말합니다.
+- entry_suggest.reason 에는 그 가격을 받치는 거래 흐름을 숫자로 적고, 그 가격에 닿지 않고 가 버릴 때 어느 가격까지는 따라 들어가도 되는지(그 너머는 손익비가 깨져 접는 가격)를 숫자로 적습니다.
 
 분석하는 방법:
 - 단기 매매이므로 5분봉·15분봉의 구조(고점·저점의 높낮이, 직전 전환점)를 먼저 보고, 1시간봉·4시간봉으로 큰 흐름과 가까운 저항·지지를 확인합니다.
@@ -198,15 +208,24 @@ def swing_text(f: dict, side: str) -> str:
             f"진행 구간의 {f['vol_ratio']:.2f}배 — {kind}")
 
 
-def level_view(side: str, entry: float, price: float | None, plan: dict | None) -> dict:
-    """조언의 손절가·익절가를 진입가·지금 가격에 견준 값(코드가 계산한다 — 모델이 낸 숫자를 그대로 믿지 않는다)."""
+def entry_reach_pct(facts: dict | None, c: AdviceCfg) -> float | None:
+    """진입가로 낼 수 있는 거리(지금 가격 대비 %): 5분 ATR × entry_reach_atr. ATR을 모르면 None."""
+    a = (facts or {}).get("atr_pct")
+    return round(a * c.entry_reach_atr, 2) if a else None
+
+
+def level_view(side: str, entry: float, price: float | None, plan: dict | None, reach_pct: float | None = None) -> dict:
+    """조언의 손절가·익절가를 진입가·지금 가격에 견준 값(코드가 계산한다 — 모델이 낸 숫자를 그대로 믿지 않는다).
+
+    reach_pct 를 주면 진입가가 지금 가격에서 그보다 먼지(far)도 표시한다."""
     out: dict = {"sl": None, "tp1": None, "tp2": None, "rr": None, "entry": None}
     if not plan:
         return out
     sign = 1 if side == "long" else -1
     e = (plan.get("entry_suggest") or {}).get("price")       # 미리 걸어 둘 진입가(예전 조언에는 없다). 0 = 제안 없음
     if isinstance(e, (int, float)) and math.isfinite(e) and e > 0:
-        out["entry"] = {"price": e, "from_now_pct": None if price is None else round((e / price - 1) * 100, 2)}
+        d = None if price is None else round((e / price - 1) * 100, 2)
+        out["entry"] = {"price": e, "from_now_pct": d, "far": d is not None and reach_pct is not None and abs(d) > reach_pct}
     for key, name, want in (("stop_loss", "sl", -1), ("take_profit_1", "tp1", 1), ("take_profit_2", "tp2", 1)):
         p = (plan.get(key) or {}).get("price")
         if not isinstance(p, (int, float)) or not math.isfinite(p) or p <= 0:
@@ -232,6 +251,10 @@ def position_context(pos: dict, price: float | None, facts: dict, bars5: list, b
     if pos.get("note"):
         out.append(f"사용자 메모: {pos['note']}")
     out.append(f"평균 변동폭(ATR {c.atr_len}): 5분봉 {_g(facts.get('atr_pct'))}% · 1시간봉 {_g(atr_pct(bars60, c.atr_len))}%")
+    reach = entry_reach_pct(facts, c)
+    if price and reach:
+        out.append(f"[진입가 범위] 지금 가격 {_g(price)}에서 ±{reach:g}%(5분 평균 변동폭의 {c.entry_reach_atr:g}배) = "
+                   f"{_g(price * (1 - reach / 100))} ~ {_g(price * (1 + reach / 100))}. 진입가는 이 안에서만 냅니다")
     out.append(f"[되밀림] {swing_text(facts, side)}")
     if lead:
         out.append("[선행 관측 — 감시 엔진이 확정봉에서 센 값]")
@@ -504,8 +527,11 @@ class AdviceService:
             prev = pos.get("plan")
             if pos.get("run_id") and pos.get("outcome") is None:
                 self.book.set_outcome(pos["run_id"], "replaced", now, price)      # 결과가 나기 전에 새 조언으로 바뀜
-            lv = level_view(pos["side"], pos["entry_price"], price, plan)
+            lv = level_view(pos["side"], pos["entry_price"], price, plan, entry_reach_pct(self.facts.get(pid), self.c))
             bad = [n for k, n in (("sl", "손절가"), ("tp1", "1차 익절가")) if lv[k] is None or lv[k]["passed"]]
+            if lv["entry"] and lv["entry"]["far"]:          # 지시를 어기고 먼 가격을 낸 경우 숨기지 않고 알린다
+                note = (f"{note} 제안한 진입가가 지금 가격에서 {lv['entry']['from_now_pct']:+.2f}%로 "
+                        f"5분 평균 변동폭의 {self.c.entry_reach_atr:g}배보다 멀어 닿지 않을 수 있습니다.").strip()
             if price is None:
                 note = f"{note} 조언 시점의 가격을 몰라 사후 대조에서 뺍니다.".strip()
             elif bad:                                       # 이미 지나간 선을 '도달'로 세면 사후 대조가 틀린다
@@ -594,7 +620,7 @@ class AdviceService:
         f = self.facts.get(pos["id"])
         return pos | {"price": price, "stale": bool(row and row.get("stale")),
                       "pnl_pct": pnl_pct(pos["side"], pos["entry_price"], price),
-                      "levels": level_view(pos["side"], pos["entry_price"], price, pos.get("plan")),
+                      "levels": level_view(pos["side"], pos["entry_price"], price, pos.get("plan"), entry_reach_pct(f, self.c)),
                       "swing": (f | {"text": swing_text(f, pos["side"])}) if f else None,
                       "pending": pos["id"] in self.pending()}
 

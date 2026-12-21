@@ -72,7 +72,7 @@ function planHtml(p) {
         <div class="atitle">${esc(d.headline)}</div><div>${esc(d.action_reason)}</div></div></div>
     ${p.held ? "" : '<p class="dim" style="margin:8px 0 0">아직 진입 전입니다. 아래 손절가·익절가는 <b>들어간다면</b> 쓸 계획입니다.</p>'}
     ${lv.entry ? `<div class="aswing"><span class="dim">${p.held ? "더 들어가거나 다시 들어간다면 볼 가격" : "미리 걸어 둘 진입가"}(AI 추정)</span>
-      <b class="mono">${fmtPrice(lv.entry.price)}</b>${lv.entry.from_now_pct != null ? ` <span class="mono dim">지금에서 ${sign(lv.entry.from_now_pct)}%</span>` : ""}
+      <b class="mono">${fmtPrice(lv.entry.price)}</b>${lv.entry.from_now_pct != null ? ` <span class="mono dim">지금에서 ${sign(lv.entry.from_now_pct)}%</span>` : ""}${lv.entry.far ? ' <span class="r2">지금 가격에서 멀어 닿지 않을 수 있습니다</span>' : ""}
       <div>${esc(d.entry_suggest?.reason || "")}</div></div>` : ""}
     <div class="alevels">${level(p.held ? "손절가" : "진입한다면 손절가", lv.sl, d.stop_loss?.reason, "sl")}${level(p.held ? "1차 익절가" : "진입한다면 1차 익절가", lv.tp1, d.take_profit_1?.reason, "tp")}${
       level("2차 익절가", lv.tp2, d.take_profit_2?.reason, "tp")}

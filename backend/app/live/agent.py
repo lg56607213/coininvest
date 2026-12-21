@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from pathlib import Path
 import threading
 import logging
 import math
@@ -159,6 +160,7 @@ class Agent:
         log.info("universe %d symbols", len(self.symbols))
         await asyncio.to_thread(self.measure_clock)
         await self.refresh_baselines()
+        await asyncio.to_thread(self.state.trades.load, self._flow_path(), now_ms())
         self._start_streams()
         self._tasks += [asyncio.create_task(self._pusher(), name="pusher"),
                         asyncio.create_task(self._scheduler(), name="scheduler"),
@@ -166,7 +168,8 @@ class Agent:
                         asyncio.create_task(self._warm_3m(), name="warm_3m"),
                         asyncio.create_task(self._warm_oi(), name="warm_oi"),
                         asyncio.create_task(self._watch_slow(), name="watch_slow"),
-                        asyncio.create_task(self._cond_auto(), name="cond_auto")]
+                        asyncio.create_task(self._cond_auto(), name="cond_auto"),
+                        asyncio.create_task(self._flow_saver(), name="flow_saver")]
 
     async def stop(self) -> None:
         for c in self.conns:
@@ -174,6 +177,12 @@ class Agent:
         for t in self._tasks + self._conn_tasks:
             t.cancel()
         await asyncio.gather(*self._tasks, *self._conn_tasks, return_exceptions=True)
+        try:                                                # 내려가기 전에 체결 통을 한 번 더 저장한다
+            if self.state.trades.last_ms:
+                snap = self.state.trades.snapshot(now_ms())
+                self.state.trades.write(self._flow_path(), snap)
+        except Exception:
+            log.exception("trade flow final save failed")
         if self._http:
             self._http.close()
         self.events.close()
@@ -205,6 +214,24 @@ class Agent:
 
     def _on_connect(self, conn_no: int, topics: list[str]) -> None:
         self.state.reset_snapshots(topics)
+        syms = [t.split(".", 1)[1] for t in topics if t.startswith("publicTrade.")]
+        if syms:                                            # 끊긴 동안의 체결은 받지 못했다 → 빈 구간으로 적는다
+            last = self.conns[conn_no].stats.last_msg_ms if conn_no < len(self.conns) else 0
+            self.state.trades.reconnect(syms, last, now_ms())
+
+    def _flow_path(self) -> Path:
+        return Path(self.cfg.resolve(self.live.events_db)).parent / "tradeflow.sqlite"
+
+    async def _flow_saver(self) -> None:
+        """시장가 체결 통을 1분마다 저장한다(재시작해도 이어지게). 실패해도 수집은 계속한다."""
+        while True:
+            await asyncio.sleep(60)
+            try:
+                snap = self.state.trades.snapshot(now_ms())
+                await asyncio.to_thread(self.state.trades.write, self._flow_path(), snap)
+                self.state.trades.saved(snap)
+            except Exception:
+                log.exception("trade flow save failed")
 
     # ---- 평가·전송 ---------------------------------------------------------
     async def _pusher(self) -> None:

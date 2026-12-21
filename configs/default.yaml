@@ -75,7 +75,7 @@ storage:
 # 실시간 감시 에이전트 (Phase 2). 모든 신호 기준값은 여기서 조정한다.
 live:
   ws_url: "wss://stream.bybit.com/v5/public/linear"
-  topics: ["tickers", "kline.3", "kline.5", "kline.60", "allLiquidation"]      # kline.3 = 연속 상승·하락(3분봉) 판정용(2026-12-16)
+  topics: ["tickers", "kline.3", "kline.5", "kline.60", "allLiquidation", "publicTrade"]      # kline.3 = 연속 상승·하락(3분봉) 판정용(2026-12-16)
   # 공식 한도: 연결당 args 문자열 21,000자. 여유를 두고 나눈다
   max_args_chars_per_conn: 18000
   subscribe_batch: 200          # 구독 요청 1회당 토픽 수. 실패하면 반으로 나눠 재시도
@@ -315,6 +315,33 @@ live:
     reject_tol_atr: 1.0         # 닿은 가격들이 5분 ATR의 이 배수 안에 모이면 같은 가격대
     reject_min_touches: 2       # 이 횟수 이상 닿아 되밀려야 가격대로 인정
     reject_max: 2               # 위·아래 각각 지금 가격에서 가까운 순으로 이 개수까지
+    # --- 추가 관측(app.live.edge, 2026-12-22 지시: "전고점·전저점 말고 … 매수 물량을 떠넘기는 건지, 매도세가 감소해 지지가 만들어지는지")
+    flow_keep_min: 360          # 시장가 체결(publicTrade)을 1분 통으로 간직하는 시간(분). 재시작해도 이어지게 data/state/tradeflow.sqlite 에 저장
+    taker_win_bars: 6           # 체결 방향을 보는 최근 5분봉 수(30분). 직전 같은 개수와 견준다
+    taker_min_bars: 5           # 그 가운데 체결을 빠짐없이 모은 봉이 이 수 이상이어야 판단
+    taker_net_pct: 10           # 순매수 비율 (매수−매도)÷합 이 ±이 % 이상이면 한쪽이 몰렸다고 본다
+    taker_move_atr: 1.0         # 그 구간 가격 변화가 5분 ATR의 이 배수 이상이어야 '올랐다/내렸다'
+    taker_dry_ratio: 1.5        # 봉당 시장가 매도(매수)가 직전 구간의 1/이 값 이하면 '줄었다'
+    taker_hold_atr: 0.5         # 저가(고가)가 직전 구간보다 5분 ATR의 이 배수 넘게 밀리지 않으면 '지켰다'
+    taker_heavy_mult: 2.0       # 받아 넘긴·받아낸 봉: 체결 금액이 봉 중앙값의 이 배수 이상
+    taker_heavy_share: 60       # 그 봉의 시장가 매수 비중이 이 % 이상인데 못 오르면 받아 넘긴 봉(매도는 100−이 값 이하인데 안 내리면 받아낸 봉)
+    taker_scan_bars: 36         # 그런 봉을 찾는 최근 5분봉 수(3시간)
+    taker_spot_max: 2
+    oi_win_bars: 6              # 미결제약정 변화를 보는 구간(5분 간격 표본 수, 30분)
+    oi_chg_pct: 1.0             # 미결제약정이 ±이 % 이상 변해야 늘었다/줄었다
+    btc_symbol: "BTCUSDT"
+    btc_win_bars: [12, 36]      # 비트코인과 등락을 견주는 구간(5분봉 수: 1시간·3시간)
+    btc_corr_bars: 72           # 5분 등락 상관을 재는 봉 수(6시간)
+    btc_corr_min: 30
+    profile_bins: 40            # 매물대: 최근 zone_bars_5m 봉의 저가~고가를 이 칸 수로 나눈다
+    profile_area_pct: 70
+    emp_bars: 1500              # 실측에 쓰는 이 종목의 과거 5분봉 수(약 5.2일). 조언 때 Bybit 공개 REST 로 받는다
+    emp_min_bars: 300
+    emp_reach_bars: 12          # '닿은 비율'을 재는 시간(5분봉 수, 60분)
+    emp_reach_mults: [0.5, 1.0, 2.0, 3.0]      # 지금 5분 ATR의 이 배수만큼 떨어진 가격들
+    emp_after_bars: 6           # 같은 흐름 뒤 결과를 재는 시간(30분)
+    emp_retest_bars: 800        # 되밀린 가격대 재접촉을 세는 최근 봉 수(계산량 때문에 emp_bars 보다 작게)
+    emp_touch_bars: 48          # 익절 폭·손절 폭 중 먼저 닿는 쪽을 재는 시간(4시간)
     monitor_sec: 5              # 손절가·익절가 도달을 보는 간격
     facts_sec: 60               # 5분봉으로 되밀림을 다시 재는 간격
     auto_refresh: false         # 2026-12-13 지시(사용료 절약): 끔. 알림은 그대로 가고 조언만 자동으로 다시 받지 않는다. true = 꺾임 조짐·손절가/익절가 도달 때 조언을 자동으로 다시 받는다(받을 때마다 사용료)

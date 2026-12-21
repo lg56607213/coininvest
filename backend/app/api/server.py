@@ -61,6 +61,7 @@ from app.api.auth import ENV_ADMIN, ENV_TOOL, Auth, AuthMiddleware, client_ip, f
 from app.common import actor
 from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
+from app.live.edge import baseline as edge_baseline, extra_facts
 from app.live.leading import lead_facts
 from app.live.paper import PaperBook, PaperError
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
@@ -1149,6 +1150,48 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             log.warning("lead bars %s: %r", sym, e)
             return None, type(e).__name__
 
+    _hist_cache: dict[str, tuple[int, list]] = {}
+
+    def _hist_bars(sym: str) -> list:
+        """실측용 과거 5분봉(조언 때 한 번 받아 5분 동안 다시 쓴다). 받지 못하면 빈 목록."""
+        now = user_conditions.now_ms()
+        hit = _hist_cache.get(sym)
+        if hit and now - hit[0] < 300_000:
+            return hit[1]
+        if agent.provider is None:
+            return []
+        last = (now - agent.clock_offset_ms) // 300_000 * 300_000 - 300_000
+        df = agent.provider.kline_interval(sym, last - (acfg.emp_bars - 1) * 300_000, last, "5", 300_000)
+        bars = [list(r) for r in df.sort("open_time").select(KLINE_COLS).rows() if r[0] <= last]
+        _hist_cache[sym] = (now, bars)
+        for k in sorted(_hist_cache, key=lambda k: _hist_cache[k][0])[:-30]:
+            del _hist_cache[k]
+        return bars
+
+    def _extra(sym: str, b5: list, price: float | None, full: bool) -> list[str]:
+        """추가 관측(app.live.edge) 글줄. full=False 는 서버가 이미 가진 것만(종목 훑기용). 한 부분이 안 돼도 나머지는 준다."""
+        try:
+            tf = agent.state.trades.bars(sym, [b[0] for b in b5])
+            btc = oi = hist = None
+            if sym != acfg.btc_symbol:
+                try:
+                    btc = klines.get(acfg.btc_symbol, "5", acfg.zone_bars_5m)["bars"]
+                except Exception as e:
+                    log.warning("extra btc: %r", e)
+            if full and agent.provider is not None:
+                try:
+                    oi = agent.provider.open_interest_recent(sym, "5min", acfg.oi_win_bars + 2)
+                except Exception as e:
+                    log.warning("extra oi %s: %r", sym, e)
+                try:
+                    hist = _hist_bars(sym)
+                except Exception as e:
+                    log.warning("extra hist %s: %r", sym, e)
+            return extra_facts(sym, b5, price, tf, btc, (agent.rows.get(acfg.btc_symbol) or {}).get("price"), oi, hist, acfg, full)["lines"]
+        except Exception as e:                              # 숨기지 않고 이유를 적는다
+            log.exception("extra facts %s", sym)
+            return [f"추가 관측을 계산하지 못했습니다({type(e).__name__})"]
+
     def _advice_context(pos: dict) -> tuple[str, float | None, dict]:
         sym = pos["symbol"]
         b5 = klines.get(sym, "5", max(acfg.bars_5m, acfg.swing_bars_5m, acfg.zone_bars_5m))["bars"]
@@ -1158,7 +1201,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         advice.facts[pos["id"]] = facts
         b3, why = _lead_bars(sym)
         lead = lead_facts(b3, b5, price, pos["side"], acfg, why)
-        text = position_context(pos, price, facts, b5, b60, acfg, lead, advice_book.record()["lead"])
+        lead["extra"] = _extra(sym, b5, price, True)
+        text = position_context(pos, price, facts, b5, b60, acfg, lead, advice_book.record()["lead"], lead["extra"])
         return _advisor_context(sym) + "\n" + text, price, lead
 
     def _threadsafe(fn, *args) -> None:
@@ -1180,6 +1224,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                    "body": f"{text}\n(AI 추정 참고 의견 · 주문은 하지 않습니다)", "url": "/#/advice", "tag": f"advice:{msg['id']}"}, kind="advice")
 
     advice = AdviceService(acfg, advisor, advice_book, _advice_context, advice_done)
+    advice.baseline_fn = lambda pos, plan, price: edge_baseline(_hist_bars(pos["symbol"]), pos["side"], price, plan, acfg)
     app.state.advice = advice
     app.state.agent = agent
 
@@ -1205,10 +1250,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                     b60 = klines.get(sym, "60", acfg.bars_1h)["bars"]
                     b3, why = _lead_bars(sym)
                     base = _advisor_context(sym)
+                    extra = _extra(sym, b5, r["price"], False)
                     for side in ("long", "short"):
                         pos = {"id": 0, "symbol": sym, "side": side, "entry_price": r["price"], "held": False, "created_ms": now}
                         text = position_context(pos, r["price"], swing_facts(b5[-acfg.swing_bars_5m:], side, acfg), b5, b60, acfg,
-                                                lead_facts(b3, b5, r["price"], side, acfg, why), rec)
+                                                lead_facts(b3, b5, r["price"], side, acfg, why), rec, extra)
                         head, _, bars = text.partition("\n\n[최근 확정 5분봉")       # 봉 표는 두 방향이 같다 → 한 번만 싣는다
                         item[side] = head.strip()
                     item["common"] = f"{base}\n\n[최근 확정 5분봉{bars}"

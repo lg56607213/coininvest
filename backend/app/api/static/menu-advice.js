@@ -81,10 +81,12 @@ function planHtml(p) {
       level("2차 익절가", lv.tp2, d.take_profit_2?.reason, "tp")}
       <div class="alv"><span class="dim">AI 추정 확률</span><b>${d.win_prob_pct}%</b>
         <span>손절가보다 1차 익절가에 먼저 닿을 가능성${lv.rr != null ? ` · 지금 기준 손익비 ${lv.rr}` : ""}</span>
-        <p>${esc(d.prob_basis)}</p><p class="dim">AI의 추정이며 과거 실측으로 검증된 값이 아닙니다.</p></div></div>
+        <p>${esc(d.prob_basis)}</p>${p.lead?.baseline ? `<p><span class="dim">실측 기준선</span> ${esc(p.lead.baseline.text)}</p>` : ""}<p class="dim">AI의 추정이며 과거 실측으로 검증된 값이 아닙니다.</p></div></div>
     ${p.swing ? `<div class="aswing ${p.swing.state === "turn" ? "warn" : ""}"><span class="dim">되밀림 관측(5분봉, 실측)</span> ${esc(p.swing.text)}</div>` : ""}
     ${p.lead ? `<div class="aswing ${p.lead.align === "against" ? "warn" : ""}"><span class="dim">선행 관측(조언 때 · 3분봉·5분봉, 실측)</span>
       <ul class="alead">${p.lead.lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
+    ${p.lead?.extra ? `<div class="aswing"><span class="dim">추가 관측(조언 때 · 실제 체결·미결제약정·비트코인·매물대·과거 실측)</span>
+      <ul class="alead">${p.lead.extra.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
     <h5>${p.held ? "먼저 정리를 생각할 신호" : "진입을 미루거나 접을 신호"}</h5>
     <div class="aexit">${(d.early_exit || []).map((e) => `<div>${mark[e.now] || esc(e.now)}<b>${esc(e.signal)}</b><span>${esc(e.detail)}</span></div>`).join("")
       || '<div class="dim">없음</div>'}</div>

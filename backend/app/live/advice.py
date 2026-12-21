@@ -121,6 +121,22 @@ action_reason 에 지금 왜 아닌지를 거래대금 숫자로 적고, 자료�
 그런 자리가 없으면 price 를 0으로 둡니다. 물은 방향이 이미 그 가격대와 같은 방향이면(숏을 물었고 위에 되밀린 가격대가 있음) entry_suggest 에 적고 reverse_suggest 는 0으로 둡니다.
 - entry_suggest.reason 에는 그 가격을 받치는 거래 흐름을 숫자로 적고, 그 가격에 닿지 않고 가 버릴 때 어느 가격까지는 따라 들어가도 되는지(그 너머는 손익비가 깨져 접는 가격)를 숫자로 적습니다.
 
+추가 관측을 읽는 법(사용자의 2026-12-22 요청 — 막연한 전고점·전저점 대신 이 자료로 방향·진입가·가능성을 정합니다):
+- [추가 관측]의 "체결 방향"은 실제 시장가 주문을 센 값입니다. 봉 색으로 어림한 "밀릴 때와 오를 때의 거래대금"보다 이것을 먼저 믿습니다.
+  · 매수 물량을 받아 넘기는 모습(시장가 매수가 몰리는데 오르지 못함): 위에서 누군가 물량을 넘기고 있습니다. 롱은 말리고, "받아 넘긴 자리"의 고가 근처를 숏 진입가 후보로 봅니다.
+  · 매도를 받아내는 모습, 매도세가 줄며 저가를 지키는 모습: 지지가 만들어지는 중입니다. 숏은 말리고, 지킨 저가 바로 위나 "받아낸 자리"의 저가 근처를 롱 진입가 후보로, 그 저가 아래를 손절가로 봅니다.
+  · 매수세가 약한 상승, 매수세가 줄며 고가를 넘지 못하는 모습: 롱을 말립니다. 매도세가 약한 하락은 숏을 말립니다.
+  · "판단할 수 없습니다"이면 쓰지 않고 unknowns 에 적습니다.
+- "미결제약정": 정리로 생긴 움직임(숏 정리로 오름, 롱 정리로 내림)은 따라가지 않습니다. 새 포지션이 들어오는 움직임만 그 방향의 근거로 씁니다.
+- "비트코인과의 비교": 상관이 높은 종목(대략 +0.5 이상)은 비트코인이 되밀린 가격대 바로 아래에 있으면 롱의 가능성을 낮추고, 되튄 가격대 바로 위에 있으면 숏의 가능성을 낮춥니다. \
+비트코인보다 강한 종목은 롱 쪽에, 약한 종목은 숏 쪽에 무게를 더합니다.
+- "거래가 가장 많이 된 가격"과 "거래량 가중 평균가": 전고점·전저점보다 이 가격들을 손절가·익절가·진입가의 근거로 먼저 씁니다. 가격이 그 위에 있으면 아래에서 받치는 자리, 아래에 있으면 위에서 누르는 자리로 봅니다.
+- "실측"은 이 종목의 과거 5분봉에서 센 값입니다.
+  · "닿은 비율"로 진입가를 고릅니다. 닿은 비율이 낮은 거리(대략 30% 미만)의 가격은, 되밀린·되튄 가격대나 받아 넘긴·받아낸 자리가 아니면 진입가로 내지 않습니다. entry_suggest.reason 에 그 거리의 닿은 비율을 적습니다.
+  · "지금과 같은 흐름 뒤"와 "다시 닿았을 때"의 횟수가 10번 이상이면 win_prob_pct 를 잡을 때 반영하고 prob_basis 에 그 숫자를 적습니다. 횟수가 적으면 참고만 했다고 적습니다.
+  · 실측은 조건 없이 세었거나 한 가지 조건만 본 값입니다. 지금 상황 전체를 반영한 확률이 아니므로 그대로 옮겨 적지 않습니다.
+- [관측 자료]의 펀딩비와 청산: 펀딩비가 한쪽으로 크게 치우쳤거나 한쪽 청산이 방금 크게 터졌으면 그쪽으로 쏠린 것입니다. 쏠린 방향을 뒤늦게 따라가는 진입은 말리고, 반대 방향의 근거로 더합니다.
+
 분석하는 방법:
 - 단기 매매이므로 5분봉·15분봉의 구조(고점·저점의 높낮이, 직전 전환점)를 먼저 보고, 1시간봉·4시간봉으로 큰 흐름과 가까운 저항·지지를 확인합니다.
 - 가격만 보지 말고 거래대금, 미결제약정, 펀딩비, 청산을 함께 읽습니다. 예: 가격이 오르는데 미결제약정이 줄면 새 매수가 아니라 숏 정리로 오른 것일 수 있습니다.
@@ -262,7 +278,7 @@ def level_view(side: str, entry: float, price: float | None, plan: dict | None, 
 
 
 def position_context(pos: dict, price: float | None, facts: dict, bars5: list, bars60: list, c: AdviceCfg,
-                     lead: dict | None = None, lead_record: dict | None = None) -> str:
+                     lead: dict | None = None, lead_record: dict | None = None, extra: list[str] | None = None) -> str:
     """모델에 넘기는 [포지션] 글, [선행 관측], 최근 봉 표."""
     side = pos["side"]
     out = [f"\n[포지션] {SIDES[side]} · 진입가 {_g(pos['entry_price'])} · {'보유 중' if pos['held'] else '아직 진입 전(검토 중)'}"
@@ -283,6 +299,9 @@ def position_context(pos: dict, price: float | None, facts: dict, bars5: list, b
         past = record_text(lead_record)
         if past:
             out.append(f"[선행 관측 사후 대조 — 이 사용자의 지난 조언 실측] {past}")
+    if extra:
+        out.append("[추가 관측 — 실제 체결·미결제약정·비트코인·매물대·실측]")
+        out += [f"- {x}" for x in extra]
     prev = pos.get("plan")
     if prev:
         out.append("[직전 조언 {}] 점수 {} · {} · 손절가 {} · 1차 익절가 {} · 2차 익절가 {}".format(
@@ -476,6 +495,7 @@ class AdviceService:
         self._plock = threading.Lock()
         self._thread: threading.Thread | None = None
         self.facts: dict[int, dict] = {}                    # 포지션 id → 최근 되밀림 사실
+        self.baseline_fn = None                             # (pos, plan, price) → 실측 기준선(서버가 끼운다. 없으면 건너뛴다)
         self._turn: dict[int, str | None] = {}              # 포지션 id → 직전 되밀림 상태(새로 '꺾임'이 될 때만 알린다)
 
     def status(self, now: int | None = None) -> dict:
@@ -562,6 +582,11 @@ class AdviceService:
                 self.book.update(pid, held=False)
                 note = (f"{note} 메모가 아직 들어가기 전의 질문으로 보여 '진입 전(검토)'으로 바꾸고 그 기준으로 답했습니다. "
                         "이미 보유 중이면 [보유 중으로]를 누르고 다시 분석을 받으세요.").strip()
+            if lead is not None and self.baseline_fn:           # 조언이 낸 가격을 과거 봉에 대 본 기준선(실측). 실패해도 조언은 남긴다
+                try:
+                    lead["baseline"] = self.baseline_fn(pos, plan, price)
+                except Exception:
+                    log.exception("advice baseline failed")
             rid = self.book.add_run(pid, now, kind, price, plan, None, note, usage["model"], (usage["input"], usage["output"]), lead)
             if price is None or bad:
                 self.book.set_outcome(rid, "ungraded", now, price)

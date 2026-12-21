@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.common.config import LiveCfg
+from app.live.tradeflow import TradeFlow
 
 M3 = 180_000
 M5 = 300_000
@@ -130,6 +131,7 @@ class MarketState:
         self.cfg = cfg
         self.symbols: dict[str, SymbolState] = {}
         self.pending_5m: dict[tuple[str, int], Bar] = {}   # 저장 대기 5분 확정봉
+        self.trades = TradeFlow(cfg.advice.flow_keep_min)   # 시장가 체결(매수·매도 금액)
         self.dropped_deltas = 0
         self.unknown_msgs = 0
 
@@ -156,6 +158,9 @@ class MarketState:
             return self._kline(sym, interval, msg, recv_ms)
         if kind == "allLiquidation":
             return self._liq(rest, msg, recv_ms)
+        if kind == "publicTrade":                          # 체결은 모으기만 한다(종목 행을 다시 계산하게 하지 않는다 → None)
+            self.trades.add(rest, msg.get("data") or [], recv_ms)
+            return None
         self.unknown_msgs += 1
         return None
 

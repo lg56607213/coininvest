@@ -398,6 +398,32 @@ class AdviceCfg(BaseModel):
     reject_tol_atr: float
     reject_min_touches: int
     reject_max: int
+    flow_keep_min: int
+    taker_win_bars: int
+    taker_min_bars: int
+    taker_net_pct: float
+    taker_move_atr: float
+    taker_dry_ratio: float
+    taker_hold_atr: float
+    taker_heavy_mult: float
+    taker_heavy_share: float
+    taker_scan_bars: int
+    taker_spot_max: int
+    oi_win_bars: int
+    oi_chg_pct: float
+    btc_symbol: str
+    btc_win_bars: list[int]
+    btc_corr_bars: int
+    btc_corr_min: int
+    profile_bins: int
+    profile_area_pct: float
+    emp_bars: int
+    emp_min_bars: int
+    emp_reach_bars: int
+    emp_reach_mults: list[float]
+    emp_after_bars: int
+    emp_retest_bars: int
+    emp_touch_bars: int
     monitor_sec: float
     facts_sec: float
     auto_refresh: bool

@@ -106,6 +106,69 @@ def zones(bars: list, price: float | None, c: AdviceCfg) -> list[dict]:
     return out
 
 
+def _atr_pct(bars: list, n: int) -> float | None:
+    """평균 변동폭(ATR) ÷ 마지막 종가(%). advice.atr_pct 와 같은 식(순환 import 를 피하려 여기 둔다)."""
+    if len(bars) < n + 1:
+        return None
+    trs = [max(bars[i][2] - bars[i][3], abs(bars[i][2] - bars[i - 1][4]), abs(bars[i][3] - bars[i - 1][4])) for i in range(len(bars) - n, len(bars))]
+    last = bars[-1][4]
+    return sum(trs) / n / last * 100 if last > 0 else None
+
+
+def rejects(bars: list, price: float | None, c: AdviceCfg) -> list[dict]:
+    """되밀린 가격대(2026-12-22 지시: "어느 가격만 되면 되밀림이 크다면 그 가격으로 숏을 제안").
+
+    top: 주변 reject_pivot_bars 봉 가운데 가장 높은 고가이고, 그 뒤 reject_fwd_bars 봉 안에 5분 ATR의 reject_min_atr 배 이상 내려간 봉(되밀림).
+    그런 고가들이 ATR의 reject_tol_atr 배 안에 reject_min_touches 번 이상 모이면 '위에서 되밀린 가격대'. bottom 은 위아래를 뒤집은 '아래에서 되튄 가격대'.
+    마지막으로 닿은 뒤 종가로 넘어선(내려선) 곳과, 지금 가격이 이미 지나간 곳은 뺀다. 봉이 모자라면 빈 목록."""
+    seg = bars[-c.zone_bars_5m:]
+    atr = _atr_pct(seg, c.atr_len)
+    if price is None or price <= 0 or len(seg) < c.zone_min_bars or not atr:
+        return []
+    k, fwd = c.reject_pivot_bars, c.reject_fwd_bars
+    need, tol, med = c.reject_min_atr * atr, c.reject_tol_atr * atr, median(b[5] for b in seg)
+    out: list[dict] = []
+    for kind in ("top", "bottom"):
+        top = kind == "top"
+        piv = []
+        for i in range(k, len(seg) - 1):
+            win, after = seg[i - k:i + k + 1], seg[i + 1:i + 1 + fwd]
+            x = seg[i][2] if top else seg[i][3]
+            if x <= 0 or ((x < max(b[2] for b in win)) if top else (x > min(b[3] for b in win))):
+                continue
+            far = min(b[3] for b in after) if top else max(b[2] for b in after)
+            back = ((x - far) / x if top else (far - x) / x) * 100
+            if back >= need:
+                piv.append({"i": i, "x": x, "back": back, "vol": sum(b[5] for b in after) / len(after)})
+        groups: list[list[dict]] = []
+        for p in sorted(piv, key=lambda p: p["x"]):
+            if groups and (p["x"] / groups[-1][0]["x"] - 1) * 100 <= tol:
+                groups[-1].append(p)
+            else:
+                groups.append([p])
+        kept = []
+        for g in groups:
+            g.sort(key=lambda p: p["i"])
+            hits = [g[0]]
+            for p in g[1:]:
+                if p["i"] - hits[-1]["i"] > fwd:            # 같은 되밀림을 두 번 세지 않는다
+                    hits.append(p)
+            if len(hits) < c.reject_min_touches:
+                continue
+            lo, hi = min(p["x"] for p in hits), max(p["x"] for p in hits)
+            if any((a[4] > hi) if top else (a[4] < lo) for a in seg[hits[-1]["i"] + 1:]):
+                continue                                    # 마지막으로 닿은 뒤 종가로 뚫렸다
+            if (price > hi) if top else (price < lo):
+                continue
+            edge = lo if top else hi                        # 지금 가격에서 먼저 닿는 가장자리
+            kept.append({"kind": kind, "lo": lo, "hi": hi, "edge": edge, "touches": len(hits),
+                         "back_pct": round(sum(p["back"] for p in hits) / len(hits), 2), "back_min_pct": round(min(p["back"] for p in hits), 2),
+                         "vol_x": round(sum(p["vol"] for p in hits) / len(hits) / med, 1) if med > 0 else None,
+                         "ms": seg[hits[-1]["i"]][0], "dist_pct": 0.0 if lo <= price <= hi else round((edge / price - 1) * 100, 2)})
+        out += sorted(kept, key=lambda z: abs(z["dist_pct"]))[:c.reject_max]
+    return out
+
+
 def align(side: str, run: dict) -> str | None:
     """짧은 봉 흐름이 포지션 방향과 같은가: 거래가 늘며 그 방향으로 가면 with, 거래가 늘며 반대로 가면 against. 판단 불가면 None."""
     if run.get("state") is None:
@@ -115,7 +178,7 @@ def align(side: str, run: dict) -> str | None:
     return "with" if (run["dir"] == "up") == (side == "long") else "against"
 
 
-def lead_lines(run: dict, flow: dict, zs: list[dict], c: AdviceCfg) -> list[str]:
+def lead_lines(run: dict, flow: dict, zs: list[dict], c: AdviceCfg, rs: list[dict] | None = None) -> list[str]:
     """선행 관측을 글로(화면·모델 문맥 공용)."""
     m = c.lead_interval_ms // 60_000
     n = c.lead_run_bars
@@ -138,6 +201,17 @@ def lead_lines(run: dict, flow: dict, zs: list[dict], c: AdviceCfg) -> list[str]
                    f"{'' if z['bars'] == 1 else f', 겹치는 큰 봉 ' + str(z['bars']) + '개'}) · {where} · 그 뒤 다시 닿은 봉 {z['retests']}개")
     if not zs:
         out.append(f"거래가 몰린 가격대: 최근 5분봉 {c.zone_bars_5m}개에서 아직 뚫리지 않은 곳을 찾지 못했습니다")
+    if rs is None:
+        return out
+    for z in rs:
+        top = z["kind"] == "top"
+        name = "위에서 되밀린 가격대(숏 진입 후보)" if top else "아래에서 되튄 가격대(롱 진입 후보)"
+        where = "지금 가격이 이 안에 있습니다" if z["dist_pct"] == 0 else f"지금 가격에서 {z['dist_pct']:+.2f}%"
+        vol = "" if z["vol_x"] is None else f" · 그때 봉당 거래대금은 봉 중앙값의 {z['vol_x']:g}배"
+        out.append(f"{name} {_g(z['lo'])}~{_g(z['hi'])}: {z['touches']}번 닿아 매번 {'되밀림' if top else '되튐'} — {c.reject_fwd_bars * 5}분 안 평균 "
+                   f"{'-' if top else '+'}{z['back_pct']:.2f}%(가장 작았을 때 {z['back_min_pct']:.2f}%){vol} · 마지막 {_kst(z['ms'])} · {where}")
+    if not rs:
+        out.append(f"되밀린·되튄 가격대: 최근 5분봉 {c.zone_bars_5m}개에서 같은 가격에 {c.reject_min_touches}번 이상 닿아 크게 돌아선 곳을 찾지 못했습니다")
     return out
 
 
@@ -146,10 +220,11 @@ def lead_facts(bars_short: list | None, bars5: list, price: float | None, side: 
     short = bars_short or []
     run, flow = run_facts(short, c), flow_facts(short, c)
     zs = zones(bars5, price, c)
-    lines = lead_lines(run, flow, zs, c)
+    rs = rejects(bars5, price, c)
+    lines = lead_lines(run, flow, zs, c, rs)
     if bars_short is None:
         lines.insert(0, f"{c.lead_interval_ms // 60_000}분봉을 받지 못했습니다({error or '조회 실패'}) — 아래 두 줄은 판단 불가입니다")
-    return {"run": run, "flow": flow, "zones": zs, "align": align(side, run), "lines": lines}
+    return {"run": run, "flow": flow, "zones": zs, "rejects": rs, "align": align(side, run), "lines": lines}
 
 
 def record_text(rec: dict | None) -> str:

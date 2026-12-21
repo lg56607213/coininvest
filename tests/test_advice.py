@@ -30,7 +30,7 @@ def _bars(closes, vols, start=T0):
 
 def _plan(**over):
     p = {"score": 6.5, "stance": "다소 유리", "headline": "눌림 뒤 재상승 자리", "action": "유지", "action_reason": "직전 저점 위",
-         "entry_suggest": {"price": 98.5, "reason": "매수 거래가 몰린 가격대 위쪽"},
+         "entry_suggest": {"price": 98.5, "reason": "매수 거래가 몰린 가격대 위쪽"}, "reverse_suggest": {"price": 0, "reason": ""},
          "win_prob_pct": 55, "prob_basis": "거리와 방향 근거", "stop_loss": {"price": 95.0, "reason": "직전 저점"},
          "take_profit_1": {"price": 106.0, "reason": "매물대"}, "take_profit_2": {"price": 112.0, "reason": "7일 고점"},
          "early_exit": [{"signal": "거래 늘며 꺾임", "now": "해당 아님", "detail": "되밀림 거래 0.6배"}],
@@ -358,10 +358,38 @@ def test_entry_price_must_be_within_reach_of_current_price(cfg, tmp_path):
     book = AdviceBook(tmp_path / "e.sqlite")
     pos = book.add(SYM, "long", 110.0, False, "", T0)
     text = position_context(book.get(pos["id"]), 110.0, f, bars, bars[:3], c)
-    assert f"[진입가 범위] 지금 가격 110에서 ±{reach:g}%" in text and "진입가는 이 안에서만 냅니다" in text
+    assert f"[진입가 범위] 지금 가격 110에서 ±{reach:g}%" in text and "진입가는 이 안에서만 냅니다(되밀린·되튄 가격대는 예외)" in text
     near = level_view("long", 110.0, 110.0, _plan(entry_suggest={"price": 110.0 * (1 - reach / 200), "reason": ""}), reach)
     far = level_view("long", 110.0, 110.0, _plan(entry_suggest={"price": 110.0 * (1 - reach / 50), "reason": ""}), reach)
     assert near["entry"]["far"] is False and far["entry"]["far"] is True
     assert level_view("long", 110.0, 110.0, _plan())["entry"]["far"] is False          # 범위를 모르면 표시하지 않는다
     assert "거래 흐름으로 정합니다" in SYSTEM and "[진입가 범위] 밖의 가격은 진입가로 내지 않습니다" in SYSTEM
     assert "지지 후보의 위쪽 가장자리 근처" not in SYSTEM
+
+
+def test_rejection_level_is_found_and_offered_as_reverse_entry(cfg):
+    """2026-12-22 지시: 어느 가격에만 닿으면 크게 되밀리는 자리 → 그 가격으로 숏 제안. 매수세 약한 상승은 롱을 말린다."""
+    from app.live.leading import rejects
+    c = cfg.live.advice
+    wave = [100, 101, 102, 103, 104, 105, 104, 103, 102, 101]            # 105 근처까지 올랐다가 매번 4% 가까이 되밀림
+    closes = [100.0] * 20 + wave * 3 + [101.5, 102.0]
+    bars = _bars(closes, [1000.0] * len(closes))
+    rs = rejects(bars, 102.0, c)
+    top = [z for z in rs if z["kind"] == "top"]
+    assert len(top) == 1 and top[0]["touches"] == 3 and top[0]["lo"] == pytest.approx(105 * 1.001) and top[0]["dist_pct"] > 0
+    assert top[0]["back_pct"] >= c.reject_min_atr * 0.5 and top[0]["edge"] == top[0]["lo"]
+    lead = lead_facts(None, bars, 102.0, "long", c, "x")
+    assert lead["rejects"] == rs and any("위에서 되밀린 가격대(숏 진입 후보)" in x and "3번 닿아" in x for x in lead["lines"])
+    broken = _bars(closes + [106.5], [1000.0] * (len(closes) + 1))        # 종가로 넘어서면 더는 되밀린 가격대가 아니다
+    assert [z for z in rejects(broken, 106.5, c) if z["kind"] == "top"] == []
+    flat = _bars([100.0 + (i % 2) * 0.05 for i in range(60)], [1000.0] * 60)
+    assert rejects(flat, 100.0, c) == [] and rejects(bars[:10], 102.0, c) == []
+    assert any("찾지 못했습니다" in x and "되밀린" in x for x in lead_facts(None, flat, 100.0, "long", c, "x")["lines"])
+    plan = _plan(action="진입 보류", entry_suggest={"price": 0, "reason": ""}, reverse_suggest={"price": 105.0, "reason": "3번 되밀림"})
+    lv = level_view("long", 102.0, 102.0, clean_plan(plan), 1.0, rs)
+    assert lv["entry"] is None and lv["reverse"] == {"price": 105.0, "side": "short", "from_now_pct": 2.94}
+    far_but_level = level_view("short", 102.0, 102.0, _plan(entry_suggest={"price": top[0]["lo"], "reason": ""}), 1.0, rs)
+    assert far_but_level["entry"]["far"] is False and level_view("short", 102.0, 102.0, _plan(entry_suggest={"price": 110.0, "reason": ""}), 1.0, rs)["entry"]["far"] is True
+    with pytest.raises(ValueError):
+        clean_plan(_plan(reverse_suggest=None))
+    assert "매수세가 약하면 롱을 말립니다" in SYSTEM and "위에서 되밀린 가격대" in SYSTEM and "reverse_suggest" in SCHEMA["required"]

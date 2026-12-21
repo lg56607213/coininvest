@@ -392,6 +392,12 @@ class AdviceCfg(BaseModel):
     zone_vol_mult: float
     zone_max: int
     entry_reach_atr: float
+    reject_pivot_bars: int
+    reject_fwd_bars: int
+    reject_min_atr: float
+    reject_tol_atr: float
+    reject_min_touches: int
+    reject_max: int
     monitor_sec: float
     facts_sec: float
     auto_refresh: bool

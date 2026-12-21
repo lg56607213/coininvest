@@ -120,7 +120,7 @@ def rejects(bars: list, price: float | None, c: AdviceCfg) -> list[dict]:
 
     top: 주변 reject_pivot_bars 봉 가운데 가장 높은 고가이고, 그 뒤 reject_fwd_bars 봉 안에 5분 ATR의 reject_min_atr 배 이상 내려간 봉(되밀림).
     그런 고가들이 ATR의 reject_tol_atr 배 안에 reject_min_touches 번 이상 모이면 '위에서 되밀린 가격대'. bottom 은 위아래를 뒤집은 '아래에서 되튄 가격대'.
-    마지막으로 닿은 뒤 종가로 넘어선(내려선) 곳과, 지금 가격이 이미 지나간 곳은 뺀다. 봉이 모자라면 빈 목록."""
+    처음 닿은 뒤 한 번이라도 종가로 넘어선(내려선) 곳과, 지금 가격이 이미 지나간 곳은 뺀다. 봉이 모자라면 빈 목록."""
     seg = bars[-c.zone_bars_5m:]
     atr = _atr_pct(seg, c.atr_len)
     if price is None or price <= 0 or len(seg) < c.zone_min_bars or not atr:
@@ -156,8 +156,8 @@ def rejects(bars: list, price: float | None, c: AdviceCfg) -> list[dict]:
             if len(hits) < c.reject_min_touches:
                 continue
             lo, hi = min(p["x"] for p in hits), max(p["x"] for p in hits)
-            if any((a[4] > hi) if top else (a[4] < lo) for a in seg[hits[-1]["i"] + 1:]):
-                continue                                    # 마지막으로 닿은 뒤 종가로 뚫렸다
+            if any((a[4] > hi) if top else (a[4] < lo) for a in seg[hits[0]["i"] + 1:]):
+                continue                                    # 처음 닿은 뒤 한 번이라도 종가로 뚫렸다 → '매번 되밀림'이 아니다
             if (price > hi) if top else (price < lo):
                 continue
             edge = lo if top else hi                        # 지금 가격에서 먼저 닿는 가장자리

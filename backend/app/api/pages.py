@@ -124,7 +124,7 @@ const $ = (id) => document.getElementById(id), won = (n) => n.toLocaleString("ko
 const METHODS = { CARD: "카드", KAKAOPAY: "카카오페이", NAVERPAY: "네이버페이", BANK: "계좌이체", SAMSUNGPAY: "삼성페이", APPLEPAY: "애플페이" };
 const KIND = { trial: "무료 기간", buy: "결제", use: "AI 이용", back: "환급", admin: "관리자 조정", refund: "환불 요청" };
 const kst = (ms) => new Date(ms).toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Seoul" });
-let method = "CARD";
+let method = "";       // 비어 있으면 설정의 첫 번째 수단이 기본 선택
 function show(id, text) { $("msg").hidden = $("err").hidden = true; if (text) { $(id).textContent = text; $(id).hidden = false; } }
 async function api(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);

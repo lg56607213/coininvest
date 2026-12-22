@@ -223,6 +223,7 @@ class RulesCfg(BaseModel):
     run3_vol_mult: float = Field(gt=0)
     moved_24h_pct: float
     min_turnover_24h_usdt: float
+    vol_view_min_turnover_24h_usdt: float = Field(ge=0)
     score_clip: float
 
 

@@ -8,6 +8,7 @@ const ALL = [["symbol", "종목"], ["price", "가격"], ["chg_24h", "24시간%"]
   ["liq_5m", "5분 청산"], ["turnover_24h", "24시간 거래대금"], ["score", "점수"], ["triggered", "넘은 기준"]];
 const SIMPLE = new Set(["symbol", "price", "chg_24h", "chg_1h", "rvol_1h", "oi_chg_1h", "triggered"]);
 const RULE_OF = { chg_5m: "price_5m", chg_1h: "price_1h", rvol_1h: "rvol_1h", rvol_5m: "rvol_5m", oi_chg_1h: "oi_1h", funding: "funding", liq_5m: "liq_5m", climb_pct: "climb_5m" };
+let VOL_MIN = Infinity;  // "거래대금 급증" 보기의 24시간 거래대금 하한(USDT). 값은 서버 설정(rules.vol_view_min_turnover_24h_usdt)에서 받는다
 // 보기 묶음: [이름, 정렬 열, 내림차순, 절댓값 정렬, 상위 N(0=전부), 거르기]
 const VIEWS = {
   top: ["주목 상위 30", "score", true, false, 30, null],
@@ -17,7 +18,7 @@ const VIEWS = {
   rundown: ["연속 하락·거래 증가(3분봉)", "run3_pct", false, false, 0, (r) => r.triggered.includes("run3_down")],
   up: ["상승률", "chg_24h", true, false, 30, (r) => r.chg_24h != null],
   down: ["하락률", "chg_24h", false, false, 30, (r) => r.chg_24h != null],
-  vol: ["거래대금 급증", "rvol_1h", true, false, 30, (r) => r.rvol_1h != null],
+  vol: ["거래대금 급증", "rvol_1h", true, false, 30, (r) => r.rvol_1h != null && r.turnover_24h >= VOL_MIN],
   oi: ["미결제약정 증가", "oi_chg_1h", true, false, 30, (r) => r.oi_chg_1h != null],
   all: ["전체", "score", true, false, 0, null],
 };
@@ -93,7 +94,7 @@ export function init() {
   $("tlToggle").addEventListener("click", () => { R.tl = !R.tl; localStorage.setItem("cr.tl", R.tl ? "1" : "0");
     $("timelineBox").classList.toggle("show", R.tl); renderTimeline(); });
   $("timeline").addEventListener("click", (e) => { const s = e.target.closest(".ev")?.dataset.s; if (s) openSymbol(s); });
-  on("snapshot", () => { R.dirty = true; render(); renderTimeline(); });
+  on("snapshot", (d) => { if (d?.rules?.vol_view_min_turnover_24h_usdt != null) VOL_MIN = d.rules.vol_view_min_turnover_24h_usdt; R.dirty = true; render(); renderTimeline(); });
   on("rows", () => { R.dirty = true; });
   on("signals", (evs) => renderTimeline(evs));
   setInterval(render, 1000);

@@ -10,6 +10,7 @@ requires-python = ">=3.12,<3.13"
 # 직접 의존성은 정확한 버전으로 고정. 전이 의존성 포함 전체 잠금은 requirements.lock
 dependencies = [
   "httpx==0.29.0",
+  "cryptography==51.0.1",
   "polars==2.2.0",
   "pyarrow==26.0.1",
   "duckdb==2.0.1",

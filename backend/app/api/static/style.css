@@ -445,3 +445,21 @@ tr.ppDetail td { text-align: left; white-space: normal; background: var(--panel2
 @media (max-width: 720px) { .ppD { grid-template-columns: 1fr; } }
 tr.ppWhy td { text-align: left; white-space: normal; color: var(--dim); font-size: 12px; padding-top: 0; }
 table.pp button { padding: 3px 8px; font-size: 12px; }
+
+/* 투자일지·주문 */
+#view-journal textarea { width: 100%; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; resize: vertical; }
+#view-journal input[type=number], #view-journal input[type=password], #view-journal select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+.jnList { margin: 0 0 4px; padding-left: 18px; line-height: 1.7; font-size: 13px; }
+.jnRev { display: grid; grid-template-columns: minmax(280px, 2fr) minmax(200px, 1fr); gap: 14px 24px; }
+.jnRev h5 { margin: 0 0 6px; font-size: 12px; color: var(--dim); font-weight: 500; }
+.jnRev dl, .jnConfirm dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12.5px; align-content: start; } .jnRev dt, .jnConfirm dt { color: var(--dim); } .jnRev dd, .jnConfirm dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.jnTags { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 8px; font-size: 12.5px; } .jnTags label { white-space: nowrap; cursor: pointer; }
+.jnDesk { display: grid; grid-template-columns: minmax(300px, 1.2fr) minmax(260px, 1fr); gap: 18px 24px; margin-top: 16px; align-items: start; }
+.jnGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; } .jnGrid label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--dim); } .jnGrid input, .jnGrid select { width: 100%; box-sizing: border-box; }
+.jnConfirm { margin-top: 12px; border: 1px solid var(--warn); border-radius: 8px; padding: 12px; background: var(--panel2); } .jnConfirm h4 { margin: 0 0 8px; color: var(--warn); font-size: 13px; }
+.jnB { position: relative; display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 2px 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.jnB span { position: relative; text-align: right; } .jnB span:first-child { text-align: left; } .jnB i { position: absolute; right: 0; top: 0; bottom: 0; opacity: .16; }
+.jnB.ask span:first-child { color: var(--down); } .jnB.ask i { background: var(--down); } .jnB.bid span:first-child { color: var(--up); } .jnB.bid i { background: var(--up); }
+.jnB.head { color: var(--dim); cursor: default; font-size: 12px; } .jnB:not(.head):hover { background: var(--panel2); }
+.jnMid { text-align: center; color: var(--dim); font-size: 12px; padding: 4px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 2px 0; }
+@media (max-width: 720px) { .jnRev, .jnDesk { grid-template-columns: 1fr; } }

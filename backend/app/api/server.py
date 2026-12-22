@@ -64,6 +64,8 @@ from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_c
 from app.live.edge import baseline as edge_baseline, extra_facts
 from app.live.leading import lead_facts
 from app.live.paper import PaperBook, PaperError
+from app.live.journal import Journal, JournalError
+from app.live.trade import OrderBook, Trader
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
@@ -220,6 +222,51 @@ class PaperRule(BaseModel):
     text: str
 
 
+class JournalKey(BaseModel):
+    api_key: str = Field(max_length=200)
+    api_secret: str = Field(max_length=200)
+
+
+class JournalNote(BaseModel):
+    order_id: str = Field(max_length=80)
+    note: str = ""
+    tags: list[str] = []
+
+
+class TradeOrder(BaseModel):
+    symbol: str = Field(max_length=30)
+    side: str
+    type: str = "market"
+    price: float | None = Field(default=None, gt=0)
+    amount_usdt: float | None = Field(default=None, gt=0)
+    qty: float | None = Field(default=None, gt=0)
+    leverage: float | None = Field(default=None, ge=1)
+    take_profit: float | None = Field(default=None, gt=0)
+    stop_loss: float | None = Field(default=None, gt=0)
+
+
+class TradeToken(BaseModel):
+    token: str = Field(max_length=80)
+
+
+class TradeClose(BaseModel):
+    symbol: str = Field(max_length=30)
+    side: str
+    frac: float = Field(default=1.0, gt=0, le=1)
+
+
+class TradeCancel(BaseModel):
+    symbol: str = Field(max_length=30)
+    order_id: str = Field(max_length=80)
+
+
+class TradeStops(BaseModel):
+    symbol: str = Field(max_length=30)
+    side: str
+    take_profit: float | None = Field(default=None, ge=0)
+    stop_loss: float | None = Field(default=None, ge=0)
+
+
 class PaperAuto(BaseModel):
     cond: str
     enabled: bool = False
@@ -262,6 +309,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
         expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
         papers = asyncio.create_task(paper_loop(), name="paper") if start_agent and paper is not None else None
+        journals = asyncio.create_task(journal_loop(), name="journal") if start_agent and journal is not None else None
         try:
             yield
         finally:
@@ -271,6 +319,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 expiry.cancel()
             if papers:
                 papers.cancel()
+            if journals:
+                journals.cancel()
             if start_agent:
                 await agent.stop()
 
@@ -585,7 +635,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     async def api_me(request: Request) -> dict:
         u = me(request)
         bill = await asyncio.to_thread(billing.view, u) if billing is not None and u else None
-        return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill, "paper": _paper_open(request)}
+        return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill, "paper": _paper_open(request),
+                "journal": _journal_open(request), "trade": _trade_open(request)}
 
     DOC_CACHE = {"Cache-Control": "public, max-age=300"}
 
@@ -1543,6 +1594,136 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         except PaperError as e:
             raise HTTPException(422, str(e)) from None
         return await asyncio.to_thread(_paper_view, u)
+
+    # ---- 투자일지(app.live.journal)와 주문(app.live.trade) --------------------------------
+    # 주문 주소(/api/trade/*)는 로그인한 관리자의 화면 요청에만 연다. 운영자 도구 비밀값·AI·모의 투자는 이 주소를 부르지 않는다.
+    jcfg = agent.live.journal
+    journal = Journal(events_db, jcfg, auth.secret or None) if jcfg.enabled else None
+    trader = Trader(events_db, jcfg.trading, journal) if journal is not None and jcfg.trading.enabled else None
+    order_book = OrderBook(jcfg.trading, jcfg.base_url, jcfg.timeout_sec) if trader is not None else None
+    app.state.journal, app.state.trader = journal, trader
+
+    def _is_admin(request: Request) -> bool:
+        u = me(request)
+        return accounts is None or bool(u and u["role"] == "admin")
+
+    def _journal_open(request: Request) -> bool:
+        return journal is not None and (jcfg.members or _is_admin(request))
+
+    def _trade_open(request: Request) -> bool:
+        return trader is not None and _is_admin(request)      # 주문은 members 설정과 상관없이 관리자에게만
+
+    def _journal_mine(request: Request) -> int:
+        if not _journal_open(request):
+            raise HTTPException(404, "투자일지는 아직 열려 있지 않습니다")
+        return actor.uid()
+
+    def _trade_mine(request: Request) -> int:
+        if not _trade_open(request):
+            raise HTTPException(404, "주문 기능은 열려 있지 않습니다")
+        if request.method != "GET" and request.headers.get("x-requested-with") != "coin-radar":
+            raise HTTPException(403, "이 화면에서 보낸 요청이 아닙니다")      # 다른 사이트가 로그인 쿠키로 몰래 보내는 요청을 막는다
+        return actor.uid()
+
+    async def _jrun(fn, *a):
+        try:
+            return await asyncio.to_thread(fn, *a)
+        except JournalError as e:
+            raise HTTPException(422, str(e)) from None
+
+    def _journal_view(u: int, days: int | None, request: Request) -> dict:
+        return journal.view(u, days) | {"trade_open": _trade_open(request)}
+
+    async def journal_loop() -> None:
+        while True:
+            await asyncio.sleep(jcfg.sync_min * 60)
+            for u in await asyncio.to_thread(journal.uids):
+                try:
+                    r = await asyncio.to_thread(journal.sync, u)
+                    if r["new"]:
+                        log.info("journal: uid %s synced %s new", u, r["new"])
+                except JournalError as e:
+                    log.warning("journal: uid %s sync failed: %s", u, e)
+                except Exception:
+                    log.exception("journal loop failed")
+
+    @app.get("/api/journal")
+    async def journal_get(request: Request, days: int | None = None) -> dict:
+        u = _journal_mine(request)
+        return await asyncio.to_thread(_journal_view, u, days if days and days > 0 else None, request)
+
+    @app.put("/api/journal/key")
+    async def journal_key(body: JournalKey, request: Request) -> dict:
+        """바이비트 키 등록. 거래소에 권한을 확인한 뒤 암호화해 저장하고, 바로 거래 내역을 가져온다."""
+        u = _journal_mine(request)
+        await _jrun(journal.set_key, u, body.api_key, body.api_secret)
+        try:
+            await asyncio.to_thread(journal.sync, u)
+        except JournalError as e:
+            log.warning("journal: first sync failed uid %s: %s", u, e)      # 키는 등록됐다. 사유는 화면의 last_error 로 보인다
+        return await asyncio.to_thread(_journal_view, u, None, request)
+
+    @app.delete("/api/journal/key")
+    async def journal_key_drop(request: Request) -> dict:
+        u = _journal_mine(request)
+        await asyncio.to_thread(journal.drop_key, u)
+        return await asyncio.to_thread(_journal_view, u, None, request)
+
+    @app.post("/api/journal/sync")
+    async def journal_sync(request: Request) -> dict:
+        u = _journal_mine(request)
+        r = await _jrun(journal.sync, u)
+        return await asyncio.to_thread(_journal_view, u, None, request) | {"synced": r}
+
+    @app.put("/api/journal/note")
+    async def journal_note(body: JournalNote, request: Request) -> dict:
+        u = _journal_mine(request)
+        await _jrun(journal.set_note, u, body.order_id, body.note, body.tags)
+        return {"ok": True}
+
+    @app.get("/api/trade/account")
+    async def trade_account(request: Request) -> dict:
+        """잔고·열린 포지션·걸린 주문(조회). 읽기 전용 키로도 된다."""
+        u = _trade_mine(request)
+        return await _jrun(trader.account, u)
+
+    @app.get("/api/trade/book")
+    async def trade_book(symbol: str, request: Request) -> dict:
+        _trade_mine(request)
+        return await _jrun(order_book.get, symbol)
+
+    @app.get("/api/trade/history")
+    async def trade_history(request: Request) -> dict:
+        u = _trade_mine(request)
+        return {"items": await asyncio.to_thread(trader.history, u)}
+
+    @app.post("/api/trade/preview")
+    async def trade_preview(body: TradeOrder, request: Request) -> dict:
+        """주문 확인표. 아직 거래소에 아무것도 보내지 않는다."""
+        u = _trade_mine(request)
+        sym = body.symbol.upper()
+        return await _jrun(trader.preview, u, body.model_dump(), _paper_prices([sym]).get(sym))
+
+    @app.post("/api/trade/place")
+    async def trade_place(body: TradeToken, request: Request) -> dict:
+        """확인표에 적힌 주문을 거래소로 보낸다(실제 주문)."""
+        u = _trade_mine(request)
+        return await _jrun(trader.place, u, body.token)
+
+    @app.post("/api/trade/close")
+    async def trade_close(body: TradeClose, request: Request) -> dict:
+        u = _trade_mine(request)
+        return await _jrun(trader.close, u, body.symbol, body.side, body.frac)
+
+    @app.post("/api/trade/cancel")
+    async def trade_cancel(body: TradeCancel, request: Request) -> dict:
+        u = _trade_mine(request)
+        return await _jrun(trader.cancel, u, body.symbol, body.order_id)
+
+    @app.post("/api/trade/stops")
+    async def trade_stops(body: TradeStops, request: Request) -> dict:
+        u = _trade_mine(request)
+        return await _jrun(trader.set_stops, u, body.symbol, body.side, body.take_profit, body.stop_loss)
 
     @app.get("/api/admin/paper")
     async def admin_paper(uid: int | None = None) -> dict:

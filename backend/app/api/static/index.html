@@ -26,6 +26,7 @@
     <a href="#/trades" data-tab="trades">추적관리</a>
     <a href="#/advice" data-tab="advice">AI투자조언</a>
     <a href="#/paper" data-tab="paper" id="tabPaper" hidden>모의투자</a>
+    <a href="#/journal" data-tab="journal" id="tabJournal" hidden>투자일지</a>
     <a href="#/alerts" data-tab="alerts">알림</a>
   </nav>
   <div id="holdStrip"></div>
@@ -138,6 +139,40 @@
     <div class="card"><h4>지난 회차</h4><div id="ppRounds"></div></div>
     <p class="dim" id="ppRules" style="margin:0"></p>
     <p class="dim" style="margin:0">AI 점수와 진입 판단은 AI 추정이며 실측이 아닙니다. 이 화면의 손익은 수수료와 펀딩비(보유 중 정산 시각을 지날 때)를 반영한 모의 계산이고, 실제 거래에서는 체결 가격·수수료·미끄러짐이 달라 결과가 다를 수 있습니다.</p>
+  </section>
+
+  <section class="view page" id="view-journal">
+    <div class="pagehead"><h2>투자일지</h2>
+      <select id="jnDays"><option value="0">전체 기간</option><option value="7">최근 7일</option><option value="30">최근 30일</option><option value="90">최근 90일</option></select>
+      <button id="jnReload">지금 가져오기</button><span id="jnMsg" class="dim"></span></div>
+    <p class="dim" style="margin:0">내 바이비트 거래(끝난 포지션, USDT 무기한)를 자동으로 기록하고 건마다 복기를 적는 곳입니다. 숫자는 거래소가 준 값 그대로의 실측입니다.</p>
+    <div class="card" id="jnKey"></div>
+    <div class="ppKpi" id="jnKpi"></div>
+    <div class="card"><div class="ppTabs" id="jnTabs"></div>
+      <div id="jnLog"></div><div id="jnStats" hidden></div>
+      <div id="jnTrade" hidden>
+        <div id="jnAcct"></div>
+        <p id="jnNoTrade" class="dim" style="margin:12px 0 0" hidden>지금 키는 읽기 전용이라 여기서 주문을 낼 수 없습니다. 주문하려면 계약 거래 권한이 있는 키로 다시 연결하세요.</p>
+        <div class="jnDesk">
+          <div id="jnForm" hidden><h4 style="margin:0 0 8px">주문</h4>
+            <div class="jnGrid">
+              <label>종목<input type="text" id="jnSym" list="jnSymList" autocomplete="off"><datalist id="jnSymList"></datalist></label>
+              <label>방향<select id="jnSide"><option value="long">롱(매수)</option><option value="short">숏(매도)</option></select></label>
+              <label>방식<select id="jnType"><option value="market">시장가</option><option value="limit">지정가</option></select></label>
+              <label>지정가<input type="number" id="jnPrice" step="any" min="0" disabled placeholder="호가를 눌러도 됩니다"></label>
+              <label>금액(USDT, 포지션 금액)<input type="number" id="jnAmount" step="any" min="0"></label>
+              <label>배율(비우면 그대로)<input type="number" id="jnLev" step="1" min="1"></label>
+              <label>익절가(선택)<input type="number" id="jnTp" step="any" min="0"></label>
+              <label>손절가(선택)<input type="number" id="jnSl" step="any" min="0"></label>
+            </div>
+            <div class="ppRow"><button id="jnPreview" class="primary">주문 확인</button><span class="dim" id="jnLimit"></span></div>
+            <div class="jnConfirm" id="jnConfirm" hidden></div>
+          </div>
+          <div><h4 style="margin:0 0 8px" id="jnBookSym">호가</h4><div id="jnBook"></div></div>
+        </div>
+        <h4 style="margin:14px 0 6px">이 화면에서 보낸 주문 기록</h4><div id="jnHist"></div>
+        <p class="dim" style="margin:8px 0 0">주문은 사람이 이 화면에서 누를 때만 나갑니다. AI 조언·모의 투자·조건 포착은 주문을 내지 않습니다. 출금·이체는 할 수 없습니다.</p>
+      </div></div>
   </section>
 
   <section class="view page" id="view-alerts">

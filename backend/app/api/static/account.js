@@ -26,6 +26,7 @@ async function noticeBar(b) {                            // 화면 위 띠: 이�
 export async function init() {
   let me;
   try { me = await api("/api/me"); } catch { return; }
+  $("tabJournal").hidden = !me.journal;                  // 투자일지 메뉴: 서버가 열어 준 사람에게만(지금은 관리자)
   $("tabPaper").hidden = !me.paper;                      // 모의투자 메뉴: 서버가 열어 준 사람에게만(지금은 관리자)
   if (!me.user) return;
   const u = me.user;

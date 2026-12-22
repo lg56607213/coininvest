@@ -368,6 +368,45 @@ class PaperCfg(BaseModel):
     auto: PaperAutoCfg = PaperAutoCfg()
 
 
+class TradeCfg(BaseModel):
+    """바이비트 주문(app.live.trade): 사람이 화면에서 확인하고 누른 주문만 보낸다. 자동 주문 없음."""
+    enabled: bool = False
+    category: str = "linear"
+    settle_coin: str = "USDT"
+    max_order_usdt: float = Field(default=10_000, gt=0)
+    max_leverage: float = Field(default=25, ge=1)
+    fee_pct: float = 0.055
+    confirm_ttl_sec: int = 60
+    instruments_ttl_sec: int = 3600
+    history_max: int = 50
+    book_depth: int = 25
+    book_ttl_ms: int = 800
+
+
+class JournalCfg(BaseModel):
+    """투자일지(app.live.journal): 회원 자신의 바이비트 거래를 API 키로 가져와 기록·복기한다."""
+    enabled: bool = False
+    members: bool = False
+    base_url: str = "https://api.bybit.com"
+    recv_window_ms: int = 5000
+    timeout_sec: float = 10
+    categories: list[str] = ["linear"]
+    backfill_days: int = 90
+    window_days: int = Field(default=7, ge=1, le=7)
+    overlap_min: int = 60
+    page_limit: int = Field(default=100, ge=1, le=100)
+    max_pages: int = 50
+    sync_min: float = 10
+    note_chars: int = 2000
+    list_max: int = 500
+    tags: list[str] = []
+    server_ip: str = ""
+    key_file: str = "journal.key"
+    allow_trade_key: bool = False
+    trade_key_require_ip: bool = True
+    trading: TradeCfg = TradeCfg()
+
+
 class AdviceCfg(BaseModel):
     """AI투자조언(app.live.advice): 포지션별 점수·손절가·익절가·AI 추정 확률, 꺾임 감시."""
     enabled: bool
@@ -485,6 +524,7 @@ class LiveCfg(BaseModel):
     advisor: AdvisorCfg
     advice: AdviceCfg
     paper: PaperCfg = PaperCfg()
+    journal: JournalCfg = JournalCfg()
     push: PushCfg
     coin_info: CoinInfoCfg
     watch: WatchCfg

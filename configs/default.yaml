@@ -357,6 +357,38 @@ live:
       rvol_cap: 5.0             # 거르는 순서 = min(1시간 거래대금 배수, 이 값) + |1시간 등락률| ÷ chg_unit_pct + |1시간 미결제약정 변화| ÷ oi_unit_pct
       chg_unit_pct: 1.0
       oi_unit_pct: 2.0
+  journal:                      # 투자일지(2026-12-23 지시: "투자일지 … 본인 거래건에 대해 기록이 되고 복기", "admin 인 내것만 먼저"). 바이비트 API 키로 끝난 포지션을 가져온다
+    enabled: true
+    members: false              # false = 대표 관리자에게만 연다. 회원에게 열려면 약관·개인정보처리방침에 키 보관을 먼저 적어야 한다
+    base_url: "https://api.bybit.com"
+    recv_window_ms: 5000        # 요청이 유효한 시간(ms). 서버 시계가 이보다 어긋나면 거래소가 거절한다
+    timeout_sec: 10
+    categories: ["linear"]      # 가져올 상품(linear = USDT·USDC 무기한). 현물은 거래소가 '끝난 포지션' 자료를 주지 않는다
+    backfill_days: 90           # 처음 연결할 때 거슬러 올라가 가져오는 기간(일)
+    window_days: 7              # 한 번에 물을 수 있는 기간(거래소 한도 7일)
+    overlap_min: 60             # 이어 가져올 때 마지막 거래보다 이만큼 앞에서부터 다시 본다(늦게 잡힌 건을 놓치지 않게)
+    page_limit: 100             # 한 쪽에 받는 건수(거래소 한도 100)
+    max_pages: 50               # 한 기간에 넘기는 쪽 수 상한
+    sync_min: 10                # 자동으로 새 거래를 가져오는 간격(분)
+    note_chars: 2000            # 복기 메모 글자 수
+    list_max: 500               # 화면에 내려 주는 거래 건수 상한(통계는 전체로 낸다)
+    tags: ["계획대로", "추격 진입", "손절 늦음", "익절 빠름", "익절 늦음", "과한 크기", "물타기", "복수 매매", "뉴스·이슈", "실수"]   # 복기 분류
+    server_ip: "52.78.87.215"   # 운영 서버 주소. 회원이 바이비트 키를 이 IP 에 묶도록 화면에 안내한다(묶지 않은 키는 90일 뒤 만료)
+    key_file: "journal.key"     # 서버 비밀값이 없는 PC 에서만 쓰는 암호화 열쇠 파일(events_db 옆)
+    allow_trade_key: true       # 거래 권한이 있는 키도 받는다(2026-12-23 지시 "주문까지 할 수 있게"). 출금·이체 권한이 있는 키는 언제나 거절
+    trade_key_require_ip: true  # 거래 권한 키는 server_ip 에 묶인 것만 받는다(키가 새도 다른 곳에서 쓰지 못하게)
+    trading:                    # 주문(app.live.trade). 사람이 화면에서 확인하고 누른 주문만 보낸다. 자동 주문 없음
+      enabled: true
+      category: "linear"
+      settle_coin: "USDT"
+      max_order_usdt: 10000     # 한 번에 낼 수 있는 주문 금액 상한(USDT, 포지션 금액 기준). 정리 주문은 받지 않는다
+      max_leverage: 25          # 화면에서 줄 수 있는 배율 상한(종목 한도가 더 낮으면 그쪽)
+      fee_pct: 0.055            # 확인 창에 보여 주는 예상 수수료율(%, 시장가 기본). 실제 수수료는 거래소가 정한다
+      confirm_ttl_sec: 60       # 확인 창을 띄운 뒤 이 시간 안에 눌러야 주문이 나간다
+      instruments_ttl_sec: 3600 # 종목의 수량·가격 단위를 다시 묻는 간격
+      history_max: 50           # 화면에 보여 주는 주문 기록 건수
+      book_depth: 25            # 호가창에 받아 오는 단계 수(매수·매도 각각)
+      book_ttl_ms: 800          # 호가를 거래소에 다시 묻는 가장 짧은 간격
   paper:                        # 모의 투자 장부(2026-12-20 지시: "모의금액으로 투자", "1차·2차 손절·익절이 오면 그대로 진행"). 거래소에 주문을 보내지 않는다
     enabled: true
     start_equity_usdt: 10000    # 처음 모의 자산(USDT)

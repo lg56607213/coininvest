@@ -26,6 +26,7 @@
     <a href="#/trades" data-tab="trades">추적관리</a>
     <a href="#/advice" data-tab="advice">AI투자조언</a>
     <a href="#/paper" data-tab="paper" id="tabPaper" hidden>모의투자</a>
+    <a href="#/order" data-tab="order" id="tabOrder" hidden>주문</a>
     <a href="#/journal" data-tab="journal" id="tabJournal" hidden>투자일지</a>
     <a href="#/alerts" data-tab="alerts">알림</a>
   </nav>
@@ -149,31 +150,44 @@
     <div class="card" id="jnKey"></div>
     <div class="ppKpi" id="jnKpi"></div>
     <div class="card"><div class="ppTabs" id="jnTabs"></div>
-      <div id="jnLog"></div><div id="jnStats" hidden></div>
-      <div id="jnTrade" hidden>
-        <p id="jnLive" style="margin:0 0 10px"></p>
-        <div id="jnAcct"></div>
-        <p id="jnNoTrade" class="dim" style="margin:12px 0 0" hidden>지금 키는 읽기 전용이라 여기서 주문을 낼 수 없습니다. 주문하려면 계약 거래 권한이 있는 키로 다시 연결하세요.</p>
-        <div class="jnDesk">
-          <div id="jnForm" hidden><h4 style="margin:0 0 8px">주문</h4>
-            <div class="jnGrid">
-              <label>종목<input type="text" id="jnSym" list="jnSymList" autocomplete="off"><datalist id="jnSymList"></datalist></label>
-              <label>방향<select id="jnSide"><option value="long">롱(매수)</option><option value="short">숏(매도)</option></select></label>
-              <label>방식<select id="jnType"><option value="market">시장가</option><option value="limit">지정가</option></select></label>
-              <label>지정가<input type="number" id="jnPrice" step="any" min="0" disabled placeholder="호가를 눌러도 됩니다"></label>
-              <label>금액(USDT, 포지션 금액)<input type="number" id="jnAmount" step="any" min="0"></label>
-              <label>배율(비우면 그대로)<input type="number" id="jnLev" step="1" min="1"></label>
-              <label>익절가(선택)<input type="number" id="jnTp" step="any" min="0"></label>
-              <label>손절가(선택)<input type="number" id="jnSl" step="any" min="0"></label>
-            </div>
-            <div class="ppRow"><button id="jnPreview" class="primary">주문 확인</button><span class="dim" id="jnLimit"></span></div>
-            <div class="jnConfirm" id="jnConfirm" hidden></div>
-          </div>
-          <div><h4 style="margin:0 0 8px" id="jnBookSym">호가</h4><div id="jnBook"></div></div>
+      <div id="jnLog"></div><div id="jnStats" hidden></div></div>
+    <p class="dim" id="jnToOrder" style="margin:0" hidden>주문은 <a href="#/order">[주문] 메뉴</a>에서 냅니다. 거기서 낸 주문도 포지션이 끝나면 여기에 자동으로 쌓입니다(몇 분 걸릴 수 있고, [지금 가져오기]를 누르면 바로 가져옵니다).</p>
+  </section>
+
+  <section class="view page" id="view-order">
+    <div class="odTop">
+      <input type="text" id="odSym" list="odSymList" autocomplete="off" title="종목"><datalist id="odSymList"></datalist>
+      <b id="odPx" class="odPx">-</b>
+      <div class="odStats" id="odStats"></div>
+      <span id="odLive"></span>
+    </div>
+    <p id="odMsg" class="dim" style="margin:0;min-height:1.3em"></p>
+    <div class="card" id="odNeed" hidden><b>지금은 주문 화면을 쓸 수 없습니다</b><p id="odNeedText" style="margin:6px 0 10px"></p><a class="btnlink" href="#/journal">투자일지에서 바이비트 연결하기</a></div>
+    <div class="odDesk">
+      <div class="card odChartCard"><div id="odIv"></div><div class="odChartBox"><div id="odChart"></div><div id="odLegend"></div><div id="odChartMsg"></div></div></div>
+      <div class="card"><div id="odBook"></div></div>
+      <div class="card">
+        <div class="odType" id="odType"><button data-odtype="limit">지정가</button><button data-odtype="market">시장가</button></div>
+        <div class="odLine"><span>쓸 수 있는 금액</span><b id="odAvail">-</b></div>
+        <div class="odF" id="odPriceRow"><label for="odPrice">주문 가격(USDT)</label><span class="odIn"><input type="number" id="odPrice" step="any" min="0" placeholder="호가를 눌러도 됩니다"><button type="button" id="odLast">현재가</button></span></div>
+        <label class="odF">주문 금액(USDT, 포지션 금액)<input type="number" id="odAmount" step="any" min="0"></label>
+        <div class="odPct"><button data-odpct="10">10%</button><button data-odpct="25">25%</button><button data-odpct="50">50%</button><button data-odpct="75">75%</button><button data-odpct="100">100%</button></div>
+        <label class="odF">배율(비우면 지금 설정 그대로)<input type="number" id="odLev" step="1" min="1"></label>
+        <label class="odChk"><input type="checkbox" id="odTpSlOn"> 익절 / 손절 함께 걸기</label>
+        <div id="odTpSl" hidden>
+          <label class="odF">익절가<input type="number" id="odTp" step="any" min="0"></label>
+          <label class="odF">손절가<input type="number" id="odSl" step="any" min="0"></label>
         </div>
-        <h4 style="margin:14px 0 6px">이 화면에서 보낸 주문 기록</h4><div id="jnHist"></div>
-        <p class="dim" style="margin:8px 0 0">주문은 사람이 이 화면에서 누를 때만 나갑니다. AI 조언·모의 투자·조건 포착은 주문을 내지 않습니다. 출금·이체는 할 수 없습니다.</p>
-      </div></div>
+        <p class="dim" id="odEst" style="margin:6px 0 0;min-height:1.3em;font-size:12px"></p>
+        <div class="odBtns"><button id="odBuy" class="odLong" disabled>매수 / 롱</button><button id="odSell" class="odShort" disabled>매도 / 숏</button></div>
+        <p id="odNoTrade" class="dim" style="margin:8px 0 0;font-size:12px" hidden>지금 키는 읽기 전용이라 주문을 낼 수 없습니다. 주문하려면 계약 거래 권한이 있는 키로 다시 연결하세요.</p>
+        <p class="dim" id="odLimit" style="margin:8px 0 0;font-size:12px"></p>
+        <div class="odWallet" id="odWallet"></div>
+      </div>
+    </div>
+    <div class="card"><div class="ppTabs" id="odTabs"></div><div id="odPos"></div><div id="odOrd" hidden></div><div id="odHist" hidden></div></div>
+    <p class="dim" style="margin:0">주문은 사람이 이 화면에서 누를 때만 나갑니다(누르면 확인 창이 한 번 더 뜹니다). AI 조언·모의 투자·조건 포착은 주문을 내지 않습니다. 끝난 거래는 [투자일지]에 자동으로 쌓입니다.</p>
+    <div class="odModal" id="odModal" hidden><div class="odModalBox" id="odModalBox"></div></div>
   </section>
 
   <section class="view page" id="view-alerts">

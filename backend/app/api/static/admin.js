@@ -140,7 +140,7 @@ function renderAccess() {
   $("accCards").innerHTML = kpi("최근 24시간 접속", `${seen(24)}<small>명</small>`, `전체 회원 ${m.length}명 중`)
     + kpi("최근 7일 접속", `${seen(168)}<small>명</small>`, `7일 넘게 안 들어온 회원 <b>${m.length - seen(168)}</b>명`)
     + kpi("최근 24시간 로그인", `${D.logins.filter((l) => l.ts > D.now - DAY).length}<small>회</small>`, "아이디·간편 로그인과 가입을 합친 횟수");
-  $("accTable").innerHTML = table(["회원", "마지막 접속", "마지막 로그인", "가입", "이용 상태"], [...D.users].sort((a, b) => seenOf(b) - seenOf(a)).map((u) =>
+  $("accTable").innerHTML = table(["회원", "마지막 접속(화면을 쓴 때)", "마지막 로그인(비밀번호·간편 로그인을 한 때)", "가입", "이용 상태"], [...D.users].sort((a, b) => seenOf(b) - seenOf(a)).map((u) =>
     `<tr><td>${who(u)}</td><td>${u.last_seen_ms ? `${ago(u.last_seen_ms)} <span class="sub">${kstFull(u.last_seen_ms)}</span>` : '<span class="sub">기록 없음</span>'}</td>
       <td>${u.last_login_ms ? kstFull(u.last_login_ms) : '<span class="sub">없음</span>'}</td><td>${kstShort(u.created_ms)}</td><td>${period(u)}</td></tr>`), "회원이 없습니다");
   $("logN").textContent = `최근 ${D.logins.length}건`;

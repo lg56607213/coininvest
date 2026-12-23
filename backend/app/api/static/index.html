@@ -157,26 +157,27 @@
   <section class="view page" id="view-order">
     <div class="odTop">
       <input type="text" id="odSym" list="odSymList" autocomplete="off" title="종목"><datalist id="odSymList"></datalist>
-      <b id="odPx" class="odPx">-</b>
+      <b id="odPx" class="odPx">-</b><span id="odChg" class="odChg"></span>
       <div class="odStats" id="odStats"></div>
+      <button type="button" id="odChartTog" class="odChartTog"></button>
       <span id="odLive"></span>
     </div>
-    <p id="odMsg" class="dim" style="margin:0;min-height:1.3em"></p>
+    <p id="odMsg" class="dim" role="status"></p>
     <div class="card" id="odNeed" hidden><b>지금은 주문 화면을 쓸 수 없습니다</b><p id="odNeedText" style="margin:6px 0 10px"></p><a class="btnlink" href="#/journal">투자일지에서 바이비트 연결하기</a></div>
-    <div class="odDesk">
+    <div class="odDesk" id="odDesk">
       <div class="card odChartCard"><div id="odIv"></div><div class="odChartBox"><div id="odChart"></div><div id="odLegend"></div><div id="odChartMsg"></div></div></div>
-      <div class="card"><div id="odBook"></div></div>
-      <div class="card">
+      <div class="card odBookCard"><div id="odBook"></div></div>
+      <div class="card odPanel">
         <div class="odType" id="odType"><button data-odtype="limit">지정가</button><button data-odtype="market">시장가</button></div>
-        <div class="odLine"><span>쓸 수 있는 금액</span><b id="odAvail">-</b></div>
-        <div class="odF" id="odPriceRow"><label for="odPrice">주문 가격(USDT)</label><span class="odIn"><input type="number" id="odPrice" step="any" min="0" placeholder="호가를 눌러도 됩니다"><button type="button" id="odLast">현재가</button></span></div>
-        <label class="odF">주문 금액(USDT, 포지션 금액)<input type="number" id="odAmount" step="any" min="0"></label>
+        <div class="odLine"><span>주문 가능</span><b id="odAvail">-</b></div>
+        <div class="odF" id="odPriceRow"><label for="odPrice">가격(USDT)</label><span class="odIn"><input type="number" id="odPrice" step="any" min="0" inputmode="decimal" placeholder="호가를 누르면 들어갑니다"><button type="button" id="odLast">현재가</button></span></div>
+        <label class="odF">금액(USDT)<input type="number" id="odAmount" step="any" min="0" inputmode="decimal" placeholder="포지션 금액"></label>
         <div class="odPct"><button data-odpct="10">10%</button><button data-odpct="25">25%</button><button data-odpct="50">50%</button><button data-odpct="75">75%</button><button data-odpct="100">100%</button></div>
-        <label class="odF">배율(비우면 지금 설정 그대로)<input type="number" id="odLev" step="1" min="1"></label>
-        <label class="odChk"><input type="checkbox" id="odTpSlOn"> 익절 / 손절 함께 걸기</label>
+        <label class="odF">배율<input type="number" id="odLev" step="1" min="1" inputmode="numeric" placeholder="비우면 지금 설정"></label>
+        <label class="odChk"><input type="checkbox" id="odTpSlOn"> 익절 / 손절</label>
         <div id="odTpSl" hidden>
-          <label class="odF">익절가<input type="number" id="odTp" step="any" min="0"></label>
-          <label class="odF">손절가<input type="number" id="odSl" step="any" min="0"></label>
+          <label class="odF">익절가<input type="number" id="odTp" step="any" min="0" inputmode="decimal"></label>
+          <label class="odF">손절가<input type="number" id="odSl" step="any" min="0" inputmode="decimal"></label>
         </div>
         <p class="dim" id="odEst" style="margin:6px 0 0;min-height:1.3em;font-size:12px"></p>
         <div class="odBtns"><button id="odBuy" class="odLong" disabled>매수 / 롱</button><button id="odSell" class="odShort" disabled>매도 / 숏</button></div>

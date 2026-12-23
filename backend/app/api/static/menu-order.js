@@ -5,6 +5,8 @@ import { S, on } from "./state.js";
 import { SymbolChart } from "./chart.js";
 
 const TZ = "Asia/Seoul", ACCT_SEC = 5, BOOK_MS = 1000, BOOK_ROWS = 11;      // ACCT_SEC·BOOK_MS 는 실시간 통로가 끊겼을 때의 주기 조회 간격
+const NARROW = matchMedia("(max-width: 720px)"), BOOK_ROWS_NARROW = 8;      // 휴대폰 폭: 주문 칸과 호가를 나란히 두고 표 대신 카드로 보여 준다
+const narrow = () => NARROW.matches;
 const PCTS_ROOM = 0.95;                                                    // 비율 단추: 쓸 수 있는 금액 × 배율의 몇 %. 수수료·가격 움직임 몫으로 5%를 남긴다
 const SHOW = { ma_f: true, ma_s: true, ma_l: true, vol: true };
 const IV_LABEL = { "1": "1분", "5": "5분", "15": "15분", "30": "30분", "60": "1시간", "240": "4시간", "D": "1일" };
@@ -12,7 +14,7 @@ const SIDE = { long: "롱", short: "숏" };
 const ACT = { order: "주문", close: "정리", cancel: "취소", stops: "익절·손절", leverage: "배율" };
 const recall = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const remember = (k, v) => { try { localStorage.setItem(k, v); } catch { /* 저장이 막힌 브라우저에서는 기억하지 않는다 */ } };
-const O = { acct: null, book: null, hist: [], sym: recall("od_sym") || "BTCUSDT", type: "limit", tab: "pos", tpsl: false, pre: null, stops: null, busy: false, need: null,
+const O = { acct: null, book: null, hist: [], sym: recall("od_sym") || "BTCUSDT", type: "limit", tab: "pos", tpsl: false, pre: null, stops: null, busy: false, need: null, down: false, late: false,
   es: null, esSym: null, live: { book: false, private: false, error: null }, chart: null, data: null, iv: recall("od_iv"), seq: 0, cbusy: false };
 const when = (ms) => (ms ? new Date(ms).toLocaleString("ko-KR", { timeZone: TZ, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
 const usd = (n, d = 2) => (n == null ? "-" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ko-KR", { maximumFractionDigits: d })}`);
@@ -25,7 +27,9 @@ const send = (path, data) => api(path, { method: "POST", headers: { "Content-Typ
 const num = (id) => { const v = $(id).value.trim(); return v === "" ? null : Number(v); };
 const visible = () => $("view-order").classList.contains("on");
 const coin = (sym) => sym.replace(/USDT$/, "");
-function say(text, ok) { const el = $("odMsg"); el.textContent = text; el.className = ok ? "up" : text ? "down" : "dim"; }
+let sayT = 0;
+// 알림은 화면 아래에 잠깐 떠 있다 사라진다(어디까지 내려와 있든 보이게)
+function say(text, ok) { const el = $("odMsg"); el.textContent = text; el.className = ok ? "up" : text ? "down" : "dim"; clearTimeout(sayT); if (text) sayT = setTimeout(() => { el.textContent = ""; }, ok ? 6000 : 10000); }
 // 레이더의 실시간 가격으로 포지션 손익을 바로 다시 센다(없으면 거래소가 준 값). 기준이 마지막 체결가라 거래소 표시와 조금 다를 수 있다
 function livePos(q) {
   const now = S.rows.get(q.symbol), p = now && !now.stale && now.price && q.entry ? now.price : null;
@@ -37,19 +41,23 @@ const myPos = () => (O.acct?.positions || []).filter((p) => p.symbol === O.sym);
 function head() {
   const r = S.rows.get(O.sym), el = $("odPx");
   el.textContent = r?.price != null ? px(r.price) : "-"; el.className = `odPx ${cls(r?.chg_24h ?? 0)}`;
+  $("odChg").textContent = r ? pct(r.chg_24h) : ""; $("odChg").className = `odChg ${cls(r?.chg_24h ?? 0)}`;
   const left = r?.next_funding_ms ? Math.max(0, r.next_funding_ms - Date.now()) : null, two = (n) => String(Math.floor(n)).padStart(2, "0");
   const cd = left == null ? "-" : `${two(left / 3.6e6)}:${two(left % 3.6e6 / 6e4)}:${two(left % 6e4 / 1e3)}`;
   const st = (label, html) => `<div><small>${label}</small><span>${html}</span></div>`;
-  $("odStats").innerHTML = !r ? '<span class="dim">감시 대상이 아닌 종목은 가격·차트가 나오지 않습니다(호가와 주문은 됩니다).</span>'
-    : st("24시간 변동", `<span class="${cls(r.chg_24h)}">${pct(r.chg_24h)}</span>`) + st("24시간 거래대금(USDT)", fmtUsd(r.turnover_24h)) + st("미결제약정(USDT)", fmtUsd(r.oi_value))
+  $("odStats").innerHTML = !r ? '<span class="dim odNote">감시 대상이 아닌 종목은 가격·차트가 나오지 않습니다(호가와 주문은 됩니다).</span>'
+    : st("24시간 거래대금", fmtUsd(r.turnover_24h)) + st("미결제약정", fmtUsd(r.oi_value))
       + st("펀딩비 / 정산까지", `<span class="${cls(r.funding)}">${r.funding != null ? (r.funding * 100).toFixed(4) + "%" : "-"}</span> / ${cd}`) + (r.stale ? st("상태", '<span class="down">데이터 지연</span>') : "");
   const lv = O.live;
-  $("odLive").innerHTML = lv.private ? '<span class="up">● 실시간</span>' : `<span class="down" title="${esc(lv.error || "연결하는 중이거나 끊겼습니다")} — ${ACCT_SEC}초마다 다시 읽습니다">● 실시간 아님</span>`;
+  $("odLive").innerHTML = lv.private ? `<span class="up" title="실시간으로 받는 중">●${narrow() ? "" : " 실시간"}</span>` : `<span class="down" title="${esc(lv.error || "연결하는 중이거나 끊겼습니다")} — ${ACCT_SEC}초마다 다시 읽습니다">●${narrow() ? " 지연" : " 실시간 아님"}</span>`;
 }
 
 // ---- 차트 ------------------------------------------------------------------------------
 const interval = () => (S.chart?.intervals.includes(O.iv) ? O.iv : S.chart?.default_interval);
+const chartOn = () => !narrow() || recall("od_chart") === "1";      // 휴대폰에서는 차트를 접어 두고 [차트 보기]로 편다
+function chartBox() { const on = chartOn(); $("odDesk").classList.toggle("nochart", !on); $("odChartTog").textContent = on ? "차트 ▴" : "차트 ▾"; return on; }
 async function loadChart() {
+  if (!chartBox()) { if (O.data) { O.data = null; O.seq++; O.chart.destroy(); } return; }
   if (!S.chart) return;
   const sym = O.sym, iv = interval(), seq = ++O.seq;
   $("odIv").innerHTML = S.chart.intervals.map((k) => `<button data-odiv="${k}"${k === iv ? ' class="on"' : ""}>${IV_LABEL[k] || k}</button>`).join("");
@@ -71,14 +79,17 @@ function entryLine() { if (O.data) O.chart.setEntry(myPos()[0]?.entry ?? null); 
 
 // ---- 호가 ------------------------------------------------------------------------------
 function renderBook() {
-  const b = O.book, r = S.rows.get(O.sym);
+  if (O.down) { O.late = true; return; }      // 누르고 있는 동안 줄을 바꾸면 누른 것이 사라진다
+  const b = O.book, r = S.rows.get(O.sym), n = narrow();
   if (!b || b.symbol !== O.sym) { $("odBook").innerHTML = '<div class="empty">호가를 받는 중…</div>'; return; }
-  const acc = (rows) => { let s = 0; return rows.map(([p, q]) => [p, q, (s += q)]); };
-  const asks = acc(b.asks.slice(0, BOOK_ROWS)), bids = acc(b.bids.slice(0, BOOK_ROWS)), max = Math.max(1e-12, asks.at(-1)?.[2] || 0, bids.at(-1)?.[2] || 0);
-  const line = (kind) => ([p, q, s]) => `<div class="odB ${kind}" data-odprice="${p}"><i style="width:${(s / max * 100).toFixed(1)}%"></i><span>${px(p)}</span><span>${px(q)}</span><span>${px(s)}</span></div>`;
-  const gap = asks[0] && bids[0] ? `${px(asks[0][0] - bids[0][0])} (${((asks[0][0] - bids[0][0]) / bids[0][0] * 100).toFixed(3)}%)` : "-";
-  $("odBook").innerHTML = `<div class="odB head"><span>가격(USDT)</span><span>수량(${esc(coin(O.sym))})</span><span>누적</span></div>${[...asks].reverse().map(line("ask")).join("")}
-    <div class="odMid"><b class="${cls(r?.chg_24h ?? 0)}">${r?.price != null ? px(r.price) : "-"}</b><small>매수·매도 차이 ${gap}</small></div>${bids.map(line("bid")).join("")}`;
+  const acc = (rows) => { let s = 0; return rows.map(([p, q]) => [p, q, (s += q)]); }, rowsN = n ? BOOK_ROWS_NARROW : BOOK_ROWS;
+  const asks = acc(b.asks.slice(0, rowsN)), bids = acc(b.bids.slice(0, rowsN)), max = Math.max(1e-12, asks.at(-1)?.[2] || 0, bids.at(-1)?.[2] || 0);
+  const qty = (q) => (!n ? px(q) : q >= 1e6 ? `${(q / 1e6).toFixed(2)}M` : q >= 1e4 ? `${(q / 1e3).toFixed(1)}K` : String(+Number(q).toPrecision(5)));
+  const line = (kind) => ([p, q, s]) => `<div class="odB ${kind}" data-odprice="${p}"><i style="width:${(s / max * 100).toFixed(1)}%"></i><span>${px(p)}</span><span>${qty(q)}</span><span>${px(s)}</span></div>`;
+  const diff = asks[0] && bids[0] ? asks[0][0] - bids[0][0] : null;
+  const gap = diff == null ? "-" : n ? px(diff) : `${px(diff)} (${(diff / bids[0][0] * 100).toFixed(3)}%)`;
+  $("odBook").innerHTML = `<div class="odB head"><span>${n ? "가격" : "가격(USDT)"}</span><span>${n ? "수량" : `수량(${esc(coin(O.sym))})`}</span><span>누적</span></div>${[...asks].reverse().map(line("ask")).join("")}
+    <div class="odMid"><b class="${cls(r?.chg_24h ?? 0)}">${r?.price != null ? px(r.price) : "-"}</b><small>${n ? "차이" : "매수·매도 차이"} ${gap}</small></div>${bids.map(line("bid")).join("")}`;
 }
 
 // ---- 주문 패널 ---------------------------------------------------------------------------
@@ -89,7 +100,7 @@ function renderPanel() {
   $("odBuy").disabled = $("odSell").disabled = !can;
   $("odNoTrade").hidden = !a || can;
   $("odAvail").textContent = w ? `${usd(w.available)} USDT` : "-";
-  $("odWallet").innerHTML = w ? [["자산", usd(w.equity), ""], ["쓸 수 있는 금액", usd(w.available), ""], ["미실현 손익", usd(w.upnl), cls(w.upnl)], ["쓰는 증거금", usd(w.margin_used), ""]]
+  $("odWallet").innerHTML = w ? [["자산", usd(w.equity), ""], ["주문 가능", usd(w.available), ""], ["미실현 손익", usd(w.upnl), cls(w.upnl)], ["쓰는 증거금", usd(w.margin_used), ""]]
     .map(([k, v, c]) => `<div><span>${k}</span><b class="${c}">${v} <small>USDT</small></b></div>`).join("") : "";
   $("odLimit").textContent = a ? `한 번에 ${usd(a.limits.max_order_usdt, 0)} USDT · 배율 ${a.limits.max_leverage}배까지` : "";
   estimate();
@@ -133,30 +144,51 @@ function renderModal() {
     <div class="odBtns"><button id="odStopsSave" class="primary">확인</button><button id="odAbort">취소</button></div>`;
 }
 
-// ---- 아래 표: 포지션 · 걸린 주문 · 보낸 기록 ---------------------------------------------------
+// ---- 아래: 포지션 · 걸린 주문 · 보낸 기록 (넓은 화면은 표, 휴대폰은 카드) ---------------------------
+const kv = (items) => `<div class="odKv">${items.map(([k, v]) => `<div><small>${k}</small><span>${v}</span></div>`).join("")}</div>`;
+const cards = (rows, empty) => (rows.length ? `<div class="odCards">${rows.join("")}</div>` : `<div class="empty">${empty}</div>`);
 function renderTables() {
-  const a = O.acct, can = !!a?.can_trade, pos = a?.positions || [], ord = a?.orders || [];
-  $("odTabs").innerHTML = [["pos", `포지션(${pos.length})`], ["ord", `현재 주문(${ord.length})`], ["hist", "이 화면에서 보낸 주문"]]
+  if (O.down) { O.late = true; return; }
+  const a = O.acct, can = !!a?.can_trade, pos = a?.positions || [], ord = a?.orders || [], n = narrow();
+  $("odTabs").innerHTML = [["pos", `포지션(${pos.length})`], ["ord", `현재 주문(${ord.length})`], ["hist", "보낸 기록"]]
     .map(([k, t]) => `<button data-odtab="${k}"${O.tab === k ? ' class="on"' : ""}>${t}</button>`).join("");
   $("odPos").hidden = O.tab !== "pos"; $("odOrd").hidden = O.tab !== "ord"; $("odHist").hidden = O.tab !== "hist";
   if (!a) { $("odPos").innerHTML = `<div class="empty">${O.need ? "" : "계좌를 불러오는 중…"}</div>`; return; }
-  $("odPos").innerHTML = tbl(["계약", "수량", "포지션 가치", "진입가", "지금 가격", "청산 예상가", "증거금", "미실현 손익(수익률)", "익절 / 손절", "정리"], pos.map((q) => {
-    const p = livePos(q), margin = p.value && p.leverage ? p.value / p.leverage : null, roi = margin ? p.upnl / margin * 100 : null, key = `${esc(p.symbol)}|${p.side}`;
-    return `<tr class="ppPos ${p.side}${p.symbol === O.sym ? " open" : ""}" data-odpick="${esc(p.symbol)}"><td><b class="big">${esc(p.symbol)}</b><span class="ppTag ${p.side}">${SIDE[p.side]}</span><span class="ppTag">${p.leverage ?? "-"}x</span></td>
+  const P = pos.map((q) => { const p = livePos(q), margin = p.value && p.leverage ? p.value / p.leverage : null; return { p, margin, roi: margin ? p.upnl / margin * 100 : null, key: `${esc(p.symbol)}|${p.side}` }; });
+  const tags = (p) => `<span class="ppTag ${p.side}">${SIDE[p.side]}</span><span class="ppTag">${p.leverage ?? "-"}x</span>`;
+  const tpsl = (p) => `<span class="up">${px(p.tp)}</span> / <span class="down">${px(p.sl)}</span>`;
+  const noPos = "열려 있는 포지션이 없습니다.";
+  $("odPos").innerHTML = n ? cards(P.map(({ p, margin, roi, key }) => `<div class="odCard ${p.side}${p.symbol === O.sym ? " open" : ""}">
+      <div class="odCardH" data-odpick="${esc(p.symbol)}"><b>${esc(p.symbol)}</b>${tags(p)}</div>
+      <div class="odPnl"><div><small>미실현 손익(USDT)</small><b class="${cls(p.upnl)}">${usd(p.upnl)}</b></div><div><small>수익률</small><b class="${cls(roi)}">${pct(roi)}</b></div></div>
+      ${kv([["수량", px(p.size)], ["진입가", px(p.entry)], ["지금 가격", px(p.mark)], ["증거금(USDT)", usd(margin)], ["청산 예상가", `<span class="odLiq">${px(p.liq)}</span>`], ["익절 / 손절", tpsl(p)]])}
+      ${can ? `<div class="odActs"><button data-odstops="${key}">익절·손절</button><button data-odclose="${key}|0.5">절반 정리</button><button data-odclose="${key}|1">시장가 전부</button></div>` : ""}</div>`), noPos)
+    : tbl(["계약", "수량", "포지션 가치", "진입가", "지금 가격", "청산 예상가", "증거금", "미실현 손익(수익률)", "익절 / 손절", "정리"], P.map(({ p, margin, roi, key }) =>
+      `<tr class="ppPos ${p.side}${p.symbol === O.sym ? " open" : ""}" data-odpick="${esc(p.symbol)}"><td><b class="big">${esc(p.symbol)}</b>${tags(p)}</td>
       <td class="${cls(p.side === "long" ? 1 : -1)}">${px(p.size)}</td><td>${usd(p.value)}</td><td>${px(p.entry)}</td><td>${px(p.mark)}</td><td class="odLiq">${px(p.liq)}</td><td>${usd(margin)}</td>
       <td><b class="${cls(p.upnl)}">${usd(p.upnl)} USDT</b> <span class="${cls(roi)}">(${pct(roi)})</span></td>
-      <td><span class="up">${px(p.tp)}</span> / <span class="down">${px(p.sl)}</span>${can ? ` <button data-odstops="${key}">설정</button>` : ""}</td>
-      <td>${can ? `<button data-odclose="${key}|0.5">절반</button> <button data-odclose="${key}|1">시장가 전부</button>` : ""}</td></tr>`; }), "열려 있는 포지션이 없습니다.");
-  $("odOrd").innerHTML = tbl(["계약", "방식", "주문가", "수량(체결)", "발동가", "상태", "올린 시각", ""], ord.map((o) =>
-    `<tr><td><b>${esc(o.symbol)}</b><span class="ppTag ${o.side || ""}">${o.side === "long" ? "매수" : "매도"}</span>${o.reduce_only ? '<span class="ppTag">정리 전용</span>' : ""}</td>
+      <td>${tpsl(p)}${can ? ` <button data-odstops="${key}">설정</button>` : ""}</td>
+      <td>${can ? `<button data-odclose="${key}|0.5">절반</button> <button data-odclose="${key}|1">시장가 전부</button>` : ""}</td></tr>`), noPos);
+  const otags = (o) => `<span class="ppTag ${o.side || ""}">${o.side === "long" ? "매수" : "매도"}</span>${o.reduce_only ? '<span class="ppTag">정리 전용</span>' : ""}`;
+  const cancel = (o) => (can ? `<button data-odcancel="${esc(o.symbol)}|${esc(o.order_id)}">취소</button>` : "");
+  const noOrd = "걸려 있는 주문이 없습니다.";
+  $("odOrd").innerHTML = n ? cards(ord.map((o) => `<div class="odCard ${o.side || ""}"><div class="odCardH"><b>${esc(o.symbol)}</b>${otags(o)}<span class="odCardR">${cancel(o)}</span></div>
+      ${kv([["주문가", px(o.price)], ["수량(체결)", `${px(o.qty)} (${px(o.filled)})`], ["발동가", px(o.trigger)], ["방식", esc(o.stop_type || o.type || "-")], ["상태", esc(o.status || "-")], ["올린 시각", when(o.created_ms)]])}</div>`), noOrd)
+    : tbl(["계약", "방식", "주문가", "수량(체결)", "발동가", "상태", "올린 시각", ""], ord.map((o) =>
+      `<tr><td><b>${esc(o.symbol)}</b>${otags(o)}</td>
       <td>${esc(o.stop_type || o.type || "-")}</td><td>${px(o.price)}</td><td>${px(o.qty)} (${px(o.filled)})</td><td>${px(o.trigger)}</td><td>${esc(o.status || "-")}</td><td>${when(o.created_ms)}</td>
-      <td>${can ? `<button data-odcancel="${esc(o.symbol)}|${esc(o.order_id)}">취소</button>` : ""}</td></tr>`), "걸려 있는 주문이 없습니다.");
-  $("odHist").innerHTML = tbl(["시각", "종류", "종목", "보낸 내용", "결과"], O.hist.map((h) => {
+      <td>${cancel(o)}</td></tr>`), noOrd);
+  const H = O.hist.map((h) => {
     let q = {}; try { q = JSON.parse(h.request); } catch { /* 그대로 둔다 */ }
     const what = [q.side && (q.side === "Buy" ? "매수" : "매도"), q.orderType, q.qty && `수량 ${q.qty}`, q.price && `가격 ${q.price}`, q.takeProfit && `익절 ${q.takeProfit}`, q.stopLoss && `손절 ${q.stopLoss}`,
       q.reduceOnly && "정리 전용", q.order_id && `주문 ${String(q.order_id).slice(0, 8)}…`, q.leverage && `${q.leverage}배`].filter(Boolean).join(" · ");
-    return `<tr><td>${when(h.ts)}</td><td>${ACT[h.action] || esc(h.action)}</td><td>${esc(h.symbol)}</td><td class="ppWrap">${esc(what)}</td><td class="ppWrap ${h.ok ? "up" : "down"}">${h.ok ? "거래소 접수" : esc(h.result)}</td></tr>`;
-  }), "아직 이 화면에서 보낸 주문이 없습니다.");
+    return { h, what };
+  });
+  const noHist = "아직 이 화면에서 보낸 주문이 없습니다.";
+  $("odHist").innerHTML = n ? cards(H.map(({ h, what }) => `<div class="odCard"><div class="odCardH"><b>${ACT[h.action] || esc(h.action)} · ${esc(h.symbol)}</b><span class="odCardR dim">${when(h.ts)}</span></div>
+      <p>${esc(what)}</p><p class="${h.ok ? "up" : "down"}">${h.ok ? "거래소 접수" : esc(h.result)}</p></div>`), noHist)
+    : tbl(["시각", "종류", "종목", "보낸 내용", "결과"], H.map(({ h, what }) =>
+      `<tr><td>${when(h.ts)}</td><td>${ACT[h.action] || esc(h.action)}</td><td>${esc(h.symbol)}</td><td class="ppWrap">${esc(what)}</td><td class="ppWrap ${h.ok ? "up" : "down"}">${h.ok ? "거래소 접수" : esc(h.result)}</td></tr>`), noHist);
 }
 function renderAcct() { $("odNeed").hidden = !O.need; if (O.need) $("odNeedText").textContent = O.need; renderPanel(); renderTables(); entryLine(); head(); }
 
@@ -218,6 +250,7 @@ export function init() {
     if (d.odtype) { O.type = d.odtype; return renderPanel(); }
     if (d.odpct) return usePct(Number(d.odpct));
     if (d.odtab) { O.tab = d.odtab; return renderTables(); }
+    if (t.id === "odChartTog") { remember("od_chart", chartOn() ? "0" : "1"); return loadChart(); }
     if (t.id === "odLast") { const p = S.rows.get(O.sym)?.price ?? O.book?.bids[0]?.[0]; if (p != null) { $("odPrice").value = p; estimate(); } return; }
     const hit = t.closest("[data-odprice]"); if (hit) { O.type = "limit"; $("odPrice").value = hit.dataset.odprice; return renderPanel(); }
     if (t.id === "odBuy" || t.id === "odSell") return act(async () => { O.pre = await send("/api/trade/preview", order(t.id === "odBuy" ? "long" : "short")); renderModal(); });
@@ -234,8 +267,12 @@ export function init() {
       return act(async () => { const r = await send("/api/trade/close", { symbol, side, frac: Number(frac) }); await refresh(); return r; }, (r) => `정리 주문을 보냈습니다(수량 ${px(r.qty)}).`); }
     if (d.odcancel) { const [symbol, order_id] = d.odcancel.split("|");
       return act(async () => { await send("/api/trade/cancel", { symbol, order_id }); await refresh(); }, "주문을 취소했습니다."); }
-    const row = t.closest("tr[data-odpick]"); if (row && !t.closest("button")) return pick(row.dataset.odpick);      // 포지션 줄을 누르면 그 종목으로 바꾼다
+    const row = t.closest("[data-odpick]"); if (row && !t.closest("button")) return pick(row.dataset.odpick);      // 포지션 줄을 누르면 그 종목으로 바꾼다
   });
+  // 누르고 있는 동안에는 호가·표를 다시 그리지 않는다(다시 그리면 누른 줄이 바뀌어 눌림이 사라진다). 손을 떼면 밀린 것을 그린다
+  $("view-order").addEventListener("pointerdown", () => { O.down = true; });
+  for (const ev of ["pointerup", "pointercancel"]) window.addEventListener(ev, () => { O.down = false; if (O.late) setTimeout(() => { if (O.down) return; O.late = false; renderBook(); renderTables(); }, 60); });
+  NARROW.addEventListener("change", () => { if (visible()) { renderBook(); renderTables(); loadChart(); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && visible() && !$("odModal").hidden) { O.pre = null; O.stops = null; renderModal(); } });
   on("rows", (rows) => { if (!visible()) return; const r = rows.find((x) => x.symbol === O.sym); if (r) { head(); if (O.data) O.chart.setPrice(r.price); } });
   setInterval(() => { if (visible() && !document.hidden && !O.live.private) loadAcct(); }, ACCT_SEC * 1000);

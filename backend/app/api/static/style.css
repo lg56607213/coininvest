@@ -468,8 +468,8 @@ table.pp button { padding: 3px 8px; font-size: 12px; }
 #odLegend { position: absolute; left: 8px; top: 4px; z-index: 5; font-family: var(--mono); font-size: 11.5px; pointer-events: none; }
 #odLegend b { font-weight: 500; } #odChartMsg { position: absolute; left: 8px; bottom: 30px; z-index: 5; font-size: 12px; color: var(--warn); pointer-events: none; }
 .odB { position: relative; display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 2px 6px; font-size: 12.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
-.odB span { position: relative; text-align: right; } .odB span:first-child { text-align: left; } .odB i { position: absolute; right: 0; top: 0; bottom: 0; opacity: .16; }
-.odB.ask span:first-child { color: var(--down); } .odB.ask i { background: var(--down); } .odB.bid span:first-child { color: var(--up); } .odB.bid i { background: var(--up); }
+.odB span { position: relative; text-align: right; } .odB span:first-of-type { text-align: left; } .odB i { position: absolute; right: 0; top: 0; bottom: 0; opacity: .16; }
+.odB.ask span:first-of-type { color: var(--down); } .odB.ask i { background: var(--down); } .odB.bid span:first-of-type { color: var(--up); } .odB.bid i { background: var(--up); }
 .odB.head { color: var(--dim); cursor: default; font-size: 11.5px; padding-bottom: 5px; } .odB:not(.head):hover { background: var(--panel); }
 .odMid { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 6px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 3px 0; }
 .odMid b { font-size: 17px; font-variant-numeric: tabular-nums; } .odMid small { color: var(--dim); font-size: 11.5px; }
@@ -492,4 +492,36 @@ button.odLong:hover, button.odShort:hover { filter: brightness(1.1); }
 .odModalBox { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; width: min(430px, 100%); box-sizing: border-box; }
 .odModalBox h4 { margin: 0 0 12px; font-size: 15px; } .odModalBox dl { gap: 7px 14px; font-size: 13px; }
 @media (max-width: 1180px) { .odDesk { grid-template-columns: minmax(0, 1fr) 300px; } .odChartCard { grid-column: 1 / -1; } }
-@media (max-width: 720px) { .odDesk { grid-template-columns: 1fr; } .odChartBox { min-height: 340px; } .odPx { font-size: 19px; } }
+.odChg { font-size: 13px; font-variant-numeric: tabular-nums; margin-left: -8px; } .odChartTog { display: none; font-size: 12px; padding: 4px 10px; } .odStats .odNote { grid-column: 1 / -1; }
+#odMsg { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 70; margin: 0; padding: 11px 16px; max-width: min(92vw, 520px); box-sizing: border-box;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px #000a; font-size: 13.5px; text-align: center; } #odMsg:empty { display: none; }
+.odCard { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; background: var(--panel); padding: 11px 12px; margin-top: 8px; }
+.odCard.long { border-left-color: var(--up); } .odCard.short { border-left-color: var(--down); } .odCard.open { border-color: var(--warn); border-left-color: var(--warn); }
+.odCard.open.long { border-left-color: var(--up); } .odCard.open.short { border-left-color: var(--down); }
+.odCardH { display: flex; align-items: center; gap: 2px; min-height: 26px; } .odCardH b { font-size: 15px; } .odCardH[data-odpick] { cursor: pointer; } .odCardR { margin-left: auto; font-size: 12px; }
+.odCardR button { padding: 5px 14px; font-size: 13px; } .odCard p { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.odPnl { display: flex; justify-content: space-between; margin: 8px 0 10px; } .odPnl div { display: flex; flex-direction: column; gap: 2px; } .odPnl div:last-child { text-align: right; }
+.odPnl small, .odKv small { color: var(--dim); font-size: 11.5px; } .odPnl b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.odKv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px 8px; font-size: 13px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+.odKv div { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; } .odKv div:nth-child(3n+2) { text-align: center; } .odKv div:nth-child(3n) { text-align: right; }
+.odActs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 12px; } .odActs button { padding: 10px 0; font-size: 13px; }
+/* 휴대폰: 위에 종목·가격, 그 아래 주문 칸(왼쪽)과 호가(오른쪽)를 나란히, 포지션은 카드. 차트는 [차트 보기]로 편다 */
+@media (max-width: 720px) {
+  #view-order { padding: 10px 10px calc(16px + env(safe-area-inset-bottom)); gap: 8px; }
+  .odTop { gap: 8px 10px; padding: 8px 10px; } .odTop #odSym { width: 100px; font-size: 16px; padding: 6px 7px; } .odPx { font-size: 19px; min-width: 0; } .odChg { margin-left: -5px; font-size: 12.5px; }
+  .odChartTog { display: inline-block; margin-left: auto; padding: 5px 9px; } #odLive { font-size: 12px; }
+  .odStats { order: 9; flex: 1 0 100%; display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px 12px; font-size: 12.5px; } .odStats small { font-size: 11px; }
+  .odDesk { grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr); grid-template-areas: "chart chart" "panel book"; gap: 8px; align-items: start; } .odDesk > .card { padding: 9px; }
+  .odChartCard { grid-area: chart; } .odBookCard { grid-area: book; } .odPanel { grid-area: panel; } .odDesk.nochart .odChartCard { display: none; }
+  .odChartBox { min-height: 280px; } #odIv button { padding: 6px 10px; }
+  .odBookCard { padding: 9px 4px !important; } .odB { grid-template-columns: 1fr auto; padding: 5px 5px; font-size: 12.5px; gap: 6px; } .odB span:last-child { display: none; }
+  .odB.head { padding-bottom: 6px; } .odMid { flex-direction: column; gap: 1px; padding: 7px 5px; } .odMid b { font-size: 16px; } .odMid small { font-size: 11px; }
+  .odType button { font-size: 15px; padding: 4px 0 9px; } .odLine { font-size: 12.5px; flex-wrap: wrap; gap: 2px 6px; }
+  .odF { font-size: 12.5px; margin-bottom: 9px; } .odF input { font-size: 16px; padding: 9px 8px; } .odIn button { padding: 0 8px; }
+  .odPct { gap: 3px; } .odPct button { padding: 8px 0; font-size: 12px; } .odChk { font-size: 13.5px; padding: 4px 0; }
+  .odPanel .odBtns { grid-template-columns: 1fr; } .odBtns button { padding: 13px 0; font-size: 15px; }
+  .odWallet { display: grid; grid-template-columns: 1fr 1fr; gap: 9px 8px; } .odWallet div { flex-direction: column; gap: 1px; } .odWallet small { display: none; }
+  #odTabs { gap: 20px; } #odTabs button { font-size: 15px; padding: 8px 0 10px; }
+  .odModal { align-items: flex-end; padding: 0; } .odModalBox { width: 100%; border-radius: 14px 14px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); max-height: 88vh; overflow: auto; }
+  .odModalBox h4 { font-size: 16px; } .odModalBox dl { font-size: 14.5px; gap: 9px 14px; } .odModalBox .odF input { font-size: 16px; padding: 10px; }
+}

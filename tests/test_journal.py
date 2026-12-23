@@ -79,9 +79,6 @@ def test_exchange_error_never_leaks_key(cfg):
 
 def test_key_rules(cfg, tmp_path):
     c = cfg.live.journal
-    j = _journal(cfg, tmp_path, FakeReader(_info(read_only=0, wallet=("Withdraw",))))
-    with pytest.raises(JournalError, match="출금·이체"):
-        j.set_key(0, KEY, SECRET)                                    # 출금 권한 키는 언제나 거절
     j = _journal(cfg, tmp_path, FakeReader(_info(read_only=0, ips=())))
     with pytest.raises(JournalError, match="서버 IP"):
         j.set_key(0, KEY, SECRET)                                    # 거래 권한 키는 서버 IP 에 묶여 있어야 한다
@@ -91,6 +88,15 @@ def test_key_rules(cfg, tmp_path):
         j.set_key(0, KEY, SECRET)
     assert j.status(0) == {"connected": False}                       # 거절된 키는 저장되지 않는다
     c.allow_trade_key = True
+    w = _journal(cfg, tmp_path, FakeReader(_info(read_only=0, wallet=("Withdraw",))))
+    c.allow_wallet_key = False
+    with pytest.raises(JournalError, match="출금"):
+        w.set_key(0, KEY, SECRET)
+    c.allow_wallet_key = True                                        # 허락하면 받는다. 그래도 서버 IP 에 묶인 것만
+    assert w.set_key(0, KEY, SECRET)["can_move_money"]
+    w.drop_key(0)
+    with pytest.raises(JournalError, match="서버 IP"):
+        _journal(cfg, tmp_path, FakeReader(_info(read_only=0, wallet=("Withdraw",), ips=()))).set_key(0, KEY, SECRET)
     st = j.set_key(0, KEY, SECRET)
     assert st["can_trade"] and not st["read_only"] and st["key_tail"] == KEY[-4:]
     ro = _journal(cfg, tmp_path, FakeReader(_info(read_only=1, wallet=("AccountTransfer",), ips=())))

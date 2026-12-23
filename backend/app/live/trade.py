@@ -146,7 +146,7 @@ class Trader:
     # ---- 공통 ----------------------------------------------------------------------
     def can_trade(self, uid: int) -> bool:
         st = self.j.status(uid)
-        return bool(self.c.enabled and st.get("connected") and st.get("can_trade") and not st.get("can_move_money"))
+        return bool(self.c.enabled and st.get("connected") and st.get("can_trade") and (self.j.c.allow_wallet_key or not st.get("can_move_money")))
 
     def _client(self, uid: int) -> BybitTrader:
         if not self.c.enabled:
@@ -154,7 +154,7 @@ class Trader:
         st = self.j.status(uid)
         if not st.get("connected"):
             raise TradeError("바이비트 키가 등록되어 있지 않습니다")
-        if not st.get("can_trade") or st.get("can_move_money"):
+        if not st.get("can_trade") or (st.get("can_move_money") and not self.j.c.allow_wallet_key):
             raise TradeError("등록된 키로는 주문할 수 없습니다(읽기 전용이거나 받을 수 없는 권한). 계약 거래 권한만 있는 키를 등록해 주세요")
         return self._factory(*self.j.secrets(uid))
 

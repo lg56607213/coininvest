@@ -410,6 +410,7 @@ class JournalCfg(BaseModel):
     server_ip: str = ""
     key_file: str = "journal.key"
     allow_trade_key: bool = False
+    allow_wallet_key: bool = False
     trade_key_require_ip: bool = True
     trading: TradeCfg = TradeCfg()
 

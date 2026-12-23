@@ -27,7 +27,7 @@ function renderKey(v) {
       <p style="margin:0 0 8px">바이비트 → 계정 → <b>API 관리</b>에서 키를 만들어 아래에 넣으면 거래 내역을 자동으로 가져옵니다(처음에는 최근 ${v.backfill_days}일, 그 뒤 ${v.sync_min}분마다).</p>
       <ul class="jnList"><li><b>기록만 볼 때</b>: 권한을 <b>읽기 전용</b>으로 만드세요. 주문·출금이 아예 되지 않는 키입니다.</li>
         ${v.allow_trade_key ? `<li><b>여기서 주문도 낼 때</b>: 읽기·쓰기 + <b>계약 거래(주문·포지션)</b> 권한만 켜고, IP 제한에 <b>${esc(ip)}</b> 만 넣으세요. 이 서버 밖에서는 쓸 수 없는 키가 됩니다.</li>` : ""}
-        <li><b>지갑(출금·이체) 권한이 있는 키는 받지 않습니다.</b> IP 를 묶지 않은 키는 바이비트가 90일 뒤 만료시킵니다${ip ? ` — 읽기 전용 키도 ${esc(ip)} 에 묶어 두면 만료되지 않습니다` : ""}.</li>
+        <li><b>지갑(출금·이체) 권한은 켜지 않는 것을 권합니다.</b> 코인레이더는 출금·이체를 하지 않지만, 그 권한이 있는 키는 새어 나갔을 때 피해가 커집니다. IP 를 묶지 않은 키는 바이비트가 90일 뒤 만료시킵니다${ip ? ` — 읽기 전용 키도 ${esc(ip)} 에 묶어 두면 만료되지 않습니다` : ""}.</li>
         <li>키는 암호화해 서버에만 저장하고 화면에는 끝 4자만 보입니다. 채팅·메신저에는 적지 마세요.</li></ul>
       <div class="ppRow"><input type="text" id="jnApiKey" placeholder="API 키" autocomplete="off" style="flex:1 1 220px">
         <input type="password" id="jnApiSecret" placeholder="API 비밀값(Secret)" autocomplete="new-password" style="flex:1 1 260px">

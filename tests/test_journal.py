@@ -79,6 +79,7 @@ def test_exchange_error_never_leaks_key(cfg):
 
 def test_key_rules(cfg, tmp_path):
     c = cfg.live.journal
+    c.trade_key_require_ip = True
     j = _journal(cfg, tmp_path, FakeReader(_info(read_only=0, ips=())))
     with pytest.raises(JournalError, match="서버 IP"):
         j.set_key(0, KEY, SECRET)                                    # 거래 권한 키는 서버 IP 에 묶여 있어야 한다

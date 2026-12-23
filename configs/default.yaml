@@ -377,7 +377,7 @@ live:
     key_file: "journal.key"     # 서버 비밀값이 없는 PC 에서만 쓰는 암호화 열쇠 파일(events_db 옆)
     allow_trade_key: true       # 거래 권한이 있는 키도 받는다(2026-12-23 지시 "주문까지 할 수 있게")
     allow_wallet_key: true      # 지갑(출금·이체) 권한이 섞인 키도 받는다(2026-12-23 지시 "그냥 해 어차피 출금안할거야"). 서버 IP 에 묶인 것만. 이 코드는 출금·이체 요청을 만들지 않는다
-    trade_key_require_ip: true  # 거래 권한 키는 server_ip 에 묶인 것만 받는다(키가 새도 다른 곳에서 쓰지 못하게)
+    trade_key_require_ip: false # true 면 거래 권한 키는 server_ip 에 묶인 것만 받는다(키가 새도 다른 곳에서 쓰지 못하게). 2026-12-23 지시 "일단 그냥 넣어줘 … 나중에 합쳐서 수정할거야"로 잠시 끔 — 다시 켤 것
     trading:                    # 주문(app.live.trade). 사람이 화면에서 확인하고 누른 주문만 보낸다. 자동 주문 없음
       enabled: true
       category: "linear"

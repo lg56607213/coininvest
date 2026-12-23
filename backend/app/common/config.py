@@ -381,6 +381,13 @@ class TradeCfg(BaseModel):
     history_max: int = 50
     book_depth: int = 25
     book_ttl_ms: int = 800
+    ws_private_url: str = "wss://stream.bybit.com/v5/private"
+    ws_book_depth: int = 50
+    ws_book_push_ms: int = 200
+    ws_ping_sec: float = 20
+    ws_retry_max_sec: float = 30
+    ws_auth_ttl_ms: int = 10_000
+    ws_account_fallback_sec: float = 5
 
 
 class JournalCfg(BaseModel):

@@ -66,6 +66,7 @@ from app.live.leading import lead_facts
 from app.live.paper import PaperBook, PaperError
 from app.live.journal import Journal, JournalError
 from app.live.trade import OrderBook, Trader
+from app.live.feed import TradeFeed
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
 from app.live.coininfo import CoinInfoService
@@ -1691,6 +1692,22 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     async def trade_book(symbol: str, request: Request) -> dict:
         _trade_mine(request)
         return await _jrun(order_book.get, symbol)
+
+    trade_feed = TradeFeed(jcfg.trading, agent.live.ws_url) if trader is not None else None
+
+    @app.get("/api/trade/stream", response_class=EventSourceResponse)
+    async def trade_stream(request: Request, symbol: str = "BTCUSDT") -> AsyncIterable[ServerSentEvent]:
+        """주문 화면의 실시간 통로: 호가·계좌 변동을 바뀌는 즉시 보낸다. 화면을 닫으면 거래소 연결도 끊는다."""
+        if not _trade_open(request):
+            yield ServerSentEvent(data={"message": "주문 기능은 열려 있지 않습니다"}, event="denied")
+            return
+        u = int((me(request) or {}).get("uid") or 0)
+        try:
+            keys = await asyncio.to_thread(journal.secrets, u)
+        except JournalError:
+            keys = None                                           # 키가 없으면 호가만 보낸다
+        async for event, data in trade_feed.run(symbol[:30], keys, lambda: trader.account(u)):
+            yield ServerSentEvent(data=data, event=event)
 
     @app.get("/api/trade/history")
     async def trade_history(request: Request) -> dict:

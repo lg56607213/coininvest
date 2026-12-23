@@ -3,10 +3,10 @@
 import { $, api, esc } from "./util.js";
 import { S, openSymbol } from "./state.js";
 
-const TZ = "Asia/Seoul", ACCT_SEC = 5, BOOK_MS = 1000, BOOK_ROWS = 12;
+const TZ = "Asia/Seoul", ACCT_SEC = 5, BOOK_MS = 1000, BOOK_ROWS = 12;      // ACCT_SEC·BOOK_MS 는 실시간 통로가 끊겼을 때의 주기 조회 간격
 const SIDE = { long: "롱", short: "숏" };
 const ACT = { order: "주문", close: "정리", cancel: "취소", stops: "익절·손절", leverage: "배율" };
-const J = { v: null, tab: "log", days: 0, open: new Set(), acct: null, book: null, sym: "BTCUSDT", pre: null, busy: false };
+const J = { v: null, tab: "log", days: 0, open: new Set(), acct: null, book: null, sym: "BTCUSDT", pre: null, busy: false, es: null, esSym: null, live: { book: false, private: false, error: null } };
 const when = (ms) => (ms ? new Date(ms).toLocaleString("ko-KR", { timeZone: TZ, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
 const usd = (n, d = 2) => (n == null ? "-" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ko-KR", { maximumFractionDigits: d })}`);
 const pct = (n) => (n == null ? "-" : `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.abs(n).toFixed(2)}%`);
@@ -90,11 +90,13 @@ function renderAcct() {
   const a = J.acct;
   if (!a) { $("jnAcct").innerHTML = '<div class="empty">계좌를 불러오는 중…</div>'; return; }
   const w = a.wallet, can = a.can_trade, k = (label, v, c = "") => `<div class="ppK"><span>${label}</span><b class="${c}">${v}</b></div>`;
-  const pos = tbl(["계약", "수량", "포지션 가치", "진입가", "시장가", "청산가", "미실현 손익", "익절 / 손절", ""], a.positions.map((p) =>
-    `<tr class="ppPos ${p.side}"><td><b class="big">${esc(p.symbol)}</b><span class="ppTag ${p.side}">${SIDE[p.side]}</span><span class="ppTag">${p.leverage ?? "-"}x</span></td>
+  const pos = tbl(["계약", "수량", "포지션 가치", "진입가", "지금 가격", "청산가", "미실현 손익", "익절 / 손절", ""], a.positions.map((q) => {
+    const now = S.rows.get(q.symbol), live = now && !now.stale && now.price && q.entry ? now.price : null;      // 레이더의 실시간 가격으로 손익을 바로 다시 센다(없으면 거래소가 준 값)
+    const p = live ? { ...q, mark: live, upnl: (live - q.entry) * q.size * (q.side === "long" ? 1 : -1) } : q;
+    return `<tr class="ppPos ${p.side}"><td><b class="big">${esc(p.symbol)}</b><span class="ppTag ${p.side}">${SIDE[p.side]}</span><span class="ppTag">${p.leverage ?? "-"}x</span></td>
       <td>${px(p.size)}</td><td>${usd(p.value)}</td><td>${px(p.entry)}</td><td>${px(p.mark)}</td><td>${px(p.liq)}</td><td><b class="${cls(p.upnl)}">${usd(p.upnl)} USDT</b></td>
       <td><span class="up">${px(p.tp)}</span> / <span class="down">${px(p.sl)}</span></td>
-      <td><button data-jnpick="${esc(p.symbol)}">호가</button>${can ? ` <button data-jnstops="${esc(p.symbol)}|${p.side}">익절·손절</button> <button data-jnclose="${esc(p.symbol)}|${p.side}|0.5">절반 정리</button> <button data-jnclose="${esc(p.symbol)}|${p.side}|1">전부 정리</button>` : ""}</td></tr>`),
+      <td><button data-jnpick="${esc(p.symbol)}">호가</button>${can ? ` <button data-jnstops="${esc(p.symbol)}|${p.side}">익절·손절</button> <button data-jnclose="${esc(p.symbol)}|${p.side}|0.5">절반 정리</button> <button data-jnclose="${esc(p.symbol)}|${p.side}|1">전부 정리</button>` : ""}</td></tr>`; }),
   "열려 있는 포지션이 없습니다.");
   const ord = tbl(["계약", "방식", "주문가", "수량(체결)", "발동가", "상태", "올린 시각", ""], a.orders.map((o) =>
     `<tr><td><b>${esc(o.symbol)}</b><span class="ppTag ${o.side || ""}">${o.side === "long" ? "매수" : "매도"}</span>${o.reduce_only ? '<span class="ppTag">정리 전용</span>' : ""}</td>
@@ -104,6 +106,9 @@ function renderAcct() {
     <h4 style="margin:14px 0 6px">포지션 (${a.positions.length})</h4>${pos}<h4 style="margin:14px 0 6px">걸린 주문 (${a.orders.length})</h4>${ord}`;
   $("jnForm").hidden = !can;
   $("jnNoTrade").hidden = can;
+  const lv = J.live;
+  $("jnLive").innerHTML = lv.private ? '<span class="up">● 실시간</span> <span class="dim">주문·체결·포지션 변동이 바뀌는 즉시 반영됩니다</span>'
+    : `<span class="down">● 실시간 아님</span> <span class="dim">${esc(lv.error || "연결하는 중이거나 끊겼습니다")} — ${ACCT_SEC}초마다 다시 읽습니다</span>`;
   $("jnLimit").textContent = `한 번에 ${usd(a.limits.max_order_usdt, 0)} USDT · 배율 ${a.limits.max_leverage}배까지. 주문은 확인 창에서 한 번 더 눌러야 나갑니다.`;
 }
 function renderBook() {
@@ -152,6 +157,22 @@ function render(v) {
   if (J.tab === "log" && !$("jnLog").contains(document.activeElement)) renderLog(v);      // 메모를 적는 중에는 다시 그리지 않는다
   if (J.tab === "stats") renderStats(v);
   if (J.tab === "trade") { renderAcct(); renderBook(); loadAcct(); }
+  stream();
+}
+// 실시간 통로: 주문 탭이 보이는 동안만 열어 둔다. 종목을 바꾸면 그 종목 호가로 다시 연다. 끊기면 브라우저가 알아서 다시 붙는다.
+function stream() {
+  const want = visible() && J.tab === "trade" && J.v?.trade_open && J.v.status.connected ? J.sym : null;
+  if (want === J.esSym) return;
+  J.es?.close(); J.es = null; J.esSym = want; J.live = { book: false, private: false, error: null };
+  if (!want) return;
+  const es = J.es = new EventSource(`/api/trade/stream?symbol=${encodeURIComponent(want)}`);
+  const on = (name, fn) => es.addEventListener(name, (e) => { if (J.es === es) fn(JSON.parse(e.data)); });
+  on("book", (b) => { J.book = b; renderBook(); });
+  on("account", (a) => { J.acct = a; renderAcct(); });
+  on("status", (s) => { J.live = s; if (J.acct) renderAcct(); });
+  on("fail", (x) => say(x.message));
+  on("denied", () => { es.close(); J.es = null; });
+  es.onerror = () => { if (J.es === es) { J.live = { book: false, private: false, error: null }; if (J.acct) renderAcct(); } };
 }
 const visible = () => $("view-journal").classList.contains("on");
 async function load() {
@@ -162,7 +183,7 @@ async function loadAcct() {
   try { J.acct = await api("/api/trade/account"); renderAcct(); renderHist((await api("/api/trade/history")).items); } catch (e) { say(e.message); }
 }
 async function loadBook() {
-  if (!visible() || J.tab !== "trade" || document.hidden) return;
+  if (!visible() || J.tab !== "trade" || document.hidden || J.live.book) return;      // 실시간으로 받고 있으면 묻지 않는다
   try { J.book = await api(`/api/trade/book?symbol=${encodeURIComponent(J.sym)}`); renderBook(); } catch { /* 다음 차례에 다시 받는다 */ }
 }
 async function act(fn, done) {
@@ -176,7 +197,7 @@ const refresh = () => { J.busy = false; return loadAcct(); };
 function pick(sym) {
   sym = (sym || "").trim().toUpperCase(); if (!sym) return;
   J.sym = sym.endsWith("USDT") ? sym : `${sym}USDT`; J.book = null; J.pre = null;
-  $("jnSym").value = J.sym; renderBook(); renderConfirm(); loadBook();
+  $("jnSym").value = J.sym; renderBook(); renderConfirm(); stream(); loadBook();
 }
 function usePrice(p) { $("jnType").value = "limit"; $("jnPrice").disabled = false; $("jnPrice").value = p; }
 
@@ -212,7 +233,8 @@ export function init() {
     const tr = t.closest("tr[data-jnid]");
     if (tr && !t.closest("button")) { const id = tr.dataset.jnid; J.open.has(id) ? J.open.delete(id) : J.open.add(id); tr.classList.toggle("open"); tr.nextElementSibling.hidden = !J.open.has(id); }
   });
-  setInterval(() => { if (visible() && J.tab === "trade" && !document.hidden) loadAcct(); }, ACCT_SEC * 1000);
+  setInterval(() => { if (visible() && J.tab === "trade" && !document.hidden && !J.live.private) loadAcct(); }, ACCT_SEC * 1000);
+  setInterval(() => { stream(); if (visible() && J.tab === "trade" && J.acct?.positions.length && !$("jnAcct").contains(document.activeElement)) renderAcct(); }, 1000);      // 손익을 실시간 가격으로 다시 센다. 다른 메뉴로 가면 통로를 닫는다
   setInterval(loadBook, BOOK_MS);
 }
 export function show() {

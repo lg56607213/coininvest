@@ -1,6 +1,7 @@
 """투자일지(app.live.journal)와 주문(app.live.trade) 테스트. 거래소에는 가지 않는다 — 가짜 응답으로 서명·키 판정·저장·주문 계산만 확인한다."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -11,6 +12,7 @@ import httpx
 import pytest
 
 from app.live.journal import BybitReader, Journal, JournalError, key_summary, stats, trade_row
+from app.live.feed import Book, TradeFeed, auth_message
 from app.live.trade import BybitTrader, OrderBook, TradeError, Trader
 
 from test_billing import _setup
@@ -333,3 +335,97 @@ def test_routes_admin_only_and_orders_need_screen_header(cfg, tmp_path, monkeypa
     assert admin.get("/api/journal?days=7").json()["trades"][0]["note"] == "메모"
     assert admin.post("/api/trade/preview", json={"symbol": "BTCUSDT", "side": "long", "amount_usdt": 100}, headers=hdr).status_code == 422   # 읽기 전용 키로는 주문 불가
     assert admin.delete("/api/journal/key").json()["status"] == {"connected": False}
+
+
+# ---- 실시간 통로 --------------------------------------------------------------------------
+def test_book_snapshot_then_delta():
+    b = Book("BTCUSDT")
+    delta = {"type": "delta", "ts": 2, "data": {"s": "BTCUSDT", "b": [["99", "0"], ["98.5", "3"]], "a": [["101", "0.5"]], "u": 7}}
+    assert b.apply(delta) is False                                                         # 처음 깔리기 전의 고침은 버린다
+    assert b.apply({"type": "snapshot", "ts": 1, "data": {"s": "BTCUSDT", "b": [["100", "1"], ["99", "2"]], "a": [["101", "1"], ["102", "4"]], "u": 5}})
+    assert b.apply({"type": "delta", "data": {"s": "ETHUSDT", "b": [["1", "1"]]}}) is False
+    assert b.apply(delta)
+    v = b.view(2)
+    assert v["bids"] == [[100.0, 1.0], [98.5, 3.0]] and v["asks"] == [[101.0, 0.5], [102.0, 4.0]] and v["ts"] == 2      # 수량 0 은 삭제, 있는 값은 고침, 없는 값은 넣음
+    assert b.apply({"type": "delta", "ts": 3, "data": {"s": "BTCUSDT", "b": [["50", "1"]], "a": [], "u": 1}}) and b.view(5)["bids"] == [[50.0, 1.0]]   # u=1 은 전체 다시 깔기
+
+
+def test_ws_auth_signature():
+    m = auth_message(KEY, SECRET, NOW, 10_000)
+    want = hmac.new(SECRET.encode(), f"GET/realtime{NOW + 10_000}".encode(), hashlib.sha256).hexdigest()
+    assert m == {"op": "auth", "args": [KEY, NOW + 10_000, want]}
+
+
+class FakeWS:
+    def __init__(self, msgs):
+        self.q, self.sent = asyncio.Queue(), []
+        for m in msgs:
+            self.q.put_nowait(json.dumps(m))
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def send(self, raw):
+        self.sent.append(json.loads(raw))
+
+    async def recv(self):
+        return await self.q.get()
+
+
+def test_feed_pushes_book_and_account_on_private_event(cfg):
+    c = cfg.live.journal.trading
+    c.ws_book_push_ms, c.ws_account_fallback_sec = 20, 999
+    pub = FakeWS([{"topic": "orderbook.50.BTCUSDT", "type": "snapshot", "ts": 1, "data": {"s": "BTCUSDT", "b": [["100", "1"]], "a": [["101", "2"]], "u": 2}}])
+    prv = FakeWS([{"success": True, "op": "auth"}, {"success": True, "op": "subscribe"}])
+    seen = {}
+
+    def conn(url, **kw):
+        seen[url] = kw
+        return prv if "private" in url else pub
+    calls = {"n": 0}
+
+    def account():
+        calls["n"] += 1
+        return {"n": calls["n"]}
+
+    async def go():
+        out, gen = [], TradeFeed(c, "wss://pub.test", conn, lambda: NOW).run("btcusdt", (KEY, SECRET), account)
+        async for ev in gen:
+            out.append(ev)
+            if ev[0] == "account" and ev[1]["n"] == 1:
+                prv.q.put_nowait(json.dumps({"topic": "execution", "data": [{"symbol": "BTCUSDT"}]}))     # 체결 소식이 오면
+            if ev[0] == "account" and ev[1]["n"] == 2:
+                break
+        await gen.aclose()
+        return out
+    out = asyncio.run(asyncio.wait_for(go(), 5))
+    names = [e[0] for e in out]
+    assert "book" in names and names.count("account") == 2                                 # 곧바로 계좌를 다시 읽어 보낸다(주기 조회를 기다리지 않는다)
+    assert next(e[1] for e in out if e[0] == "book")["bids"] == [[100.0, 1.0]]
+    assert any(e[0] == "status" and e[1]["private"] and e[1]["book"] for e in out)
+    assert pub.sent[0] == {"op": "subscribe", "args": ["orderbook.50.BTCUSDT"]}
+    assert prv.sent[0]["op"] == "auth" and prv.sent[1] == {"op": "subscribe", "args": ["order", "position", "execution", "wallet"]}
+    import socket
+    assert all(kw["family"] == socket.AF_INET for kw in seen.values())                     # 키를 묶은 IPv4 주소로만 나간다
+
+
+def test_feed_reports_rejected_auth_and_keeps_book(cfg):
+    c = cfg.live.journal.trading
+    c.ws_book_push_ms, c.ws_account_fallback_sec = 20, 999
+    pub = FakeWS([{"topic": "orderbook.50.BTCUSDT", "type": "snapshot", "ts": 1, "data": {"s": "BTCUSDT", "b": [["100", "1"]], "a": [], "u": 2}}])
+    prv = FakeWS([{"success": False, "ret_msg": "invalid api key"}])
+
+    async def go():
+        out, gen = [], TradeFeed(c, "wss://pub.test", lambda url, **kw: prv if "private" in url else pub, lambda: NOW).run("BTCUSDT", (KEY, SECRET), lambda: {})
+        async for ev in gen:
+            out.append(ev)
+            if any(e[0] == "book" for e in out) and any(e[0] == "status" and e[1]["error"] for e in out):
+                break
+        await gen.aclose()
+        return out
+    out = asyncio.run(asyncio.wait_for(go(), 5))
+    err = next(e[1]["error"] for e in out if e[0] == "status" and e[1]["error"])
+    assert "invalid api key" in err and KEY not in err and SECRET not in err and len(prv.sent) == 1      # 거절되면 구독하지 않고, 호가는 계속 온다

@@ -56,7 +56,8 @@ class BybitReader:
 
     def __init__(self, api_key: str, api_secret: str, cfg, client: httpx.Client | None = None, now_ms: Callable[[], int] | None = None):
         self._key, self._secret, self.c = api_key, api_secret.encode(), cfg
-        self._client = client or httpx.Client(base_url=cfg.base_url, timeout=cfg.timeout_sec)
+        # IPv4 로만 나간다: 키를 서버의 IPv4 주소(server_ip)에 묶으므로, IPv6 로 나가면 거래소가 'IP 가 다르다'고 거절한다
+        self._client = client or httpx.Client(base_url=cfg.base_url, timeout=cfg.timeout_sec, transport=httpx.HTTPTransport(local_address="0.0.0.0"))
         self._now = now_ms or (lambda: int(time.time() * 1000))
         self._skew = 0      # 거래소 시계 − 내 시계(ms). 시각이 어긋났다는 거절(BAD_TIME)을 받으면 한 번 맞춘다
 

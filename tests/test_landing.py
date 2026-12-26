@@ -38,8 +38,8 @@ def _db(path):
           (NOW - 2 * DAY_MS, "DDDUSDT", "rvol_5m", "이틀 전 신호"),            # 24시간 밖
           (NOW - 45 * MIN, "EEEUSDT", "u1", "사용자 조건 신호")]               # 레이더 규칙이 아니다
     con.executemany("INSERT INTO events(ts, symbol, rule, message) VALUES (?,?,?,?)", ev)
-    con.executemany("INSERT INTO advice_pos(id, symbol, side, entry_price, note, uid) VALUES (?,?,?,?,?,?)",
-                    [(1, "AEONUSDT", "short", 0.0171, "운영자 메모 비밀", 0), (2, "ZZZUSDT", "long", 1.0, "회원 메모", 7)])
+    con.executemany("INSERT INTO advice_pos(id, symbol, side, entry_price, held, note, uid) VALUES (?,?,?,?,?,?,?)",
+                    [(1, "AEONUSDT", "short", 0.0171, 1, "운영자 메모 비밀", 0), (2, "ZZZUSDT", "long", 1.0, 1, "회원 메모", 7)])
     runs = [(1, NOW - 3 * DAY_MS, "tp1", _plan("운영자 조언 한 줄"), NOW - 2 * DAY_MS, 0.01587),
             (1, NOW - 4 * DAY_MS, "sl", _plan("손절 난 조언"), NOW - 3 * DAY_MS, 0.0172),
             (1, NOW - 5 * DAY_MS, None, _plan("결과 안 난 조언"), None, None),
@@ -56,7 +56,11 @@ def test_showcase_counts_only_real_records(tmp_path):
     d = Showcase(db, clock=lambda: NOW).snapshot()
     assert d["ok"] and d["signals"] == 3 and d["symbols"] == 3                      # 24시간 안, 레이더 규칙만
     assert [r[1] for r in d["recent"]] == ["BBBUSDT", "CCCUSDT"]                     # 30분 지난 것만, 최신 순
-    assert d["record"] == {"decided": 2, "tp1": 1, "sl": 1, "since": NOW - 4 * DAY_MS, "total": 3}   # 회원(uid 7) 기록은 빼고 센다
+    rec = d["record"]
+    assert {k: rec[k] for k in ("decided", "tp1", "sl", "since", "total", "measured", "tp1_under_entry")} == {
+        "decided": 2, "tp1": 1, "sl": 1, "since": NOW - 4 * DAY_MS, "total": 3, "measured": 2, "tp1_under_entry": 0}   # 회원(uid 7) 기록은 빼고 센다
+    gain, loss = (0.0164 - 0.01587) / 0.0164 * 100, (0.0164 - 0.0172) / 0.0164 * 100      # 숏: 조언을 받은 가격(0.0164)에서 닿은 가격까지
+    assert abs(rec["avg_tp1_pct"] - gain) < 1e-9 and abs(rec["avg_sl_pct"] - loss) < 1e-9 and abs(rec["avg_pct"] - (gain + loss) / 2) < 1e-9
     assert d["sample"]["plan"]["headline"] == "운영자 조언 한 줄"
 
 
@@ -72,6 +76,46 @@ def test_landing_page_shows_company_and_never_member_data(cfg, tmp_path):
     assert "운영자 조언 한 줄" in html and "40분 전 신호" in html
     for s in ("회원 조언은 보이면 안 됨", "회원 메모", "운영자 메모 비밀", "방금 울린 신호", "사용자 조건 신호", "매수하라", "매도하라"):
         assert s not in html
+
+
+def _card(cfg, db):
+    html = landing_page(Showcase(db, clock=lambda: NOW).snapshot(), cfg.live.server.company, cfg.live.server.billing)
+    return html, html[html.index('<div class="res'):].split("</div>")[0]
+
+
+def test_take_profit_hit_below_entry_is_shown_as_loss(cfg, tmp_path):
+    """익절가에 먼저 닿았어도 진입가보다 손해면 초록색으로 보이지 않는다(2026-12-26: -8.5% 건이 성공처럼 보였다)."""
+    db = tmp_path / "events.sqlite"
+    _db(db)
+    con = sqlite3.connect(db)
+    con.execute("UPDATE advice_pos SET side = 'long', entry_price = 0.1926 WHERE id = 1")
+    con.execute("UPDATE advice_runs SET price = 0.17, outcome_price = 0.1763 WHERE pos_id = 1 AND outcome = 'tp1'")
+    con.commit(); con.close()
+    html, card = _card(cfg, db)
+    assert 'class="res loss"' in card and "진입가 대비 -8.5%" in card and "1차 익절가에 먼저 닿음" in card
+    assert "1건은 이미 손실 중이던 포지션" in html and "이긴 비율이 아닙니다" in html and "1건 평균 손익" in html
+
+
+def test_sample_is_latest_result_even_when_it_lost(cfg, tmp_path):
+    db = tmp_path / "events.sqlite"
+    _db(db)
+    con = sqlite3.connect(db)
+    con.execute("UPDATE advice_pos SET held = 0 WHERE id = 1")
+    con.execute("UPDATE advice_runs SET outcome_ms = ? WHERE pos_id = 1 AND outcome = 'sl'", (NOW - MIN,))
+    con.commit(); con.close()
+    _, card = _card(cfg, db)
+    assert 'class="res loss"' in card and "손절가에 먼저 닿음" in card and "분석 때 가격 대비 -4.9%" in card      # 진입 전이면 분석 때 가격 기준
+
+
+def test_record_without_prices_does_not_invent_numbers(cfg, tmp_path):
+    db = tmp_path / "events.sqlite"
+    _db(db)
+    con = sqlite3.connect(db)
+    con.execute("UPDATE advice_runs SET outcome_price = NULL")
+    con.commit(); con.close()
+    d = Showcase(db, clock=lambda: NOW).snapshot()
+    assert d["record"]["avg_pct"] is None and d["record"]["measured"] == 0
+    assert "+0.0" not in _card(cfg, db)[1]
 
 
 def test_landing_survives_missing_or_empty_db(cfg, tmp_path):

@@ -336,11 +336,11 @@ def test_conditions_shared_and_private(cfg, tmp_path):
     ids = lambda c: [x["id"] for x in c.get("/api/conditions").json()]
     spec = {k: v for k, v in admin.get("/api/conditions").json()[0].items() if k not in ("id", "summary", "explain", "auto", "mine", "shared")}
     adm_own = admin.post("/api/conditions", json=spec | {"name": "관리자 조건"}).json()["id"]
-    assert set(ids(user)) == {"u1", "u2"} and set(ids(admin)) == {"u1", "u2", adm_own}       # 1·2는 모두에게, 나머지는 만든 사람만
+    assert set(ids(user)) == {"u1"} and set(ids(admin)) == {"u1", "u2", adm_own}             # 1만 모두에게(2는 2026-12-26 에 뺌), 나머지는 만든 사람만
     shared = {x["id"]: x for x in user.get("/api/conditions").json()}
     assert shared["u1"]["shared"] and shared["u1"]["mine"] is False
     assert user.put("/api/conditions/u1", json={"desc": "x"}).status_code == 403             # 함께 쓰는 조건은 못 바꾼다
-    assert user.delete("/api/conditions/u2").status_code == 403
+    assert user.delete("/api/conditions/u1").status_code == 403 and user.delete("/api/conditions/u2").status_code == 404
     assert user.put(f"/api/conditions/{adm_own}", json={"desc": "x"}).status_code == 404     # 남의 조건은 없는 것으로
     assert user.post(f"/api/conditions/{adm_own}/run").status_code == 404
     assert admin.put("/api/conditions/u1", json={"desc": "관리자가 바꿈"}).status_code == 200  # 만든 사람(관리자)은 바꿀 수 있다
@@ -352,11 +352,11 @@ def test_conditions_shared_and_private(cfg, tmp_path):
     assert admin.put(f"/api/conditions/{cid}", json={"desc": "x"}).status_code == 404
     assert user.put(f"/api/conditions/{cid}", json={"desc": "바꿈"}).json()["desc"] == "바꿈"
 
-    # 자동 조회 설정도 각자: 관리자는 u2 가 기본으로 켜져 있고, 회원은 스스로 켜야 한다
+    # 자동 조회 설정도 각자: 처음부터 켜진 조건은 없고 스스로 켜야 한다
     auto = lambda c: {x["id"]: x for x in c.get("/api/alerts").json()["conds"]}
-    assert auto(admin)["u2"]["enabled"] is True and auto(user)["u2"]["enabled"] is False
-    assert user.post("/api/alerts/cond/u2", json={"enabled": True, "interval_min": 5}).status_code == 200
-    assert auto(user)["u2"]["interval_min"] == 5 and auto(admin)["u2"]["interval_min"] == cfg.user_conditions.auto.interval_min
+    assert auto(admin)["u2"]["enabled"] is False and auto(user)["u1"]["enabled"] is False and "u2" not in auto(user)
+    assert user.post("/api/alerts/cond/u1", json={"enabled": True, "interval_min": 5}).status_code == 200
+    assert auto(user)["u1"]["interval_min"] == 5 and auto(admin)["u1"]["interval_min"] == cfg.user_conditions.auto.interval_min
     assert user.post("/api/alerts/kind", json={"kind": "cond", "on": False}).status_code == 200
     kinds = lambda c: {x["key"]: x["on"] for x in c.get("/api/alerts").json()["kinds"]}
     assert kinds(user)["cond"] is False and kinds(admin)["cond"] is True

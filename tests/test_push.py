@@ -239,7 +239,7 @@ def test_alert_kinds_and_condition_auto_settings_api(cfg, tmp_path):
     d = c.get("/api/alerts").json()
     assert {k["key"]: k["on"] for k in d["kinds"]} == {"watch": True, "advice": True, "cond": True}
     u = {x["id"]: x for x in d["conds"]}
-    assert u["u2"]["enabled"] and u["u2"]["interval_min"] == 15 and not u["u1"]["enabled"]
+    assert not u["u2"]["enabled"] and u["u2"]["interval_min"] == 15 and not u["u1"]["enabled"]      # 처음부터 켜진 조건은 없다(2026-12-26)
     r = c.post("/api/alerts/cond/u1", json={"enabled": True, "interval_min": 5, "notify_empty": False})
     assert r.status_code == 200 and (r.json()["enabled"], r.json()["interval_min"], r.json()["notify_empty"]) == (True, 5, False)
     assert c.post("/api/alerts/cond/u1", json={"interval_min": 0}).status_code == 422

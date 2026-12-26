@@ -40,7 +40,7 @@ OPEN_PATHS = {"/login", "/signup", "/signup/code", "/signup/phone", "/find", "/l
 FREE_PATHS = {"/subscribe", "/api/me", "/api/me/password", "/api/notices"}
 FREE_PREFIXES = ("/api/billing", "/static/")
 FOOTER = ""
-AGREE_SOCIAL = '<p class="dim" style="margin-top:10px">구글·카카오로 시작하면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보처리방침</a>에 동의한 것으로 봅니다.</p>'                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)
+AGREE_SOCIAL = '<p class="dim" style="margin-top:10px">{names}로 시작하면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보처리방침</a>에 동의한 것으로 봅니다.</p>'                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)
 ADMIN_PREFIXES = ("/admin", "/api/admin/")
 OPEN_PREFIXES = ("/static/icons/", "/auth/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
 # 홈페이지 주소(site.home_hosts)에서도 그대로 여는 경로. 나머지 화면은 이용 화면 주소(site.app_url)로 보낸다.
@@ -319,6 +319,11 @@ def _social(social, verb: str) -> str:
     return f'<p class="or">또는</p><div class="social">{links}</div>'
 
 
+def _agree_social(social) -> str:
+    """동의 안내에는 지금 켜져 있는 간편 로그인만 적는다(버튼이 없는 제공자를 적지 않는다)."""
+    return AGREE_SOCIAL.format(names=html.escape("·".join(n for _, n in social))) if social else ""
+
+
 def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: dict | None = None, social=(), next: str = "") -> str:
     nxt = f'<input type="hidden" name="next" value="{html.escape(safe_next(next), quote=True)}">' if next and safe_next(next) != "/" else ""
     if not accounts:                                       # 계정 없이 비밀번호 하나로 잠그는 옛 방식
@@ -371,7 +376,7 @@ def signup_page(msg: str = "", form: dict | None = None, social=(), verify: bool
 <label>이름<input name="name" autocomplete="name" value="{_val(form, 'name')}" required></label>
 {_phone_fields(form, verify)}
 <label class="agree"><input type="checkbox" name="agree" value="1" required{' checked' if _val(form, 'agree') else ''}> <span>(필수) <a href="/terms" target="_blank">이용약관</a>과 <a href="/privacy" target="_blank">개인정보처리방침</a>에 동의하며 만 14세 이상입니다</span></label>
-<button type="submit">가입하기</button></form>{_social(social, "시작하기")}{AGREE_SOCIAL if social else ""}
+<button type="submit">가입하기</button></form>{_social(social, "시작하기")}{_agree_social(social)}
 <p class="links"><a href="/login">로그인 화면으로</a></p>""")
 
 

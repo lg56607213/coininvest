@@ -35,6 +35,31 @@ def _px(v) -> str:
     return f"{v:,.{d}f}".rstrip("0").rstrip(".")
 
 
+def _move(side: str, base, out) -> float | None:
+    """base 가격에서 out 가격까지의 손익(%). 배율·수수료는 넣지 않는다. 값이 없으면 None(0 으로 채우지 않는다)."""
+    if not base or not out:
+        return None
+    return (out - base) / base * 100 * (-1 if side == "short" else 1)
+
+
+def _tally(rows: list[tuple], total: int) -> dict | None:
+    """결과가 난 조언의 집계. 손익은 조언을 받은 순간의 가격에서 먼저 닿은 선까지로 잰다."""
+    if not rows:
+        return None
+    mean = lambda v: sum(v) / len(v) if v else None      # noqa: E731
+    pl: dict[str, list[float]] = {"tp1": [], "sl": []}
+    under = 0                                            # 익절가에 먼저 닿았지만 원래 진입가보다는 손해였던 보유 건
+    for _, outcome, side, entry, held, price, out in rows:
+        m = _move(side, price, out)
+        if m is not None:
+            pl[outcome].append(m)
+        own = _move(side, entry, out)
+        under += bool(outcome == "tp1" and held and own is not None and own < 0)
+    return {"decided": len(rows), "tp1": sum(r[1] == "tp1" for r in rows), "sl": sum(r[1] == "sl" for r in rows),
+            "since": min(r[0] for r in rows), "total": total, "tp1_under_entry": under, "measured": len(pl["tp1"]) + len(pl["sl"]),
+            "avg_pct": mean(pl["tp1"] + pl["sl"]), "avg_tp1_pct": mean(pl["tp1"]), "avg_sl_pct": mean(pl["sl"])}
+
+
 class Showcase:
     """운영 기록에서 소개 화면에 쓸 숫자를 읽는다. 요청마다 DB 를 읽지 않게 `ttl_sec` 동안 기억한다."""
 
@@ -73,18 +98,17 @@ class Showcase:
             record, sample = None, None
             if {"advice_runs", "advice_pos"} <= tabs:
                 own = "FROM advice_runs r JOIN advice_pos p ON p.id = r.pos_id WHERE COALESCE(p.uid, 0) = 0"
-                rec = con.execute(f"SELECT COUNT(*), SUM(r.outcome = 'tp1'), SUM(r.outcome = 'sl'), MIN(r.ts) {own} "
-                                  "AND r.outcome IN ('tp1', 'sl')").fetchone()
                 total = con.execute(f"SELECT COUNT(*) {own} AND r.plan IS NOT NULL").fetchone()[0]
-                if rec[0]:
-                    record = {"decided": rec[0], "tp1": rec[1] or 0, "sl": rec[2] or 0, "since": rec[3], "total": total}
-                row = con.execute("SELECT r.ts, p.symbol, p.side, p.entry_price, r.price, r.plan, r.outcome, r.outcome_ms, r.outcome_price "
-                                  f"{own} AND r.outcome = 'tp1' AND r.plan IS NOT NULL ORDER BY r.ts DESC LIMIT 1").fetchone()
+                record = _tally(con.execute(f"SELECT r.ts, r.outcome, p.side, p.entry_price, p.held, r.price, r.outcome_price {own} "
+                                            "AND r.outcome IN ('tp1', 'sl')").fetchall(), total)
+                # 예시는 고르지 않는다: 결과가 난 것 중 가장 최근 것을 이익이든 손실이든 그대로 보인다(2026-12-26 지시)
+                row = con.execute("SELECT r.ts, p.symbol, p.side, p.entry_price, r.price, r.plan, r.outcome, r.outcome_ms, r.outcome_price, p.held "
+                                  f"{own} AND r.outcome IN ('tp1', 'sl') AND r.plan IS NOT NULL ORDER BY r.outcome_ms DESC, r.id DESC LIMIT 1").fetchone()
                 if row:
                     plan = json.loads(row[5])
                     if isinstance(plan, dict) and plan.get("headline"):
                         sample = {"ts": row[0], "symbol": row[1], "side": row[2], "entry": row[3], "price": row[4], "plan": plan,
-                                  "outcome": row[6], "outcome_ms": row[7], "outcome_price": row[8]}
+                                  "outcome": row[6], "outcome_ms": row[7], "outcome_price": row[8], "held": bool(row[9])}
         finally:
             con.close()
         return {"ok": True, "now": now, "counts": counts, "signals": sum(c for _, c in counts), "symbols": n_sym,
@@ -169,8 +193,9 @@ h2{font-size:clamp(26px,3.1vw,38px);line-height:1.3;letter-spacing:-.02em;margin
 .ex{list-style:none;margin:0 0 16px;padding:0;font-size:13px}
 .ex li{display:grid;grid-template-columns:70px 1fr;gap:10px;padding:8px 0;border-top:1px solid var(--line);color:#c6ccd6}
 .ex li span{font-size:12px;color:var(--faint)}.ex li span.on{color:var(--warn)}
-.res{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;padding:12px 14px;border-radius:8px;background:rgba(47,194,138,.08);border:1px solid rgba(47,194,138,.3);font-size:14px}
-.res b{color:var(--up)}.res span{color:var(--dim)}
+.res{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;padding:12px 14px;border-radius:8px;background:var(--bg2);border:1px solid var(--line2);font-size:14px}
+.res span{color:var(--dim)}.res.gain{background:rgba(47,194,138,.08);border-color:rgba(47,194,138,.3)}.res.gain b{color:var(--up)}
+.res.loss{background:rgba(255,107,107,.08);border-color:rgba(255,107,107,.3)}.res.loss b{color:var(--down)}
 .steps{list-style:none;margin:0 0 28px;padding:0;counter-reset:s}
 .steps li{counter-increment:s;display:grid;grid-template-columns:34px 1fr;gap:12px;padding:16px 0;border-bottom:1px solid var(--line);color:var(--dim);font-size:15px}
 .steps li:first-child{border-top:1px solid var(--line)}
@@ -245,10 +270,11 @@ def _sample(d: dict) -> str:
         return ""
     p = s["plan"]
     entry, out = s["entry"], s["outcome_price"]
-    move = ""
-    if entry and out:
-        pct = (out - entry) / entry * 100 * (-1 if s["side"] == "short" else 1)
-        move = f" · 진입가 대비 {pct:+.1f}%"
+    # 보유 중이면 실제 진입가, 진입 전이면 분석을 받은 순간의 가격에서 잰다. 색은 어느 선에 닿았는지가 아니라 손익으로 정한다
+    pct = _move(s["side"], entry if s["held"] else s["price"], out)
+    move = "" if pct is None else f' · {"진입가" if s["held"] else "분석 때 가격"} 대비 {pct:+.1f}%'
+    tone = "" if pct is None else " gain" if pct > 0 else " loss"
+    hit = "1차 익절가에 먼저 닿음" if s["outcome"] == "tp1" else "손절가에 먼저 닿음"
     sl = (p.get("stop_loss") or {}).get("price") if isinstance(p.get("stop_loss"), dict) else None
     tp = p.get("take_profit_1") or p.get("take_profit")
     tp = tp.get("price") if isinstance(tp, dict) else None
@@ -262,7 +288,7 @@ def _sample(d: dict) -> str:
   <p class="head">{e(str(p.get("headline") or ""))}</p>
   <div class="lv"><div>손절가<b class="mono">{_px(sl)}</b></div><div>1차 익절가<b class="mono">{_px(tp)}</b></div><div>AI가 본 확률<b class="num">{e(str(prob)) + "%" if prob is not None else "-"}</b></div></div>
   <ul class="ex">{ex}</ul>
-  <div class="res">결과 <b>1차 익절가에 먼저 닿음</b><span class="num">{_kst(s["outcome_ms"], "%m.%d %H:%M")} · {_px(out)}{move}</span></div>
+  <div class="res{tone}">결과 <b>{hit}</b><span class="num">{_kst(s["outcome_ms"], "%m.%d %H:%M")} · {_px(out)}{move}</span></div>
 </div>"""
 
 
@@ -271,14 +297,20 @@ def _record(d: dict) -> str:
     if not r:
         return '<p class="sub">아직 결과가 난 조언이 없습니다. 결과가 나면 여기에 그대로 쌓입니다.</p>'
     pct = r["tp1"] / r["decided"] * 100
+    avg = "-" if r["avg_pct"] is None else f'{r["avg_pct"]:+.2f}%'
+    sides = "" if r["avg_tp1_pct"] is None or r["avg_sl_pct"] is None else (
+        f'익절가에 닿은 건은 평균 {r["avg_tp1_pct"]:+.2f}%, 손절가에 닿은 건은 평균 {r["avg_sl_pct"]:+.2f}%였습니다. ')
+    under = (f'익절가에 먼저 닿은 건 가운데 {r["tp1_under_entry"]:,}건은 이미 손실 중이던 포지션이라, 원래 진입가와 견주면 손해였습니다. '
+             if r["tp1_under_entry"] else "")
     return f"""<div class="big rv">
-  <div><b class="num">{r["total"]:,}</b><span>받은 조언</span></div>
   <div><b class="num">{r["decided"]:,}</b><span>결과가 난 조언</span></div>
   <div class="g"><b class="num">{r["tp1"]:,}</b><span>1차 익절가에 먼저 닿음</span></div>
   <div class="r"><b class="num">{r["sl"]:,}</b><span>손절가에 먼저 닿음</span></div>
+  <div><b class="num">{avg}</b><span>1건 평균 손익</span></div>
 </div>
 <p class="sub rv">결과가 난 {r["decided"]:,}건 가운데 {r["tp1"]:,}건({pct:.1f}%)은 1차 익절가에, {r["sl"]:,}건은 손절가에 먼저 닿았습니다.
-{_kst(r["since"], "%Y년 %m월 %d일")}부터 운영자가 실제로 받은 조언을 빼지 않고 센 숫자이고, 이 페이지를 열 때마다 새로 셉니다.
+이 비율은 이긴 비율이 아닙니다. 조언을 받은 가격에 들어가 먼저 닿은 가격에서 나왔다고 보면 1건 평균 손익은 {avg}입니다(배율과 수수료를 넣지 않은 값, {r["measured"]:,}건 기준). {sides}{under}</p>
+<p class="sub rv">{_kst(r["since"], "%Y년 %m월 %d일")}부터 운영자가 실제로 받은 조언을 빼지 않고 센 숫자이고, 이 페이지를 열 때마다 새로 셉니다.
 지난 결과가 다음 결과를 보장하지는 않습니다.</p>"""
 
 
@@ -370,7 +402,7 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
       <li><span><b>레이더가 모은 숫자를 AI가 함께 읽습니다</b>여러 주기의 캔들, 이동평균·RSI·볼린저밴드, 거래가 몰린 가격대, 미결제약정·펀딩비</span></li>
       <li><span><b>손절가·익절가와 먼저 정리할 신호가 나옵니다</b>들어간 뒤에도 서버가 계속 보다가, 그 가격에 닿거나 꺾이는 조짐이 보이면 알려 줍니다</span></li>
     </ol>
-    <p class="note rv">{"오른쪽은 운영자가 실제로 받은 분석 하나입니다. " if sample else ""}분석 1회에 충전금 {p_adv:,}원이 부과되고, 답을 받지 못하면 돌려 드립니다. 점수와 확률은 AI의 추정이며, 코인레이더는 주문을 대신하지 않습니다.</p>
+    <p class="note rv">{"함께 보이는 카드는 운영자가 받은 분석 중 가장 최근에 결과가 난 것입니다. 잘 맞은 것을 고르지 않습니다. " if sample else ""}분석 1회에 충전금 {p_adv:,}원이 부과되고, 답을 받지 못하면 돌려 드립니다. 점수와 확률은 AI의 추정이며, 코인레이더는 주문을 대신하지 않습니다.</p>
   </div>
   {sample}
 </div></section>

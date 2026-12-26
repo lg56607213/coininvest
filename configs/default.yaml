@@ -181,6 +181,15 @@ live:
       list_limit: 50
       records_nav_min: 5        # 끝난 기록이 이만큼 모이면 홈페이지 위쪽에 '회원 기록'을 건다
       blocked_words: ["리딩방", "리딩방송", "오픈채팅", "오픈톡", "카톡방", "단톡방", "텔레그램", "텔레방", "추천인코드", "레퍼럴", "셀퍼럴", "페이백", "원금보장", "수익보장", "씨발", "시발", "개새끼", "병신", "좆"]
+    diary:                      # 복기노트(2026-12-26 지시: 투자원칙 쓰기, 매매 느낌 기록, 복기). app.api.diary
+      enabled: true
+      max_rules: 10             # 지금 지키는 원칙 수 상한(내린 원칙은 세지 않는다)
+      rule_chars: 120
+      text_chars: 1000          # 이유 · 느낌 · 복기 글 한 칸
+      entries_per_day: 50
+      max_feels: 30             # 매매 하나에 덧붙이는 느낌 수
+      list_limit: 200           # 화면에 보내는 끝난 매매 수(새것부터). 모아 보기 숫자는 전부로 센다
+      few: 10                   # 건수가 이보다 적으면 화면에 '아직 적음'이라고 표시
     site:
       app_url: "https://r.coininvest.co.kr"
       home_hosts: ["coininvest.co.kr", "www.coininvest.co.kr"]

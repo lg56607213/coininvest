@@ -203,6 +203,18 @@ class ClubCfg(BaseModel):
     blocked_words: list[str] = []
 
 
+class DiaryCfg(BaseModel):
+    """복기노트(app.api.diary): 투자원칙 · 매매 느낌 · 복기. 본인에게만 보인다."""
+    enabled: bool = True
+    max_rules: int = 10
+    rule_chars: int = 120
+    text_chars: int = 1000
+    entries_per_day: int = 50
+    max_feels: int = 30
+    list_limit: int = 200
+    few: int = 10
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
@@ -212,6 +224,7 @@ class ServerCfg(BaseModel):
     site: SiteCfg = SiteCfg()
     admin: AdminCfg = AdminCfg()
     club: ClubCfg = ClubCfg()
+    diary: DiaryCfg = DiaryCfg()
 
 
 class BaselineCfg(BaseModel):

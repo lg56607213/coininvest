@@ -28,6 +28,7 @@
     <a href="#/paper" data-tab="paper" id="tabPaper" hidden>모의투자</a>
     <a href="#/order" data-tab="order" id="tabOrder" hidden>주문</a>
     <a href="#/journal" data-tab="journal" id="tabJournal" hidden>투자일지</a>
+    <a href="#/diary" data-tab="diary" id="tabDiary" hidden>복기노트</a>
     <a href="#/club" data-tab="club" id="tabClub" hidden>커뮤니티</a>
     <a href="#/alerts" data-tab="alerts">알림</a>
   </nav>
@@ -190,6 +191,34 @@
     <div class="card"><div class="ppTabs" id="odTabs"></div><div id="odPos"></div><div id="odOrd" hidden></div><div id="odHist" hidden></div></div>
     <p class="dim" style="margin:0">주문은 사람이 이 화면에서 누를 때만 나갑니다(누르면 확인 창이 한 번 더 뜹니다). AI 조언·모의 투자·조건 포착은 주문을 내지 않습니다. 끝난 거래는 [투자일지]에 자동으로 쌓입니다.</p>
     <div class="odModal" id="odModal" hidden><div class="odModalBox" id="odModalBox"></div></div>
+  </section>
+
+  <section class="view page" id="view-diary">
+    <p class="dim" style="margin:0">적은 내용은 나에게만 보입니다. 다른 회원에게도, 관리자 화면에도 나오지 않습니다.</p>
+    <p id="dyMsg" role="status"></p>
+    <div class="card dyRules">
+      <h4>내 투자원칙</h4>
+      <ol id="dyRules"></ol>
+      <form id="dyRule" class="cbForm"><input name="text" class="cbWide" autocomplete="off" required aria-label="새 원칙" placeholder="예: 손절가를 정하지 않으면 들어가지 않는다"><button type="submit">원칙 더하기</button></form>
+    </div>
+    <div class="card">
+      <h4>매매 적기</h4>
+      <form id="dyStart" class="dyForm">
+        <div class="cbForm">
+          <input id="dySym" name="symbol" type="search" placeholder="코인 이름 (예: BTC)" autocomplete="off" required aria-label="종목">
+          <span class="cbSide"><label><input type="radio" name="side" value="long" checked> 롱</label><label><input type="radio" name="side" value="short"> 숏</label></span>
+          <label>들어간 가격 <input name="entry" type="number" step="any" min="0" inputmode="decimal" placeholder="비워도 됩니다"></label><button type="button" id="dyNow">지금 시세 넣기</button>
+          <label>시각 <input name="at" type="datetime-local"></label>
+        </div>
+        <textarea name="why" rows="2" aria-label="들어간 이유" placeholder="왜 들어갔나요?"></textarea>
+        <div class="dyMoods" data-moods></div>
+        <textarea name="feel" rows="2" aria-label="들어갈 때 느낌" placeholder="들어갈 때 어떤 느낌이었나요?"></textarea>
+        <div><button type="submit" class="primary">적기</button></div>
+      </form>
+    </div>
+    <div class="card" id="dyOpenCard"><h4>들고 있는 매매</h4><div id="dyOpen"></div></div>
+    <div class="card"><h4>끝난 매매와 복기 <span id="dyWait"></span></h4><div id="dyDone"></div></div>
+    <div class="card"><h4>모아 보기</h4><div id="dyStat"></div></div>
   </section>
 
   <section class="view page" id="view-club">

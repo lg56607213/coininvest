@@ -24,7 +24,7 @@ input[type=search], input[type=text], input:not([type]) { background: var(--pane
 header { display: flex; align-items: center; gap: 14px; height: var(--head); padding: 0 14px;
   border-bottom: 1px solid var(--line); background: var(--panel); position: relative; }
 header h1 { font-size: 17px; margin: 0; color: var(--accent); white-space: nowrap; }
-#tabs { display: flex; gap: 2px; align-self: stretch; }
+#tabs { display: flex; gap: 2px; align-self: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #tabs a { display: flex; align-items: center; padding: 0 14px; color: var(--dim); font-size: 14px;
   border-bottom: 2px solid transparent; white-space: nowrap; }
 #tabs a:hover { color: var(--text); }
@@ -195,6 +195,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 @media (max-width: 900px) {
   header { gap: 8px; padding: 0 8px; overflow-x: auto; }
   header h1 { display: none; }
+  #tabs { flex: none; overflow: visible; }      /* 휴대폰은 머리줄 전체를 옆으로 민다 */
   #tabs a { padding: 0 9px; }
   #holdStrip { display: none; }
   #timelineBox { display: none; }
@@ -539,3 +540,14 @@ button.odLong:hover, button.odShort:hover { filter: brightness(1.1); }
 .cbItem { display: flex; gap: 14px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); } .cbItem > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .cbItem p { margin: 4px 0 0; } .cbPct { min-width: 72px; font-variant-numeric: tabular-nums; }
 .cbItem > button { font-size: 12px; padding: 3px 8px; }
 @media (max-width: 720px) { .cbWide { flex-basis: 100%; } }
+/* 복기노트 */
+#view-diary input[type=number], #view-diary input[type=datetime-local] { background: var(--panel2); color: var(--text); color-scheme: dark; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; } #dyWait:not(:empty) { margin-left: 10px; color: var(--warn); }
+#dyMsg { color: var(--down); margin: 0; } #dyMsg:empty { display: none; }
+#dyRules { margin: 0; padding-left: 22px; font-size: 15px; line-height: 1.6; } #dyRules li { padding: 4px 0; } #dyRules li > div { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; overflow-wrap: anywhere; } #dyRules:empty { display: none; }
+.dyForm { display: grid; gap: 8px; } .dyForm textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; } .dyForm label.dyL { display: grid; gap: 4px; color: var(--dim); }
+.dyMoods { display: flex; flex-wrap: wrap; gap: 6px; } .dyMoods label { border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; } .dyMoods input { position: absolute; opacity: 0; } .dyMoods label:has(:checked) { border-color: var(--warn); color: var(--warn); } .dyMoods label:has(:focus-visible) { outline: 2px solid var(--accent); }
+.dyItem { padding: 12px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .dyItem:first-child { border-top: 0; } .dyItem p { margin: 6px 0 0; } .dyItem .dyHead { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; } .dyItem details { margin-top: 8px; } .dyItem summary { cursor: pointer; color: var(--accent); } .dyItem details > form { margin-top: 8px; }
+.dyBtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .dyBtns button, #dyRules button { font-size: 12px; padding: 3px 8px; flex: none; }
+.dyCheck { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; } .dyCheck > span:last-child { display: flex; gap: 10px; }
+.dyTable { width: 100%; border-collapse: collapse; } .dyTable th, .dyTable td { text-align: left; padding: 7px 8px 7px 0; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: top; white-space: normal; } .dyTable thead th { color: var(--dim); font-size: 12px; }
+@media (max-width: 720px) { .dyForm input, .dyForm textarea, #dyRule input { font-size: 16px; } }

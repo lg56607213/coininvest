@@ -537,7 +537,7 @@ user_conditions:
   ta_flow_bars: 12              # "최근 흐름 구간"(등락·양봉 수·거래대금 추세) 길이
   ta_scan_max: 200              # 지표 항목이 든 조건은 실시간 항목을 통과한 종목 중 24시간 거래대금 상위 이만큼만 지표를 계산
   ta_stale_hours: 3             # 마지막 확정봉이 이보다 오래됐으면 지표 = 판단 불가
-  m5_bars: 520                  # 5분봉 기준 조건(interval "5")을 계산할 때 읽는 확정 5분봉 수(지표 준비 200 + 24시간 288 + 여유)
+  m5_bars: 2400                 # 5분봉 기준 조건(interval "5")을 계산할 때 읽는 확정 5분봉 수(7일 변동폭 2016 + 24시간 288 + 첫 신호 27 + 여유)
   m5_stale_bars: 2              # 마지막 확정 5분봉이 이 개수보다 더 밀렸으면 판단 불가
   m5_horizon_min: 60            # 5분봉 기준 조건의 과거 실측에서 결과를 볼 시간(성립한 봉 종가 → N분 뒤 종가)
   history_dir: "derived/cond_history"   # 조건별 과거 실측(app.research.cond_history) 결과 파일. storage.data_dir 아래

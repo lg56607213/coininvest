@@ -533,6 +533,32 @@ class CoinInfoCfg(BaseModel):
     unlock_links: list[dict[str, str]]
 
 
+class CalendarFeed(BaseModel):
+    name: str
+    url: str
+    members: bool = False           # false 면 관리자에게만 보인다
+
+
+class CalendarCfg(BaseModel):
+    """코인 일정 캘린더(app.live.calendar)."""
+    file: str
+    refresh_min: float = Field(gt=0)
+    timeout_sec: float
+    user_agent: str
+    feeds: list[CalendarFeed]
+    announce_name: str
+    announce_types: list[str]
+    symbol_name: str
+    symbol_url: str
+    news_keep_days: int
+    news_title_chars: int
+    title_chars: int
+    note_chars: int
+    max_events: int
+    paste_lines: int
+    ahead_days: int
+
+
 class ChartCfg(BaseModel):
     intervals: dict[str, int]
     default_interval: str
@@ -572,6 +598,7 @@ class LiveCfg(BaseModel):
     journal: JournalCfg = JournalCfg()
     push: PushCfg
     coin_info: CoinInfoCfg
+    calendar: CalendarCfg
     watch: WatchCfg
 
 

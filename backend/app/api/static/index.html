@@ -21,6 +21,7 @@
   <nav id="tabs">
     <a href="#/home" data-tab="home">코인 검색</a>
     <a href="#/radar" data-tab="radar">실시간 레이더</a>
+    <a href="#/calendar" data-tab="calendar">코인 일정</a>
     <a href="#/ta" data-tab="ta">투자기법</a>
     <a href="#/conditions" data-tab="conditions">검색조건</a>
     <a href="#/trades" data-tab="trades">추적관리</a>
@@ -191,6 +192,37 @@
     <div class="card"><div class="ppTabs" id="odTabs"></div><div id="odPos"></div><div id="odOrd" hidden></div><div id="odHist" hidden></div></div>
     <p class="dim" style="margin:0">주문은 사람이 이 화면에서 누를 때만 나갑니다(누르면 확인 창이 한 번 더 뜹니다). AI 조언·모의 투자·조건 포착은 주문을 내지 않습니다. 끝난 거래는 [투자일지]에 자동으로 쌓입니다.</p>
     <div class="odModal" id="odModal" hidden><div class="odModalBox" id="odModalBox"></div></div>
+  </section>
+
+  <section class="view page" id="view-calendar">
+    <div class="pagehead"><h2 id="clMonth"></h2><button type="button" id="clPrev">이전 달</button><button type="button" id="clToday">오늘</button><button type="button" id="clNextM">다음 달</button></div>
+    <div id="clKinds" role="group" aria-label="보일 종류"></div>
+    <p id="clMsg" role="status"></p>
+    <div id="clGrid"></div>
+    <div class="card" id="clDayCard"><h4 id="clDayName"></h4><div id="clDay"></div></div>
+    <div class="card"><h4>이 달에 다가오는 일정</h4><div id="clNext"></div></div>
+    <div class="card">
+      <details><summary>일정 한 건 넣기</summary>
+        <form id="clAdd" class="dyForm">
+          <div class="cbForm"><label>날짜 <input name="day" type="date" required></label><label>시각 <input name="time" type="time"></label>
+            <label>종류 <select name="kind"></select></label><input name="coin" type="text" autocomplete="off" placeholder="코인 (예: ONDO)" aria-label="코인"></div>
+          <input name="title" type="text" autocomplete="off" required placeholder="제목 (예: 메인넷 업그레이드)" aria-label="제목">
+          <input name="url" type="url" autocomplete="off" placeholder="출처 주소 (https://)" aria-label="출처 주소">
+          <input name="note" type="text" autocomplete="off" placeholder="메모" aria-label="메모">
+          <label class="clShared" hidden><input name="shared" type="checkbox"> 모든 회원에게 보이기</label>
+          <div><button type="submit" class="primary">넣기</button></div>
+        </form></details>
+      <details><summary>여러 건 붙여 넣기</summary>
+        <form id="clPaste" class="dyForm">
+          <p class="dim" style="margin:0">한 줄에 한 건씩, 날짜 | 종류 | 코인 | 제목 | 출처 주소 | 메모 순서로 적습니다. 주소와 메모는 비워도 됩니다. 엑셀에서 복사해 붙여도 됩니다.</p>
+          <textarea name="text" rows="5" required aria-label="붙여 넣을 일정" placeholder="2027-01-18 | 물량 해제 | ONDO | 연간 물량 해제 | https://…"></textarea>
+          <label class="clShared" hidden><input name="shared" type="checkbox"> 모든 회원에게 보이기</label>
+          <div><button type="submit" class="primary">모두 넣기</button></div>
+        </form></details>
+    </div>
+    <p class="dim" style="margin:0">날짜와 시각은 한국 시간입니다. 물량 해제 날짜는 집계 사이트를 견주어 적은 것이라 프로젝트 공지로 다시 확인하세요. 일정이 가격 방향을 뜻하지는 않습니다.</p>
+    <p class="dim" id="clFrom" style="margin:0"></p>
+    <p class="r1" id="clErr" style="margin:0"></p>
   </section>
 
   <section class="view page" id="view-diary">

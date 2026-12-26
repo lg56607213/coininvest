@@ -8,6 +8,7 @@ GET/POST /api/advisor…             투자 건 논의(키 상태·등록, 종�
 GET /api/advisor/latest · POST /api/advisor/auto · POST /api/advisor/{symbol}/review   자동 의견(알림·추적 등록 때)과 추적 카드 의견
 GET|POST /api/advice · POST /api/advice/{id}/refresh · PATCH|DELETE /api/advice/{id} · GET /api/advice/{id}/runs
                                    AI투자조언(포지션별 점수·손절가·익절가·AI 추정 확률, 꺾임 감시) — app.live.advice
+GET /api/calendar?month=2027-01 · POST /api/calendar/events · /api/calendar/paste · DELETE /api/calendar/events/{id}   코인 일정 캘린더 (app.live.calendar)
 GET /api/coin/{symbol}/info  코인 소개·유통량·거래소 공지 (app.live.coininfo)
 GET /api/conditions       사용자조건 목록 / POST /api/conditions/{id}/run 지금 실행
 GET /api/conditions/fields  조건에 쓸 수 있는 항목·값 범위 / POST /api/conditions/preview 저장 전 찾아보기
@@ -71,6 +72,7 @@ from app.live.trade import OrderBook, Trader
 from app.live.feed import TradeFeed
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
+from app.live.calendar import KINDS as CAL_KINDS, CalendarError, CoinCalendar
 from app.live.coininfo import CoinInfoService
 from app.live.klines import COLS as KLINE_COLS
 from app.live.klines import KlineService
@@ -270,6 +272,21 @@ class DiaryReview(BaseModel):
     checks: dict[int, bool] = {}
 
 
+class CalEvent(BaseModel):
+    when: str
+    kind: str
+    coin: str = ""
+    title: str
+    url: str = ""
+    note: str = ""
+    shared: bool = False
+
+
+class CalPaste(BaseModel):
+    text: str
+    shared: bool = False
+
+
 class NoteIn(BaseModel):
     text: str
 
@@ -363,7 +380,7 @@ class PaperDone(BaseModel):
 def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                coin_info: CoinInfoService | None = None, push: PushService | None = None,
                advisor: AdvisorService | None = None, oauth: OAuth | None = None, billing: Billing | None = None,
-               verify: PhoneVerify | None = None) -> FastAPI:
+               verify: PhoneVerify | None = None, calendar: CoinCalendar | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.loop = asyncio.get_running_loop()
@@ -372,6 +389,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
         expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
         papers = asyncio.create_task(paper_loop(), name="paper") if start_agent and paper is not None else None
+        cal = asyncio.create_task(calendar_loop(), name="calendar") if start_agent else None
         journals = asyncio.create_task(journal_loop(), name="journal") if start_agent and journal is not None else None
         try:
             yield
@@ -384,6 +402,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 papers.cancel()
             if journals:
                 journals.cancel()
+            if cal:
+                cal.cancel()
             if start_agent:
                 await agent.stop()
 
@@ -393,6 +413,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     chart_cfg = agent.live.chart
     coin_info = coin_info or CoinInfoService(agent.live.coin_info, agent.cfg.resolve(agent.live.events_db))
     events_db = agent.cfg.resolve(agent.live.events_db)
+    cal_cfg = agent.live.calendar
+    calendar = calendar or CoinCalendar(cal_cfg, events_db, agent.cfg.resolve(cal_cfg.file), lambda: agent.universe, coin_info.announcements)
+    app.state.calendar = calendar
     if auth.enabled and auth.accounts is None:       # 회원 계정. 처음이면 기존 사이트 비밀번호로 관리자 계정을 만든다
         auth.accounts = Accounts(auth.cfg, events_db, auth.secret)
         auth.accounts.bootstrap_admin(os.environ.get(ENV_ADMIN) or auth.cfg.admin_id, auth.pw_hash)
@@ -846,6 +869,14 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             out["targets"] += 1
             out["sent"] += r["sent"]
         return out
+
+    async def calendar_loop() -> None:                     # 캘린더에 실을 뉴스 제목을 주기적으로 모은다
+        while True:
+            try:
+                await asyncio.to_thread(calendar.refresh)
+            except Exception:
+                log.exception("calendar refresh failed")
+            await asyncio.sleep(cal_cfg.refresh_min * 60)
 
     async def expiry_loop() -> None:
         while True:
@@ -2108,7 +2139,38 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         symbol = symbol.upper()
         if symbol not in agent.symbols:
             raise HTTPException(404, f"감시 대상이 아닌 종목: {symbol}")
-        return await asyncio.to_thread(coin_info.get, symbol)
+        info = await asyncio.to_thread(coin_info.get, symbol)
+        return info | {"calendar": await asyncio.to_thread(calendar.upcoming, actor.uid(), symbol)}
+
+    # ---- 코인 일정 캘린더 (§9.44) -------------------------------------------------------
+    async def _cal(fn, *args) -> dict:
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except CalendarError as e:
+            raise HTTPException(422, str(e)) from None
+
+    def _cal_shared(request: Request, shared: bool) -> bool:
+        if shared and not _is_admin(request):
+            raise HTTPException(403, "모두에게 보이는 일정은 관리자만 넣을 수 있습니다")
+        return shared
+
+    @app.get("/api/calendar")
+    async def calendar_month(request: Request, month: str) -> dict:
+        admin = _is_admin(request)
+        return await _cal(calendar.month, actor.uid(), month, admin) | {"kinds": CAL_KINDS, "admin": admin}
+
+    @app.post("/api/calendar/events")
+    async def calendar_add(body: CalEvent, request: Request) -> dict:
+        return await _cal(calendar.add, actor.uid(), body.when, body.kind, body.coin, body.title, body.url, body.note, _cal_shared(request, body.shared))
+
+    @app.post("/api/calendar/paste")
+    async def calendar_paste(body: CalPaste, request: Request) -> dict:
+        return await _cal(calendar.paste, actor.uid(), body.text, _cal_shared(request, body.shared))
+
+    @app.delete("/api/calendar/events/{eid}")
+    async def calendar_delete(eid: int) -> dict:
+        await _cal(calendar.delete, actor.uid(), eid)
+        return {"ok": True}
 
     ta, uc_cfg = agent.cfg.research.ta, agent.cfg.user_conditions
 

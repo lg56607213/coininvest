@@ -471,6 +471,25 @@ live:
     unlock_links:               # 언락 일정은 무료 API가 없어 확인할 곳만 안내
       - {name: "Tokenomist", url: "https://tokenomist.ai"}
       - {name: "DefiLlama Unlocks", url: "https://defillama.com/unlocks"}
+  calendar:                     # 코인 일정 캘린더(2026-12-26 지시). app.live.calendar
+    file: "configs/calendar.yaml"   # 확인해 둔 일정(물량 해제 · 경제지표). 줄마다 출처 주소
+    refresh_min: 30             # 뉴스 제목을 다시 받는 간격
+    timeout_sec: 12
+    user_agent: "coin-radar-lab"
+    feeds:                      # 제목 · 시각 · 원문 주소만 모은다. members: false = 관리자에게만 보임
+      - {name: "미국 연준", url: "https://www.federalreserve.gov/feeds/press_monetary.xml", members: true}
+      - {name: "블록미디어", url: "https://www.blockmedia.co.kr/feed", members: false}      # 저작권 안내가 사전 서면 허가를 요구한다. 허가를 받은 뒤 true
+    announce_name: "바이비트 공지"
+    announce_types: ["new_crypto", "delistings", "maintenance_updates", "product_updates"]   # 이벤트 · 경품 공지는 뺀다
+    symbol_name: "바이비트 종목 정보"
+    symbol_url: "https://www.bybit.com/trade/usdt/{symbol}"
+    news_keep_days: 100
+    news_title_chars: 200
+    title_chars: 80
+    note_chars: 300
+    max_events: 500             # 한 사람이 넣어 둘 수 있는 일정 수
+    paste_lines: 100
+    ahead_days: 45              # 코인 상세 화면에 보이는 앞날
   chart:                        # 코인 상세 화면 캔들 차트 (/api/klines). 지표 기준값은 research.ta 를 쓴다
     intervals:                  # 주기 → 봉 길이(ms). "60"·"5"는 저장분+실시간, 나머지는 Bybit 공개 REST
       "5": 300000

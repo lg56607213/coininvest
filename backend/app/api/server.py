@@ -467,6 +467,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     def push_cond(done: list[dict]) -> None:       # 조건 자동 확인: 푸시만 보낸다(자동 의견 훅에는 넣지 않는다 = 사용료 없음)
         if push.ready:
             for d in done:                             # 조건을 돌린 그 회원의 기기로만
+                if user_conditions.is_hold(d["cond"]) and d["picks"] and not d["new"]:
+                    continue                           # 같은 급등이 이어지는 동안 확인할 때마다 다시 울리지 않게 한다
                 pb = getattr(app.state, "paper", None)     # 모의 자동 진입을 켠 조건은 1분마다 돌 수 있다 → 새로 걸린 종목이 있을 때만 알린다
                 if pb is not None and not d["new"] and not d["error"] and pb.auto_get(d.get("uid", 0), d["cond"].id)["enabled"]:
                     continue

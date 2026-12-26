@@ -1,6 +1,8 @@
 """5분봉 기준 조건(interval="5"): 항목 계산(app.research.m5), 실시간 판정과 과거 실측의 일치, 누수·결측, 보충 작업, API. 모의 데이터만 쓴다."""
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 import polars as pl
 import pytest
@@ -16,6 +18,7 @@ from app.storage.parquet_store import ParquetStore
 
 from conftest import T0
 from test_live_agent import SYM, FakeProvider, _agent
+from test_push import Sent, _svc
 
 M5 = m5.M5
 N = 900
@@ -176,3 +179,71 @@ def test_api_fields_preview_and_save_m5_condition(cfg):
     cid = saved["id"]
     assert c.put(f"/api/conditions/{cid}", json={"interval": "60", "top": 3}).json()["interval"] == "5"       # 주기는 바꿀 수 없다
     assert [p["symbol"] for p in c.post(f"/api/conditions/{cid}/run").json()["picks"]] == [SYM]
+
+
+def _burst(after_turnover: float, after_close: float, bars_after: int = 8) -> pl.DataFrame:
+    """조용하다가 15분에 6% 오른 뒤 bars_after 개가 지난 5분봉."""
+    n = N
+    close = np.full(n, 100.0) + np.tile([0.0, 0.05], n // 2)
+    to = np.full(n, 1e5)
+    s = n - bars_after - 3
+    close[s:s + 3] = [102.0, 104.0, 106.0]
+    to[s:s + 3] = 1e6
+    close[s + 3:], to[s + 3:] = after_close, after_turnover
+    op = np.r_[close[0], close[:-1]]
+    return _bars().with_columns(open=pl.Series(op), close=pl.Series(close), high=pl.Series(np.maximum(op, close)),
+                                low=pl.Series(np.minimum(op, close)), turnover=pl.Series(to))
+
+
+HOLD = [("burst_age_min", ">=", 30), ("burst_15m_pct", ">=", 4), ("burst_low_gap_pct", "<=", 15), ("hold_turnover_pct", ">=", 90), ("hold_rise_pct", ">=", 95)]
+
+
+def test_hold_after_burst_waits_30_minutes_and_drops_faded_moves(cfg):
+    t = cfg.research.ta
+
+    def hit(k):
+        v = m5.last_values(k, t)
+        return all(v[f] is not None and uc._cmp(v[f], o, x) for f, o, x in HOLD), v
+    ok, v = hit(_burst(1.2e6, 107.0))
+    assert ok and v["burst_age_min"] == 40 and v["burst_15m_pct"] == pytest.approx((106 / 100.05 - 1) * 100, abs=0.06)
+    assert v["hold_turnover_pct"] == pytest.approx(120, abs=0.01) and v["hold_rise_pct"] > 100
+    assert not hit(_burst(2e5, 107.0))[0]                            # 거래대금이 식음
+    assert not hit(_burst(1.2e6, 103.0))[0]                          # 오른 폭을 내줌
+    assert not hit(_burst(1.2e6, 106.0, bars_after=5))[0]            # 아직 25분: 30분이 지나야 한다
+    assert hit(_burst(1.2e6, 106.0, bars_after=6))[0]
+    assert not hit(_burst(1.2e6, 106.0, bars_after=25))[0]           # 2시간이 지나면 빠진다
+    k = _burst(1.2e6, 107.0)
+    hole = m5.last_values(k.filter(pl.col("open_time") != k["open_time"][N - 4]), t)
+    assert hole["hold_turnover_pct"] is None and not hit(k.filter(pl.col("open_time") != k["open_time"][N - 4]))[0]      # 빠진 봉이 있으면 판단 불가
+
+
+def test_hold_range_excludes_the_burst_itself(cfg):
+    v = m5.last_values(_burst(1.2e6, 107.0), cfg.research.ta)
+    assert v["range_7d_pct"] < 1                                     # 첫 신호로 생긴 변동폭은 넣지 않는다
+
+
+def test_hold_alert_fires_once_while_the_same_move_lasts(cfg, tmp_path, monkeypatch):
+    a, svc, sent = _agent(cfg), _svc(cfg, tmp_path, Sent()), []
+    create_app(a, start_agent=False, push=svc)
+    monkeypatch.setattr(svc, "send", lambda p, **kw: sent.append(p["title"]))
+    pick = {"symbol": SYM, "price": 1.0, "metrics": {"burst_age_min": 35.0}}
+    d = {"cond": _cond(HOLD), "picks": [pick], "error": None, "notify_empty": False, "ts": T0, "uid": 0}
+
+    def fire(x):
+        next(h for h in a.cond_hooks if h.__name__ == "push_cond")([x])
+        for th in threading.enumerate():
+            if th is not threading.current_thread() and th.daemon:
+                th.join(0.5)
+    fire(d | {"new": [SYM]})
+    fire(d | {"new": []})                                            # 같은 종목이 계속 맞는 동안에는 다시 울리지 않는다
+    assert sent == ["오분 · 1종목 조회"]
+    fire(d | {"cond": _cond([("chg_5m", ">=", 1)]), "new": []})      # 다른 조건은 예전 그대로
+    assert len(sent) == 2
+
+
+def test_hold_condition_brief_and_alert_only_for_new_symbols(cfg):
+    c = uc.validate(_cond(HOLD, rank_by="hold_turnover_pct"))
+    assert uc.is_hold(c) and not uc.is_hold(_cond([("chg_5m", ">=", 1)]))
+    brief = uc.pick_brief(c, {"metrics": {"burst_age_min": 40.0, "burst_15m_pct": 6.0, "hold_turnover_pct": 120.0, "hold_rise_pct": 117.0}})
+    assert brief == "첫 신호 뒤 40분, 15분 +6.0%, 거래대금 유지 120%, 상승분 유지 117%"
+    assert set(uc.explain(c)["meaning"]) >= {f for f, _, _ in HOLD}

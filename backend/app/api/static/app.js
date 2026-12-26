@@ -9,6 +9,7 @@ import * as trades from "./menu-trades.js";
 import * as advice from "./menu-advice.js";
 import * as alerts from "./menu-alerts.js";
 import * as paper from "./menu-paper.js";
+import * as diary from "./menu-diary.js";
 import * as club from "./menu-club.js";
 import * as journal from "./menu-journal.js";
 import * as order from "./menu-order.js";
@@ -16,7 +17,7 @@ import * as detail from "./detail.js";
 import * as push from "./push.js";
 import * as account from "./account.js";
 
-const VIEWS = { home, radar, ta, conditions, trades, advice, paper, order, journal, club, alerts };
+const VIEWS = { home, radar, ta, conditions, trades, advice, paper, order, journal, diary, club, alerts };
 let current = null, lastTab = "#/home", ready = false;
 
 function route() {

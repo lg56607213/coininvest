@@ -52,6 +52,7 @@ import secrets
 from app.api.accounts import AccountError, Accounts
 from app.api.adminops import AdminOps, OpsError
 from app.api.community import Club, ClubError
+from app.api.diary import Diary, DiaryError
 from app.api.oauth import PROVIDERS, OAuth, OAuthError
 from app.api.sms import PhoneVerify, SmsError
 from app.api import auth as auth_mod
@@ -236,6 +237,39 @@ class RecordEnd(BaseModel):
     after: str = ""
 
 
+class DiaryRule(BaseModel):
+    text: str
+
+
+class DiaryStart(BaseModel):
+    symbol: str
+    side: str
+    entry: float | None = None
+    entry_ms: int | None = None
+    why: str = ""
+    mood: str = ""
+    feel: str = ""
+
+
+class DiaryFeel(BaseModel):
+    mood: str = ""
+    text: str = ""
+
+
+class DiaryFinish(BaseModel):
+    exit: float | None = None
+    exit_ms: int | None = None
+    mood: str = ""
+    feel: str = ""
+
+
+class DiaryReview(BaseModel):
+    good: str = ""
+    bad: str = ""
+    next: str = ""
+    checks: dict[int, bool] = {}
+
+
 class NoteIn(BaseModel):
     text: str
 
@@ -389,6 +423,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     club_cfg = agent.live.server.club
     club = None if accounts is None or not club_cfg.enabled else Club(events_db, club_cfg)      # 회원 계정이 있을 때만
     app.state.club = club
+    diary_cfg = agent.live.server.diary
+    diary = None if accounts is None or not diary_cfg.enabled else Diary(events_db, diary_cfg)  # 회원 계정이 있을 때만
+    app.state.diary = diary
     advisor.meter = Meter(billing) if billing is not None else None
     auth_mod.FOOTER = pages.footer(company)
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
@@ -668,6 +705,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         u = me(request)
         bill = await asyncio.to_thread(billing.view, u) if billing is not None and u else None
         return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill, "paper": _paper_open(request), "club": club is not None,
+                "diary": diary is not None,
                 "journal": _journal_open(request), "trade": _trade_open(request)}
 
     DOC_CACHE = {"Cache-Control": "public, max-age=300"}
@@ -1148,6 +1186,57 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         sym = await _club(c.open_symbol, actor.uid(), rid)
         await _club(c.finish, actor.uid(), rid, body.after, _paper_prices([sym]).get(sym))
         return await club_board()
+
+    # ---- 복기노트: 투자원칙 · 매매 느낌 · 복기. 본인 것만 읽고 쓴다 (§9.41) -------------------
+    async def _diary(fn: str | None = None, *args) -> dict:
+        """한 가지를 하고 바뀐 노트 전체를 돌려준다."""
+        if diary is None:
+            raise HTTPException(404, "복기노트가 꺼져 있습니다")
+        uid = actor.uid()
+        try:
+            if fn:
+                await asyncio.to_thread(getattr(diary, fn), uid, *args)
+            return await asyncio.to_thread(diary.view, uid, _paper_prices)
+        except DiaryError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.get("/api/diary")
+    async def diary_view() -> dict:
+        return await _diary()
+
+    @app.post("/api/diary/rules")
+    async def diary_rule(body: DiaryRule) -> dict:
+        return await _diary("add_rule", body.text)
+
+    @app.delete("/api/diary/rules/{rid}")
+    async def diary_rule_drop(rid: int) -> dict:
+        return await _diary("drop_rule", rid)
+
+    @app.post("/api/diary/entries")
+    async def diary_start(body: DiaryStart) -> dict:
+        sym = body.symbol.strip().upper()
+        sym = f"{sym}USDT" if f"{sym}USDT" in agent.rows else sym          # 레이더에 없는 종목도 적을 수 있다(시세만 안 붙는다)
+        return await _diary("start", sym, body.side, body.entry, body.entry_ms, body.why, body.mood, body.feel)
+
+    @app.post("/api/diary/entries/{eid}/feels")
+    async def diary_feel(eid: int, body: DiaryFeel) -> dict:
+        return await _diary("feel", eid, body.mood, body.text)
+
+    @app.post("/api/diary/entries/{eid}/finish")
+    async def diary_finish(eid: int, body: DiaryFinish) -> dict:
+        return await _diary("finish", eid, body.exit, body.exit_ms, body.mood, body.feel)
+
+    @app.post("/api/diary/entries/{eid}/reopen")
+    async def diary_reopen(eid: int) -> dict:
+        return await _diary("reopen", eid)
+
+    @app.put("/api/diary/entries/{eid}/review")
+    async def diary_review(eid: int, body: DiaryReview) -> dict:
+        return await _diary("review", eid, body.good, body.bad, body.next, body.checks)
+
+    @app.delete("/api/diary/entries/{eid}")
+    async def diary_delete(eid: int) -> dict:
+        return await _diary("delete", eid)
 
     def _club_admin() -> dict:
         who = {u["uid"]: u for u in ({"uid": 0 if x["id"] == accounts.primary_admin_id() else x["id"], "username": x["username"], "name": x["name"]} for x in accounts.list())}

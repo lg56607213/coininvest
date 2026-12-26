@@ -257,7 +257,7 @@ def test_local_without_lock_has_no_accounts(cfg, monkeypatch):
     monkeypatch.delenv("COIN_RADAR_PASSWORD_HASH", raising=False)
     monkeypatch.delenv("COIN_RADAR_SESSION_SECRET", raising=False)
     c = TestClient(create_app(_agent(cfg), start_agent=False))
-    assert c.get("/api/me").json() == {"accounts": False, "user": None, "billing": None, "paper": True, "club": False, "journal": True, "trade": True}
+    assert c.get("/api/me").json() == {"accounts": False, "user": None, "billing": None, "paper": True, "club": False, "diary": False, "journal": True, "trade": True}
     assert c.get("/admin").status_code == 404 and c.get("/api/admin/users").status_code == 404
     assert c.get("/signup", follow_redirects=False).status_code == 303
 

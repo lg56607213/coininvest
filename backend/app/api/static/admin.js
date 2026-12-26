@@ -3,7 +3,7 @@
 import { $, api, esc, kstFull, kstShort } from "./util.js";
 
 const DAY = 86400000, KST = 9 * 3600000;
-const TABS = ["dash", "users", "pay", "access", "notice", "paper", "req"];
+const TABS = ["dash", "users", "pay", "access", "notice", "paper", "club", "req"];
 const ACTS = { pending: [["approve", "승인"], ["reject", "거절"]], active: [["suspend", "정지"]],
   suspended: [["restore", "정지 풀기"]], rejected: [["approve", "다시 승인"]] };
 const VIA = { google: "구글", kakao: "카카오" };
@@ -227,7 +227,25 @@ function renderReq() {
     || '<div class="empty">기다리는 요청이 없습니다</div>';
 }
 
-const RENDER = { dash: renderDash, users: renderUsers, pay: renderPay, access: renderAccess, notice: renderNotice, paper: renderPaper, req: renderReq };
+let CLUB = null;
+async function loadClub(path) {                         // 커뮤니티는 이 탭을 열 때만 따로 받는다
+  try { CLUB = await api(path || "/api/admin/club", path ? { method: "POST" } : undefined); drawClub(); say(path ? "처리했습니다." : "", true); }
+  catch (err) { say(err.message); }
+}
+function drawClub() {
+  $("clubRule").textContent = `신고가 ${CLUB.hide_at}건 쌓이면 저절로 가려집니다.`;
+  const n = CLUB.items.filter((r) => r.reports).length;
+  $("clubN").textContent = `${CLUB.items.length}건${n ? ` · 신고 대기 ${n}건` : ""}`;
+  $("clubList").innerHTML = table(["때", "회원", "어디", "내용", "신고", "상태", ""], CLUB.items.map((r) => `<tr><td>${kstShort(r.ms)}</td>
+    <td><b>${esc(r.nick)}</b> <span class="sub">${esc(r.name)} · ${esc(r.username)}</span></td>
+    <td>${r.kind === "comment" ? `댓글 · ${esc(r.story_name)}` : `기록 · ${esc(r.symbol)} ${r.side === "long" ? "롱" : "숏"} ${r.pct > 0 ? "+" : ""}${r.pct.toFixed(2)}%`}</td>
+    <td style="white-space:pre-wrap;min-width:220px">${esc(r.text)}</td><td>${r.reports ? `<b class="warn">${r.reports}건</b>` : "-"}</td><td>${r.state === "shown" ? "보임" : "가림"}</td>
+    <td>${r.state === "shown" ? `<button data-club="${r.kind}/${r.id}/hide">가리기</button>` : `<button data-club="${r.kind}/${r.id}/show">다시 보이기</button>`}${r.reports && r.state === "shown" ? ` <button data-club="${r.kind}/${r.id}/show">문제 없음</button>` : ""}</td></tr>`), "아직 글이 없습니다");
+}
+function renderClub() { if (CLUB) drawClub(); loadClub(); }
+document.addEventListener("click", (e) => { const p = e.target.dataset?.club; if (p) loadClub(`/api/admin/club/${p}`); });
+
+const RENDER = { club: renderClub, dash: renderDash, users: renderUsers, pay: renderPay, access: renderAccess, notice: renderNotice, paper: renderPaper, req: renderReq };
 function render(d) {
   if (d) D = d;
   if (!D) return;

@@ -28,6 +28,7 @@
     <a href="#/paper" data-tab="paper" id="tabPaper" hidden>모의투자</a>
     <a href="#/order" data-tab="order" id="tabOrder" hidden>주문</a>
     <a href="#/journal" data-tab="journal" id="tabJournal" hidden>투자일지</a>
+    <a href="#/club" data-tab="club" id="tabClub" hidden>커뮤니티</a>
     <a href="#/alerts" data-tab="alerts">알림</a>
   </nav>
   <div id="holdStrip"></div>
@@ -189,6 +190,25 @@
     <div class="card"><div class="ppTabs" id="odTabs"></div><div id="odPos"></div><div id="odOrd" hidden></div><div id="odHist" hidden></div></div>
     <p class="dim" style="margin:0">주문은 사람이 이 화면에서 누를 때만 나갑니다(누르면 확인 창이 한 번 더 뜹니다). AI 조언·모의 투자·조건 포착은 주문을 내지 않습니다. 끝난 거래는 [투자일지]에 자동으로 쌓입니다.</p>
     <div class="odModal" id="odModal" hidden><div class="odModalBox" id="odModalBox"></div></div>
+  </section>
+
+  <section class="view page" id="view-club">
+    <div class="card">
+      <h4>내 기록</h4>
+      <p id="cbTally"></p>
+      <form id="cbNick" class="cbForm"><label>별명 <input name="nick" autocomplete="off" placeholder="모두에게 보입니다" required></label><button type="submit">별명 정하기</button></form>
+      <form id="cbStart" class="cbForm" hidden>
+        <input id="cbSym" name="symbol" type="search" placeholder="코인 이름 (예: BTC)" autocomplete="off" required aria-label="종목">
+        <span class="cbSide"><label><input type="radio" name="side" value="long" checked> 롱</label><label><input type="radio" name="side" value="short"> 숏</label></span>
+        <input name="why" class="cbWide" placeholder="들어간 이유 (끝낸 뒤 함께 공개됩니다)" autocomplete="off" aria-label="들어간 이유">
+        <button type="submit" class="primary">지금 시세로 기록 시작</button>
+      </form>
+      <p id="cbMsg" role="status"></p>
+      <div id="cbOpen"></div>
+      <p class="dim" id="cbRule"></p>
+    </div>
+    <div class="card"><h4>회원 기록 (끝난 것만, 새것부터)</h4><div id="cbList"></div></div>
+    <div class="card"><h4>기법 이야기에 달린 댓글</h4><div id="cbTalk"></div></div>
   </section>
 
   <section class="view page" id="view-alerts">

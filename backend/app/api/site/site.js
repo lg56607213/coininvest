@@ -219,7 +219,35 @@
     open(false); if (location.hash) setTimeout(function () { window.scrollTo(0, 0); }, 0);
   }
 
-  book();
+  /* 댓글과 신고. 목록은 서버가 그린 것을 그대로 갈아 끼운다 */
+  function talk() {
+    function post(path, data) {
+      return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data || {}) }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) {
+          if (r.status === 401) throw new Error("로그인한 뒤에 할 수 있습니다.");
+          if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "처리하지 못했습니다. 잠시 뒤에 다시 해 주세요."); return d; });
+      });
+    }
+    $$(".talk form").forEach(function (f) {
+      f.addEventListener("submit", function (ev) {
+        ev.preventDefault(); var st = f.querySelector("[role=status]"), b = f.querySelector("button"); b.disabled = true; st.textContent = "";
+        post("/api/club/comments", { story: f.dataset.story, text: f.elements.text.value, nick: f.elements.nick ? f.elements.nick.value : "" }).then(function (d) {
+          f.parentNode.querySelector(".list").innerHTML = d.html; f.elements.text.value = "";
+          $$(".talk input[name=nick]").forEach(function (n) { n.closest("label").remove(); });
+        }).catch(function (e) { st.textContent = e.message; }).then(function () { b.disabled = false; });
+      });
+    });
+    document.addEventListener("click", function (ev) {
+      var b = ev.target.closest("button[data-del],button[data-report]"); if (!b) return;
+      if (b.dataset.del) {
+        if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "정말 지울까요?"; return; }
+        post("/api/club/comments/" + b.dataset.del + "/delete").then(function (d) { b.closest(".list").innerHTML = d.html; }).catch(function (e) { b.textContent = e.message; });
+      } else if (b.dataset.sure !== "1") { b.dataset.sure = "1"; b.textContent = "신고할까요?"; }
+      else { b.disabled = true; post("/api/club/report", { kind: b.dataset.kind || "comment", id: +b.dataset.report }).then(function () { b.textContent = "신고했습니다"; }).catch(function (e) { b.textContent = e.message; }); }
+    });
+  }
+
+  book(); talk();
   var raw = $("#bars"); if (!raw) return;
   var bars = JSON.parse(raw.textContent), again = [["#sheet", hero(bars)], ["#year", mine(bars)]];
   if (window.ResizeObserver) again.forEach(function (a) {      // 글꼴이 늦게 오거나 창 크기가 바뀌면 자리에 맞춰 다시 그린다

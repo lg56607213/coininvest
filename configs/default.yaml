@@ -162,6 +162,25 @@ live:
       notice_body_chars: 500
       notice_max_days: 90       # 공지 기간 상한(일). 0 = 내릴 때까지 계속
       note_chars: 1000
+    club:                       # 커뮤니티 1단계(2026-12-26 지시: 기법 이야기 댓글, 기록 인증). app.api.community
+      enabled: true
+      nick_min: 2
+      nick_max: 12
+      nick_change_days: 30      # 별명을 바꾼 뒤 이 날수가 지나야 다시 바꿀 수 있다
+      reserved_nicks: ["운영", "관리자", "코인레이더", "제이디엔드", "admin", "coinradar", "coininvest"]
+      comment_chars: 500
+      comments_per_day: 20
+      comment_gap_sec: 10       # 댓글을 이어 쓸 때 사이 간격(초)
+      note_chars: 200           # 기록에 붙이는 이유 · 돌아보는 말
+      records_per_day: 10
+      max_open: 5               # 한 사람이 동시에 열어 두는 기록 수
+      record_max_days: 30       # 이 날수 안에 끝내지 않으면 그때 시세로 닫는다(손실을 열어 둔 채 숨기지 못하게)
+      report_hide: 3            # 처리하지 않은 신고가 이만큼 쌓이면 저절로 가린다
+      report_chars: 200
+      reports_per_day: 20
+      list_limit: 50
+      records_nav_min: 5        # 끝난 기록이 이만큼 모이면 홈페이지 위쪽에 '회원 기록'을 건다
+      blocked_words: ["리딩방", "리딩방송", "오픈채팅", "오픈톡", "카톡방", "단톡방", "텔레그램", "텔레방", "추천인코드", "레퍼럴", "셀퍼럴", "페이백", "원금보장", "수익보장", "씨발", "시발", "개새끼", "병신", "좆"]
     site:
       app_url: "https://r.coininvest.co.kr"
       home_hosts: ["coininvest.co.kr", "www.coininvest.co.kr"]

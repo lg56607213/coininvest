@@ -3,7 +3,7 @@
 - 소개·분류·홈페이지·유통량: CoinGecko 공개 API(키 없음). 티커로 찾아 시가총액이 가장 큰 코인을 고른다.
   같은 티커를 쓰는 코인이 여럿일 수 있으므로 찾은 이름과 출처 주소를 항상 함께 돌려준다.
 - 거래소 공지: Bybit 공개 공지 목록에서 제목에 그 코인 티커가 들어간 것(상장폐지·신규 상장 등).
-- 언락 일정: 무료 공개 API가 없다. 날짜를 만들어 내지 않고, 아직 유통되지 않은 물량 비율과 확인할 곳만 알려 준다.
+- 언락 일정: 무료 공개 API가 없다. 날짜는 확인해 둔 것만 캘린더(app.live.calendar)에서 보이고, 여기서는 아직 유통되지 않은 물량 비율과 확인할 곳만 알려 준다.
 값이 없으면 None 으로 두고 화면이 "없음"으로 표시한다. 조회 실패는 error 에 담아 숨기지 않는다.
 """
 from __future__ import annotations
@@ -151,6 +151,10 @@ class CoinInfoService:
             got = got or items
         self._ann = (now, got, err)
         return got, err
+
+    def announcements(self) -> tuple[list[dict], str | None]:
+        """최근 거래소 공지 전체와 받지 못한 까닭(캘린더용). 같은 짧은 캐시를 쓴다."""
+        return self._announcements(now_ms())
 
     def get(self, symbol: str, now: int | None = None) -> dict:
         now = now or now_ms()

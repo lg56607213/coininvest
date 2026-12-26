@@ -44,6 +44,7 @@ class Instrument:
     launch_time: int
     funding_interval_min: int
     base_coin: str
+    delivery_time: int = 0          # 무기한 선물이면 상장폐지 예정 시각(ms). 예정이 없으면 0
 
 
 class MarketDataProvider(Protocol):
@@ -134,7 +135,8 @@ class BybitPublicProvider:
                     settle_coin=r.get("settleCoin", ""), status=r.get("status", ""),
                     symbol_type=r.get("symbolType", ""), launch_time=int(r.get("launchTime") or 0),
                     funding_interval_min=int(r.get("fundingInterval") or 0),
-                    base_coin=r.get("baseCoin", "")))
+                    base_coin=r.get("baseCoin", ""),
+                    delivery_time=int(r.get("deliveryTime") or 0)))
             cursor = res.get("nextPageCursor") or ""
             if not cursor:
                 break

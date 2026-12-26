@@ -174,6 +174,8 @@ function sched() {
   const c = D.coin; if (!c) return;
   const r = S.rows.get(D.sym) || {}, sp = c.supply || {}, items = [];
   if (r.next_funding_ms) items.push(`<div class="sched"><b>다음 펀딩 정산</b> ${kstShort(r.next_funding_ms)} · 현재 펀딩비 ${r.funding != null ? (r.funding * 100).toFixed(4) + "%" : "없음"}</div>`);
+  for (const e of c.calendar || []) items.push(`<div class="sched"><b>${esc(kstShort(e.start_ms).slice(0, e.all_day ? 7 : undefined))}</b> ${esc(e.title)}${e.sure ? "" : ' <span class="r1">날짜 확인 필요</span>'}
+      <div class="dim">${esc(e.note)}${e.url ? ` <a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">출처</a>` : ""}</div></div>`);
   let unlock = `<div class="sched"><b>유통 물량</b> `;
   if (c.found && sp.locked_pct != null) unlock += `아직 유통되지 않은 물량 <b class="${sp.locked_pct >= 50 ? "r2" : sp.locked_pct >= 20 ? "r1" : ""}">${sp.locked_pct}%</b>
       <div class="bar" title="유통 ${num(sp.circulating)} / 최대 ${num(sp.max ?? sp.total)}"><i style="width:${100 - sp.locked_pct}%"></i></div>

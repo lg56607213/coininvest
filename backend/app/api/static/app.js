@@ -3,6 +3,7 @@ import { $, kst } from "./util.js";
 import { S, on, emit } from "./state.js";
 import * as home from "./menu-home.js";
 import * as radar from "./menu-radar.js";
+import * as calendar from "./menu-calendar.js";
 import * as ta from "./menu-ta.js";
 import * as conditions from "./menu-conditions.js";
 import * as trades from "./menu-trades.js";
@@ -17,7 +18,7 @@ import * as detail from "./detail.js";
 import * as push from "./push.js";
 import * as account from "./account.js";
 
-const VIEWS = { home, radar, ta, conditions, trades, advice, paper, order, journal, diary, club, alerts };
+const VIEWS = { home, radar, calendar, ta, conditions, trades, advice, paper, order, journal, diary, club, alerts };
 let current = null, lastTab = "#/home", ready = false;
 
 function route() {

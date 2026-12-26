@@ -1,7 +1,7 @@
 // 투자기법: 코인을 검색해 고르면 그 코인에 여러 기법을 한꺼번에 적용해 보여 준다.
 //  - 한눈에: 기법별 지금 상태와 통념상 읽히는 방향
 //  - 주기별 대조: 같은 지표 기법을 15분·1시간·4시간·일봉에 적용
-//  - 기법 카드: 관측 수치와 통념상 해석
+//  - 기법 이야기 카드: 누가 왜 만들었나 · 보는 법 · 틀릴 때 + 고른 코인의 관측 수치와 통념상 해석(2026-12-26)
 //  - 분석 의견: 위 기법들을 종합한 에이전트 의견(코인을 고르면 받는다. 최근에 받은 것이 있으면 그것을 보여 준다)
 // 수치는 모두 서버가 확정봉으로 계산한 관측값이다. 신호별 과거 실측 비율(표본 수 포함)은 단계 B에서 붙인다.
 import { $, api, base, esc, fmtPrice, kstShort, pct, postJSON } from "./util.js";
@@ -14,6 +14,29 @@ const T = { sym: localStorage.getItem(LS), a: null, f: null, timer: null, seq: 0
 const TONE = { up: ["up", "▲"], down: ["down", "▼"], hot: ["r2", "●"], cold: ["accent", "●"], neutral: ["dim", "■"], na: ["dim", "?"] };
 const TONE_NAME = { up: "위쪽으로 읽힘", down: "아래쪽으로 읽힘", hot: "과열", cold: "과매도", neutral: "중립", na: "판단 불가" };
 const IV = { "5": "5분봉", "15": "15분봉", "60": "1시간봉", "240": "4시간봉", "D": "일봉" };
+let stories = null;                                   // 기법 이야기(/api/ta/stories, 공개 화면 /learn 과 같은 내용)
+async function loadStories() {
+  if (stories) return;
+  try { stories = (await api("/api/ta/stories")).stories; body(); } catch { /* 이야기를 못 받아도 관측 카드는 그대로 보인다 */ }
+}
+// 이야기 카드. secs = 고른 코인의 관측 카드 중 이 이야기로 읽는 것(없으면 이야기만)
+function storyCard(s, secs, bySec) {
+  const now = secs.map((x) => `<div class="stNow">${mark(x.tone)} <span class="dim">${esc(x.title)}</span><b>${esc(x.state)}</b></div>`).join("");
+  const own = secs.filter((x) => bySec.get(x.key) === s.id);           // 관측 수치는 대표 이야기 카드 한 곳에만 적는다
+  return `<div class="card tech story"><h3>${esc(s.name)}</h3><div class="dim">${esc(s.who)}</div>${s.svg}
+      <p class="stTag">${esc(s.tagline)}</p>
+      ${secs.length ? `<div class="stBox"><h4>지금 ${base(T.sym)} 차트에서는</h4>${now}${own.map((x) => `<ul>${x.facts.map((v) => `<li>${esc(v)}</li>`).join("")}</ul>${x.reading ? `<p class="reading">${esc(x.reading)}</p>` : ""}`).join("")}</div>` : ""}
+      <details data-story="${s.id}" ${openStory.has(s.id) ? "open" : ""}><summary>이야기와 보는 법</summary>
+        <p>${esc(s.story)}</p><h4>차트에서는 이렇게 봅니다</h4><ol>${s.how.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>
+        <h4>이럴 때 틀립니다</h4><p>${esc(s.miss)}</p><p class="dim">참고: ${esc(s.src)}</p></details></div>`;
+}
+const openStory = new Set();                          // 펼쳐 둔 이야기(관측값이 새로 와도 접히지 않게)
+function storyGrid(sections = []) {
+  const bySec = new Map(), sec = new Map(sections.map((x) => [x.key, x]));
+  for (const s of stories) if (s.id !== "livermore") for (const k of s.sections.slice(0, 1)) if (!bySec.has(k)) bySec.set(k, s.id);
+  return `<div class="tagrid">${stories.map((s) => storyCard(s, s.sections.map((k) => sec.get(k)).filter(Boolean), bySec)).join("")}</div>
+    <p class="dim" style="margin:0">그림은 설명하려고 그린 것이며 실제 시세가 아닙니다. 어느 방법도 늘 맞지는 않습니다.</p>`;
+}
 const mark = (tone) => `<span class="${TONE[tone][0]}" title="${TONE_NAME[tone]}">${TONE[tone][1]}</span>`;
 
 function chips() {
@@ -61,8 +84,7 @@ async function loadOpinion(request = false, force = false) {
 
 function body() {
   const a = T.a, f = T.f, box = $("taBody");
-  if (!T.sym) { box.innerHTML = `<div class="card"><div class="empty">위 검색칸(돋보기)에서 코인을 찾아 이름을 누르세요.<br>
-      이동평균·볼린저밴드·RSI·MACD·스토캐스틱·일목균형표·매물대·가격 채널·파동 구조·피보나치 되돌림·매수세를 그 코인에 적용해 보여 줍니다.</div></div>`; return; }
+  if (!T.sym) { box.innerHTML = `<div class="card"><div class="empty">위 검색칸(돋보기)에서 코인을 찾아 이름을 누르면, 아래 방법들을 그 코인의 차트에 그대로 대 봅니다.</div></div>${stories ? storyGrid() : ""}`; return; }
   if (!a) { box.innerHTML = `<div class="card"><div class="empty">${base(T.sym)}에 기법을 적용하는 중…</div></div>`; return; }
   if (a.error) { box.innerHTML = `<div class="card"><div class="empty">${esc(a.error)}</div></div>`; return; }
   const n = { up: 0, down: 0, hot: 0, cold: 0, neutral: 0, na: 0 }; for (const s of a.sections) n[s.tone]++;
@@ -82,8 +104,8 @@ function body() {
         <p class="dim" style="margin:8px 0 0">개수는 기법이 통념상 읽히는 방향을 센 것일 뿐 점수·확률이 아닙니다. 해석은 통념이며 예측이 아닙니다.</p></div>
       <div class="card"><h4>주기별 대조 — 같은 기법을 봉 주기만 바꿔 적용</h4>${frames}
         <p class="dim" style="margin:8px 0 0">짧은 주기와 긴 주기가 엇갈리면 통념상 긴 주기 흐름 안의 되돌림인지, 방향이 바뀌는 중인지 구분해서 봅니다.</p></div></div>
-    <div class="tagrid">${a.sections.map((s) => `<div class="card tech"><div class="techHead">${mark(s.tone)} <span class="dim">${esc(s.title)}</span><b>${esc(s.state)}</b></div>
-        <ul>${s.facts.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${s.reading ? `<p class="reading">${esc(s.reading)}</p>` : ""}</div>`).join("")}</div>
+    ${stories ? storyGrid(a.sections) : `<div class="tagrid">${a.sections.map((s) => `<div class="card tech"><div class="techHead">${mark(s.tone)} <span class="dim">${esc(s.title)}</span><b>${esc(s.state)}</b></div>
+        <ul>${s.facts.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>${s.reading ? `<p class="reading">${esc(s.reading)}</p>` : ""}</div>`).join("")}</div>`}
     <p class="dim" style="margin:0">각 신호가 과거 2년 동안 실제로 어땠는지(실측 비율·표본 수)는 다음 단계에서 이 화면에 붙입니다. 그때까지 숫자를 임의로 채워 두지 않습니다.</p>`;
 }
 
@@ -103,6 +125,7 @@ function choose(sym) {
 
 export function init() {
   attach($("taQ"), { onPick: choose });
+  $("taBody").addEventListener("toggle", (e) => { const id = e.target.dataset?.story; if (id) openStory[e.target.open ? "add" : "delete"](id); }, true);
   $("view-ta").addEventListener("click", (e) => {
     const t = e.target.closest("[data-ta], [data-open], [data-adv], [data-taop]"); if (!t) return;
     if (t.dataset.taop) loadOpinion(true, true); else if (t.dataset.ta) choose(t.dataset.ta); else if (t.dataset.open) openSymbol(t.dataset.open); else advisor.open(t.dataset.adv);
@@ -114,7 +137,7 @@ export function init() {
 }
 export function show() {
   if (T.sym && S.rows.size && !S.rows.has(T.sym)) T.sym = null;       // 종목 목록을 받기 전에는 판단하지 않는다
-  chips(); head(); opinion(); body(); load(); loadOpinion();        // 메뉴를 다시 열 때는 저장된 의견만 보여 준다(새로 부르지 않음)
+  loadStories(); chips(); head(); opinion(); body(); load(); loadOpinion();        // 메뉴를 다시 열 때는 저장된 의견만 보여 준다(새로 부르지 않음)
   clearInterval(T.timer);
   T.timer = setInterval(load, (S.chart?.analysis_refresh_sec || 60) * 1000);
 }

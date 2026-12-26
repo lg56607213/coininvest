@@ -9,7 +9,7 @@ import sqlite3
 
 from fastapi.testclient import TestClient
 
-from app.api.landing import DAY_MS, Showcase, landing_page
+from app.api.landing import _ON_CHART, _SITE, DAY_MS, MIN_BARS, ChartFeed, Showcase, landing_page
 
 from test_accounts import NEW, _app
 
@@ -125,6 +125,37 @@ def test_landing_survives_missing_or_empty_db(cfg, tmp_path):
     assert c.biz_no in html and "아직 결과가 난 조언이 없습니다" in html
 
 
+def test_chart_first_and_ai_is_secondary(cfg):
+    """2026-12-26 지시: 거장의 말과 맞춤형 기술적 분석이 먼저, AI투자조언은 보조. 인용에는 출처가 붙는다."""
+    c, b = cfg.live.server.company, cfg.live.server.billing
+    html = landing_page({"ok": False}, c, b, ai_model=cfg.live.advice.model)
+    at = [html.index(x) for x in ("차트에서 보입니다</h1>", 'id="mine"', 'id="radar"', 'id="advice"', 'id="record"')]
+    assert at == sorted(at) and "보조 기능" in html
+    assert "(1922) 1장" in html and "(1923) 1장" in html and "(1940) 6장" in html and "이 서비스와 관계가 없습니다" in html
+    assert "클로드 페이블" in html and "클로드" not in landing_page({"ok": False}, c, b, ai_model="other")   # 모르는 모델이면 이름을 지어내지 않는다
+
+
+def test_front_chart_uses_real_bars_or_none(cfg):
+    """첫 화면 차트는 받은 일봉 그대로다. 받지 못하거나 빠진 봉이 있으면 시세처럼 보이는 것을 그리지 않는다."""
+    c, b = cfg.live.server.company, cfg.live.server.billing
+    bars = [[NOW + i * DAY_MS, 100.0, 110.0, 90.0, 105.5, 1e9] for i in range(MIN_BARS)]
+    asked = []
+    feed = ChartFeed(lambda *a: asked.append(a) or {"bars": bars, "gaps": 0}, "BTCUSDT")
+    assert feed.snapshot() is feed.snapshot() and len(asked) == 1 and asked[0][:2] == ("BTCUSDT", "D")      # 방문자마다 거래소에 묻지 않는다
+    html = landing_page({"ok": False}, c, b, chart=feed.snapshot())
+    got = json.loads(html.split('id="bars">')[1].split("</script>")[0])
+    assert got == bars and 'id="sheet"' in html and 'id="rule"' in html
+    js = (_SITE / "site.js").read_text(encoding="utf-8")
+    assert all(f'data-id="{i}"' in html and f"{i}: function" in js for i in _ON_CHART)
+
+    def boom(*_):
+        raise OSError("거래소 응답 없음")
+    for get in (boom, lambda *_: {"bars": bars[:10], "gaps": 0}, lambda *_: {"bars": bars, "gaps": 3}):
+        assert ChartFeed(get, "BTCUSDT").snapshot() is None
+    plain = landing_page({"ok": False}, c, b, chart=None)
+    assert 'id="bars"' not in plain and 'id="sheet"' not in plain and "제시 리버모어 방식" in plain
+
+
 def test_guest_root_and_intro(cfg, tmp_path):
     app, _ = _app(cfg, tmp_path)
     guest, user = TestClient(app), TestClient(app)
@@ -136,3 +167,22 @@ def test_guest_root_and_intro(cfg, tmp_path):
     assert user.post("/signup", data=NEW, follow_redirects=False).status_code == 303
     assert "/static/app.js" in user.get("/").text                                   # 로그인하면 / 는 앱 화면
     assert "내 화면으로" in user.get("/intro").text
+
+
+def test_stories_are_public_and_match_sections(cfg, tmp_path):
+    """기법 이야기: 로그인 없이 읽고, 이야기가 가리키는 관측 카드가 실제로 있다. 매매 지시 문구는 쓰지 않는다."""
+    import re
+    from pathlib import Path
+    from app.live import analysis
+    from app.live.stories import STORIES
+    src = Path(analysis.__file__).read_text(encoding="utf-8")
+    keys = set(re.findall(r'_(?:sec|na)\("(\w+)"', src))
+    assert {k for s in STORIES for k in s["sections"]} == keys and len(keys) == 11          # 관측 카드 11개가 모두 어느 이야기엔가 붙는다
+    assert len({s["id"] for s in STORIES}) == len(STORIES)
+    for s in STORIES:
+        assert s["src"] and s["miss"] and len(s["how"]) == 3
+        assert not re.search("매수하|매도하|사세요|파세요|승률|수익을 보장", s["story"] + s["miss"] + " ".join(s["how"]))
+    app, _ = _app(cfg, tmp_path)
+    r = TestClient(app).get("/learn", follow_redirects=False)
+    assert r.status_code == 200 and "제시 리버모어 방식" in r.text and "엘리어트 파동이론" in r.text and "이럴 때 틀립니다" in r.text
+    assert TestClient(app).get("/api/ta/stories").status_code == 401

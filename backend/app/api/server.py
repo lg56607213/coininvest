@@ -55,7 +55,7 @@ from app.api.oauth import PROVIDERS, OAuth, OAuthError
 from app.api.sms import PhoneVerify, SmsError
 from app.api import auth as auth_mod
 from app.api import landing, pages
-from app.api.landing import Showcase
+from app.api.landing import ChartFeed, Showcase
 from app.api.billing import Billing, BillingError, Meter, StoryPay
 from app.api.auth import ENV_ADMIN, ENV_TOOL, Auth, AuthMiddleware, client_ip, find_page, host_of, login_page, parse_form, phone_page, safe_next, signup_page
 from app.common import actor
@@ -78,6 +78,7 @@ from datetime import datetime, timedelta, timezone
 from app.live import push as push_mod
 from app.live.push import PushService
 from app.live.signals import RULE_LABELS
+from app.live.stories import STORIES
 from app.live.watch import WATCH_GROUPS, WATCH_LABELS
 
 STATIC = Path(__file__).parent / "static"
@@ -992,26 +993,38 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                           "analysis_refresh_sec": agent.live.analysis.refresh_sec}}
 
     showcase = Showcase(events_db)                   # 소개 화면 숫자(운영 기록에서 읽고 5분 기억)
+    front_chart = ChartFeed(klines.get, agent.live.advice.btc_symbol)      # 소개 화면 차트(실제 일봉, 10분 기억)
 
     @app.get("/", response_model=None)
     async def index(request: Request):
         if request.scope.get("state", {}).get("guest"):      # 로그인 전이거나 홈페이지 주소이면 서비스 소개
-            return _landing(request)
+            return _landing(request, await asyncio.to_thread(front_chart.snapshot))
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "private, no-cache"})
 
-    def _landing(request: Request) -> HTMLResponse:
+    def _landing(request: Request, chart: dict | None) -> HTMLResponse:
         token = request.cookies.get(auth.cfg.cookie_name)
         user = auth.user(token) if auth.enabled and auth.accounts is not None else None
         signed = user is not None or bool(auth.enabled and auth.accounts is None and auth.valid(token))
         resp = HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg, logged_in=signed,
-                                                 app=auth.app_prefix(host_of(request.headers))), headers={"Cache-Control": "no-cache"})
+                                                 app=auth.app_prefix(host_of(request.headers)), ai_model=agent.live.advice.model, chart=chart),
+                            headers={"Cache-Control": "no-cache"})
         if user is not None and auth.cookie_domain(host_of(request.headers)):
             _set_cookie(resp, request, user)                 # 주소를 나누기 전에 로그인한 사람도 이용 화면 주소에서 다시 로그인하지 않게
         return resp
 
     @app.get("/intro", include_in_schema=False)
     async def intro(request: Request) -> HTMLResponse:
-        return _landing(request)
+        return _landing(request, await asyncio.to_thread(front_chart.snapshot))
+
+    @app.get("/learn", include_in_schema=False)
+    async def learn(request: Request) -> HTMLResponse:
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
+        return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers))),
+                            headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/ta/stories")
+    async def ta_stories() -> dict:
+        return {"stories": STORIES}
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
     async def manifest() -> FileResponse:

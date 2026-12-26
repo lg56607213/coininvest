@@ -286,6 +286,13 @@ table.frames th, table.frames td { padding: 7px 8px; border-bottom: 1px solid va
 table.frames th { color: var(--dim); font-weight: 500; white-space: nowrap; }
 table.frames td:first-child { color: var(--dim); white-space: nowrap; }
 table.frames tr:last-child td { border-bottom: 0; }
+.story h3 { margin: 0; font-size: 16px; } .story h4 { margin: 12px 0 4px; } .story p, .story ol { font-size: 13px; line-height: 1.6; margin: 6px 0 0; } .story ol { padding-left: 18px; }
+.story .stTag { font-size: 14px; font-weight: 600; } .story .stBox { margin-top: 10px; padding-top: 4px; border-top: 1px solid var(--line); } .story details { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.stNow { display: flex; gap: 6px; font-size: 13px; padding: 2px 0; } .stNow b { margin-left: auto; text-align: right; font-weight: 600; }
+.stsvg { display: block; width: 100%; height: auto; margin-top: 10px; background: #10151c; border-radius: 6px; } .stsvg .l { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.stsvg .g { fill: none; stroke: #5b6675; stroke-width: 1; stroke-dasharray: 4 4; } .stsvg .g.s { stroke: #f0b54a; stroke-width: 1.6; stroke-dasharray: none; } .stsvg .g.v { stroke: #3d4859; stroke-width: 9; stroke-dasharray: none; }
+.stsvg .g.p { stroke: #33404f; stroke-width: 10; stroke-dasharray: none; } .stsvg .b { fill: rgba(90, 169, 255, .12); } .stsvg .d { fill: #10151c; stroke: var(--text); stroke-width: 1.5; }
+.stsvg .t { fill: #7d8796; font-size: 10px; } .stsvg .m { fill: var(--text); font-size: 11px; font-weight: 600; }
 .techHead { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: 13px; }
 .techHead b { font-weight: 600; margin-left: auto; text-align: right; }
 /* ---- 논의 창 (advisor.js) ---- */

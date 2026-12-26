@@ -78,6 +78,7 @@ from datetime import datetime, timedelta, timezone
 from app.live import push as push_mod
 from app.live.push import PushService
 from app.live.signals import RULE_LABELS
+from app.live.stories import STORIES
 from app.live.watch import WATCH_GROUPS, WATCH_LABELS
 
 STATIC = Path(__file__).parent / "static"
@@ -1004,7 +1005,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         user = auth.user(token) if auth.enabled and auth.accounts is not None else None
         signed = user is not None or bool(auth.enabled and auth.accounts is None and auth.valid(token))
         resp = HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg, logged_in=signed,
-                                                 app=auth.app_prefix(host_of(request.headers))), headers={"Cache-Control": "no-cache"})
+                                                 app=auth.app_prefix(host_of(request.headers)), ai_model=agent.live.advice.model),
+                            headers={"Cache-Control": "no-cache"})
         if user is not None and auth.cookie_domain(host_of(request.headers)):
             _set_cookie(resp, request, user)                 # 주소를 나누기 전에 로그인한 사람도 이용 화면 주소에서 다시 로그인하지 않게
         return resp
@@ -1012,6 +1014,16 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     @app.get("/intro", include_in_schema=False)
     async def intro(request: Request) -> HTMLResponse:
         return _landing(request)
+
+    @app.get("/learn", include_in_schema=False)
+    async def learn(request: Request) -> HTMLResponse:
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
+        return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers))),
+                            headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/ta/stories")
+    async def ta_stories() -> dict:
+        return {"stories": STORIES}
 
     @app.get("/manifest.webmanifest", include_in_schema=False)
     async def manifest() -> FileResponse:

@@ -1,6 +1,8 @@
 """공개 소개 화면(로그인하지 않은 방문자가 / 에 오면 보는 페이지, /intro 는 누구나).
 
 2026-12-18 지시: "코인 투자는 정보를 잘 모르고 하는 경우가 많은데, 기술적 분석이라도 도움을 받으면서 하라는 것"이 핵심.
+2026-12-26 지시: 거장들의 말과 "모든 것은 차트에서 보인다"를 앞세운다. 하는 일의 핵심은 기술적 분석을 회원 기준에 맞춰 짜고 찾아 주는 것이고 AI투자조언은 보조다.
+인용은 원문을 확인한 저작권 만료 책에서만 쓴다(번역은 우리가 했다). 이름은 출처로만 쓰고 추천·제휴처럼 보이게 하지 않는다.
 화면의 숫자와 예시는 모두 운영 기록에서 그대로 읽는다(지어내지 않는다).
   - 레이더: 모두가 같이 보는 레이더 신호(events, RULE_LABELS 규칙만). 실시간은 회원 기능이라 `delay_min` 분 전 것까지만 보인다.
   - AI투자조언 예시·실측: 대표 관리자(uid 0)가 실제로 받은 조언과, 가격이 익절가·손절가 중 어디에 먼저 닿았는지의 대조 결과.
@@ -17,6 +19,7 @@ from pathlib import Path
 
 from app.common.config import BillingCfg, CompanyCfg
 from app.live.signals import RULE_LABELS
+from app.live.stories import STORIES
 
 DAY_MS = 86_400_000
 SIDE = {"long": "롱", "short": "숏"}
@@ -160,16 +163,33 @@ h1{font-size:clamp(32px,4.4vw,52px);line-height:1.22;letter-spacing:-.025em;marg
 .sig p{grid-column:2;margin:0;color:var(--dim);line-height:1.5}
 .frame .foot{padding:10px 16px;font-size:12px;color:var(--faint);border-top:1px solid var(--line);background:var(--bg2)}
 section.blk{padding:clamp(72px,12vh,128px) 0;border-bottom:1px solid var(--line)}
-.eyebrow{font-size:13px;color:var(--faint);margin:0 0 14px;font-weight:600;letter-spacing:.04em}
 h2{font-size:clamp(26px,3.1vw,38px);line-height:1.3;letter-spacing:-.02em;margin:0 0 18px;font-weight:700}
 .sub{color:#c6ccd6;max-width:38em;margin:0 0 40px}
 .two{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:56px;align-items:start}
-.why .say{font-size:clamp(24px,3.2vw,40px);line-height:1.4;letter-spacing:-.02em;font-weight:600;max-width:22em;margin:0 0 56px}
-.why .say span{color:var(--faint)}
-.rows{border-top:1px solid var(--line)}
-.row{display:grid;grid-template-columns:180px minmax(0,1fr) minmax(0,1.3fr);gap:32px;padding:22px 0;border-bottom:1px solid var(--line)}
-.row h3{margin:0;font-size:15px}.row p{margin:0;color:var(--dim);font-size:15px}.row p b{color:var(--text);font-weight:600}
-.row .x{text-decoration:line-through;text-decoration-color:var(--faint);color:var(--faint)}
+.said{margin:0 0 28px;padding:2px 0 2px 18px;border-left:2px solid var(--accent);max-width:34em}
+.said p{margin:0;font-size:17px;color:var(--text)}.said cite{display:block;font-style:normal;font-size:13px;color:var(--faint);margin-top:6px}
+.masters{border-top:1px solid var(--line)}
+.masters figure{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:20px 56px;margin:0;padding:36px 0;border-bottom:1px solid var(--line)}
+.masters blockquote{margin:0;font-size:clamp(21px,2.3vw,28px);line-height:1.45;letter-spacing:-.015em;font-weight:600}
+.masters blockquote small{display:block;font-size:14px;line-height:1.55;font-weight:400;letter-spacing:0;color:var(--faint);margin-top:12px}
+.masters figcaption{font-size:15px;color:var(--dim)}.masters figcaption b{display:block;color:var(--text);margin-bottom:4px}
+.masters figcaption cite{display:block;font-style:normal;font-size:13px;color:var(--faint);margin-top:12px}
+.stsvg{display:block;width:100%;height:auto}.stsvg .l{fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
+.stsvg .g{fill:none;stroke:var(--faint);stroke-width:1;stroke-dasharray:4 4}.stsvg .g.s{stroke:var(--warn);stroke-width:1.6;stroke-dasharray:none}
+.stsvg .g.v{stroke:#3d4859;stroke-width:9;stroke-dasharray:none}.stsvg .g.p{stroke:#33404f;stroke-width:10;stroke-dasharray:none}
+.stsvg .b{fill:rgba(90,169,255,.12)}.stsvg .d{fill:var(--bg);stroke:var(--text);stroke-width:1.5}.stsvg .t{fill:var(--faint);font-size:10px}.stsvg .m{fill:var(--text);font-size:11px;font-weight:600}
+.shelf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-bottom:28px}
+.shelf a{display:block;text-decoration:none;background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:18px;transition:border-color .15s}
+.shelf a:hover{border-color:var(--accent)}.shelf b{display:block;font-size:18px;margin-top:14px}.shelf span{display:block;color:var(--dim);font-size:15px}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}.toc a{font-size:14px;text-decoration:none;color:#c6ccd6;border:1px solid var(--line2);border-radius:8px;padding:7px 12px}.toc a:hover{border-color:var(--accent)}
+.story{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,.8fr);gap:24px 56px;align-items:start;padding:64px 0;border-bottom:1px solid var(--line);scroll-margin-top:60px}
+.story h2{margin-bottom:4px}.story .who{color:var(--faint);font-size:14px;margin:0 0 18px}.story .tagline{font-size:19px;font-weight:600;margin:0 0 12px}
+.story p{color:#c6ccd6;margin:0 0 20px}.story h3{font-size:15px;margin:0 0 8px}.story ol{margin:0 0 22px;padding-left:20px;color:#c6ccd6}.story li{margin-bottom:6px}
+.story .pic{background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:18px;position:sticky;top:84px}.story .pic small,.story .src{color:var(--faint);font-size:12px}
+.cond{list-style:none;margin:0 0 16px;padding:0;border-top:1px solid var(--line)}
+.cond li{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line);font-size:15px;color:#c6ccd6}
+.cond li b{white-space:nowrap;font-weight:600;color:var(--text)}
+h3.mid{font-size:22px;letter-spacing:-.015em;margin:72px 0 14px}
 .rules{border-top:1px solid var(--line)}
 .rule{display:grid;grid-template-columns:minmax(0,1fr) 96px;gap:6px 16px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line);font-size:15px}
 .rule .bar2{grid-column:1/-1;height:3px;background:var(--line);border-radius:2px;overflow:hidden}
@@ -231,7 +251,8 @@ footer p{margin:0 0 4px}
 @media (prefers-reduced-motion:reduce){[data-enter],.rv{opacity:1;transform:none;animation:none;transition:none}.live:before{animation:none}.rule .bar2 i{transition:none}}
 @media (max-width:900px){
 .nav{display:none}.hero .wrap,.two{grid-template-columns:1fr;gap:40px}
-.row{grid-template-columns:1fr;gap:6px}.big{grid-template-columns:repeat(2,minmax(0,1fr))}.big div:nth-child(2){border-right:0}
+.masters figure,.story,.shelf{grid-template-columns:1fr;gap:6px}.shelf{gap:14px}.story{padding:44px 0;gap:20px}.story .pic{position:static;order:-1}
+.masters figure{gap:18px;padding:28px 0}.big{grid-template-columns:repeat(2,minmax(0,1fr))}.big div:nth-child(2){border-right:0}
 .big div:nth-child(3){padding-left:0}.big div:nth-child(n+3){border-top:1px solid var(--line)}
 .price{grid-template-columns:1fr}.price div{border-right:0;border-bottom:1px solid var(--line)}.price div:last-child{border-bottom:0}
 .lv{grid-template-columns:1fr 1fr}.facts{gap:18px;flex-wrap:wrap}}
@@ -314,16 +335,61 @@ def _record(d: dict) -> str:
 지난 결과가 다음 결과를 보장하지는 않습니다.</p>"""
 
 
-def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "") -> str:
+def _model_name(model: str) -> str:
+    """설정의 모델 id 를 읽는 이름으로 바꾼다. 모르는 모델이면 빈 문자열(틀린 이름을 적지 않는다)."""
+    for key, name in (("claude-fable", "클로드 페이블(Claude Fable)"), ("claude-opus", "클로드 오퍼스(Claude Opus)"), ("claude-sonnet", "클로드 소네트(Claude Sonnet)")):
+        if model.startswith(key):
+            return f"Anthropic의 {name}"
+    return ""
+
+
+def _shelf(ids: tuple[str, ...] = ("livermore", "turtle", "elliott")) -> str:
+    return "".join(f'<a href="/learn#{s["id"]}">{s["svg"]}<b>{e(s["name"])}</b><span>{e(s["tagline"])}</span></a>' for s in STORIES if s["id"] in ids)
+
+
+def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "") -> str:
+    """기법 이야기(/learn). 로그인 없이 누구나 읽는다. 내용은 투자기법 메뉴와 같은 app.live.stories 에서 온다."""
+    app = e(app)
+    go = (f'<a class="btn pri" href="{app}/#/ta">코인 차트에 대 보기</a>' if logged_in else
+          f'<a class="btn pri" href="{app}/signup">{b.trial_days:g}일 무료로 대 보기</a>')
+    toc = "".join(f'<a href="#{s["id"]}">{e(s["name"])}</a>' for s in STORIES)
+    body = "".join(f"""<article class="story" id="{s["id"]}"><div>
+  <h2>{e(s["name"])}</h2><p class="who">{e(s["who"])}</p>
+  <p class="tagline">{e(s["tagline"])}</p><p>{e(s["story"])}</p>
+  <h3>차트에서는 이렇게 봅니다</h3><ol>{"".join(f"<li>{e(x)}</li>" for x in s["how"])}</ol>
+  <h3>이럴 때 틀립니다</h3><p>{e(s["miss"])}</p><p class="src">참고: {e(s["src"])}</p></div>
+  <div class="pic">{s["svg"]}<small>설명하려고 그린 그림이며 실제 시세가 아닙니다.</small></div></article>""" for s in STORIES)
+    reg = f" | 통신판매업 신고 {e(c.mail_order_no)}" if c.mail_order_no else ""
+    return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>기법 이야기 — 제시 리버모어부터 엘리어트 파동이론까지 | 코인레이더</title>
+<meta name="description" content="제시 리버모어 방식, 터틀 트레이딩, 다우 이론, 엘리어트 파동이론, 일목균형표, 볼린저밴드, RSI. 누가 왜 만들었고 차트에서 어떻게 보며 언제 틀리는지 쉽게 읽는 {len(STORIES)}가지 이야기.">
+<meta property="og:title" content="기법 이야기 — 차트 보는 법을 이야기로"><meta property="og:type" content="article"><meta property="og:url" content="https://www.coininvest.co.kr/learn">
+<link rel="canonical" href="https://www.coininvest.co.kr/learn"><meta name="theme-color" content="#0d0f13"><link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>{_CSS}</style></head><body>
+<header class="top"><div class="wrap"><a class="brand" href="/intro"><i></i>코인레이더</a>
+  <nav class="nav"><a href="/intro">서비스 소개</a><a href="/learn">기법 이야기</a></nav><span class="sp"></span>{go.replace("btn pri", "btn sm pri")}</div></header>
+<main class="wrap"><div style="padding:64px 0 48px;border-bottom:1px solid var(--line)"><h1>기법 이야기</h1>
+  <p class="lead">차트 보는 방법에는 만든 사람과 이유가 있습니다. 누가 왜 만들었는지, 차트에서 어떻게 보는지, 언제 틀리는지를 차례로 읽어 보세요. 어느 방법도 늘 맞지는 않습니다.</p>
+  <div class="toc">{toc}</div></div>
+{body}
+<div style="padding:72px 0"><h2>읽은 방법을 지금 코인 차트에 대 보세요</h2><div class="cta">{go}</div></div></main>
+<footer><div class="wrap"><div class="links"><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
+  <p>{e(c.name)} | 대표 {e(c.ceo)} | 사업자등록번호 {e(c.biz_no)}{reg}</p><p>{e(c.addr)} | {e(c.tel)} | {e(c.email)}</p>
+  <p>공부를 위한 설명이며 투자 자문이나 매매 권유가 아닙니다. 소개한 인물과 단체는 이 서비스와 관계가 없습니다. 가상자산 거래는 원금 손실이 날 수 있습니다.</p></div></footer>
+</body></html>"""
+
+
+def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", ai_model: str = "") -> str:
     """app: 이용 화면 주소(홈페이지 주소에서 열렸을 때만 채워진다). 시작하기·로그인·내 화면 버튼이 그 주소로 간다."""
     app = e(app)
+    made_by = f"조언은 {_model_name(ai_model)} 모델이 씁니다. " if _model_name(ai_model) else ""
     ok = d.get("ok")
     facts = ""
     if ok:
         facts = (f'<div><b class="num">{d.get("symbols") or 0:,}개</b>최근 24시간 신호가 난 종목</div>'
                  f'<div><b class="num">{d.get("signals") or 0:,}건</b>최근 24시간 레이더 신호</div>')
-    if d.get("record"):
-        facts += f'<div><b class="num">{d["record"]["decided"]:,}건</b>결과까지 대조한 AI 조언</div>'
+        facts += '<div><b class="num">11가지</b>한 종목에 함께 대 보는 기법</div>'
     facts = f'<div class="facts" data-enter="3">{facts}</div>' if facts else ""
     go = (f'<a class="btn pri" href="{app}/">내 화면으로</a>' if logged_in else
           f'<a class="btn pri" href="{app}/signup">{b.trial_days:g}일 무료로 시작하기</a><a class="btn" href="{app}/login">로그인</a>')
@@ -337,27 +403,29 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
     sample = _sample(d)
     return f"""<!doctype html><html lang="ko" data-type="software"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>코인레이더 — 코인 선물 실시간 감시와 기술적 분석</title>
-<meta name="description" content="바이비트 선물 종목의 거래대금·가격·미결제약정·펀딩비를 계속 보고, 평소와 다른 움직임을 바로 알려 주는 코인 감시 서비스. 들어가기 전에 손절가·익절가와 먼저 정리할 신호를 확인하세요.">
+<title>코인레이더 — 내 기준에 맞춘 코인 기술적 분석</title>
+<meta name="description" content="모든 것은 차트에서 보입니다. RSI·볼린저밴드·이동평균·거래대금으로 내 기준을 짜 두면 바이비트 선물 전 종목에서 그 자리를 찾아 알려 주는 기술적 분석 서비스.">
 <meta name="page-type" content="software"><meta name="site-kind" content="software">
-<meta property="og:title" content="코인레이더 — 감으로 들어가기 전에, 차트부터"><meta property="og:type" content="website">
+<meta property="og:title" content="코인레이더 — 모든 것은 차트에서 보입니다"><meta property="og:type" content="website">
 <meta property="og:url" content="https://www.coininvest.co.kr/"><meta name="theme-color" content="#0d0f13">
 <link rel="icon" href="/favicon.ico"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>{_CSS}</style></head><body>
 <header class="top"><div class="wrap">
   <a class="brand" href="/intro"><i></i>코인레이더</a>
-  <nav class="nav"><a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#record">실측 기록</a><a href="#price">이용 요금</a><a href="#faq">자주 묻는 것</a></nav>
+  <nav class="nav"><a href="#mine">맞춤 분석</a><a href="/learn">기법 이야기</a><a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">이용 요금</a><a href="#faq">자주 묻는 것</a></nav>
   <span class="sp"></span>{top}
 </div></header>
 
 <main>
 <section class="hero"><div class="wrap">
   <div>
-    <p class="kicker" data-enter>코인 선물 실시간 감시 · 기술적 분석</p>
-    <h1 data-enter="2">감으로 들어가기 전에,<br>차트가 하는 말부터 확인하세요</h1>
-    <p class="lead" data-enter="2">코인은 잘 모르는 채로 시작하는 경우가 많습니다. 코인레이더는 바이비트 선물 종목의 거래대금·가격·미결제약정·펀딩비를
-      쉬지 않고 보다가, 평소와 다른 움직임이 생기면 바로 보여 줍니다. 결정은 직접 하시되, 근거는 숫자로 보고 하시라는 서비스입니다.</p>
+    <p class="kicker" data-enter>내 기준에 맞춘 코인 기술적 분석</p>
+    <h1 data-enter="2">모든 것은<br>차트에서 보입니다</h1>
+    <blockquote class="said" data-enter="2"><p>“시장은 모두가 알고, 바라고, 믿고, 예상하는 모든 것을 나타낸다…”</p>
+      <cite>윌리엄 피터 해밀턴(월스트리트저널 편집인), 『주식시장 바로미터』(1922) 1장에서 발췌</cite></blockquote>
+    <p class="lead" data-enter="2">어떤 모양을 볼지는 사람마다 다릅니다. 코인레이더는 내가 보는 기준대로 분석을 짜 두면,
+      바이비트 선물 수백 종목의 차트에서 그 자리를 찾아 알려 줍니다.</p>
     {facts}
     <div class="cta" data-enter="3">{go}<small>가입하면 {b.trial_days:g}일 동안 무료입니다. 기간이 끝나도 저절로 결제되지 않습니다.</small></div>
   </div>
@@ -368,26 +436,62 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
   </div>
 </div></section>
 
-<section class="blk why"><div class="wrap">
-  <p class="eyebrow rv">왜 만들었나</p>
-  <p class="say rv">“다들 산다길래” 들어간 자리는 <span>대개 거래가 이미 한 번 몰리고 지나간 자리입니다.</span></p>
-  <div class="rows rv">
-    <div class="row"><h3>들어갈 때</h3><p class="x">커뮤니티에서 많이 오르내리는 이름</p><p>평소보다 <b>거래대금이 몇 배</b> 붙었는지, 그 거래가 오를 때 붙었는지 내릴 때 붙었는지</p></div>
-    <div class="row"><h3>가격을 정할 때</h3><p class="x">지금 가격 그대로, 일단 시장가로</p><p>최근에 <b>거래가 몰린 가격대</b>와 지지·저항 후보, 미리 걸어 둘 진입가</p></div>
-    <div class="row"><h3>빠질 때</h3><p class="x">“조금만 더 버티면”</p><p>들어가기 전에 정해 둔 <b>손절가</b>, 그리고 그보다 먼저 정리를 생각할 관측 신호</p></div>
+<section class="blk" id="masters"><div class="wrap">
+  <h2 class="rv">100년 전 거장들도 차트부터 봤습니다</h2>
+  <p class="sub rv">종목과 시장은 바뀌어도 사고파는 사람의 움직임은 가격과 거래에 남습니다. 코인레이더는 이 생각을 도구로 만든 것입니다.</p>
+  <div class="masters">
+    <figure class="rv"><blockquote>“모두가 아는 것은, 드물게 공황이 올 때를 빼면 더 이상 시장을 움직이는 재료가 아니다.”<small lang="en">What everybody knows has ceased to be a market factor, except in the rare instance of a panic…</small></blockquote>
+      <figcaption><b>그래서 소문보다 거래를 먼저 봅니다</b>평소보다 거래대금이 몇 배 붙었는지, 오를 때 붙었는지 내릴 때 붙었는지를 잽니다.
+      <cite>윌리엄 피터 해밀턴, 『주식시장 바로미터』(1922) 7장에서 발췌</cite></figcaption></figure>
+    <figure class="rv"><blockquote>“시장에서는 싸움이 벌어지고, 시세 테이프는 그것을 보는 망원경이다.”<small lang="en">A battle goes on in the stock market and the tape is your telescope.</small></blockquote>
+      <figcaption><b>그래서 전 종목을 쉬지 않고 봅니다</b>사람은 차트 몇 개밖에 못 봅니다. 레이더가 나머지를 보다가 평소와 다른 종목을 올립니다.
+      <cite>에드윈 르페브르, 『어느 주식투자자의 회상』(1923) 1장. 제시 리버모어를 모델로 쓴 책</cite></figcaption></figure>
+    <figure class="rv"><blockquote>“월스트리트에 새로운 것은 없다. 투기는 언덕만큼 오래된 일이기 때문이다.”<small lang="en">There is nothing new in Wall Street. There can’t be because speculation is as old as the hills.</small></blockquote>
+      <figcaption><b>그래서 지난 기록과 대조합니다</b>내가 짠 조건이 과거에 나왔을 때 그 뒤 실제로 올랐는지 내렸는지, 몇 번 중 몇 번인지 세어 보여 줍니다.
+      <cite>같은 책 1장</cite></figcaption></figure>
   </div>
+  <p class="note rv">번역은 코인레이더가 했습니다. 인용한 분들과 책은 이 서비스와 관계가 없습니다.</p>
+</div></section>
+
+<section class="blk" id="mine"><div class="wrap two">
+  <div>
+    <h2 class="rv">내 눈에 맞춘 기술적 분석을 직접 짭니다</h2>
+    <p class="sub rv">누군가 정해 준 종목을 받는 것이 아니라, 내가 믿는 모양을 정하고 그 모양이 나온 종목을 찾습니다.</p>
+    <ol class="steps rv">
+      <li><span><b>기준을 고릅니다</b>RSI, 볼린저밴드, 이동평균, MACD, 거래대금, 미결제약정, 펀딩비를 원하는 값으로 묶습니다</span></li>
+      <li><span><b>전 종목에서 찾습니다</b>지금 맞는 종목과 함께, 항목마다 왜 뽑혔는지와 그 조건의 과거 실측을 보여 줍니다</span></li>
+      <li><span><b>한 종목을 깊게 봅니다</b>이동평균·일목균형표·피보나치 되돌림·매물대까지 11가지 기법을 한 번에 대 봅니다</span></li>
+      <li><span><b>맡겨 두고 기록합니다</b>조건에 맞는 종목이 나오거나 추적하던 종목이 기준에서 벗어나면 휴대폰으로 알려 줍니다</span></li>
+    </ol>
+  </div>
+  <div class="card rv">
+    <div class="hd"><b>내 조건 만들기</b><span class="tag">만드는 방법 예시</span></div>
+    <ul class="cond">
+      <li>RSI (1시간)<b class="num">35 이하</b></li>
+      <li>볼린저 위치 (0이 하단)<b class="num">0.1 이하</b></li>
+      <li>1시간 거래대금 ÷ 평소(14일)<b class="num">2배 이상</b></li>
+      <li>24시간 거래대금<b class="num">1,000만 USDT 이상</b></li>
+    </ul>
+    <p class="note">많이 내려온 자리에서 거래가 붙는 종목을 찾는 모양입니다. 항목과 값을 바꿔 자기 기준으로 만듭니다. 추천 조건이 아니며, 맞는 종목이 오른다는 뜻도 아닙니다.</p>
+  </div>
+</div></section>
+
+<section class="blk" id="stories"><div class="wrap">
+  <h2 class="rv">차트 보는 법도 이야기로 배웁니다</h2>
+  <p class="sub rv">누가, 왜 만든 방법인지 읽고 나면 지금 코인 차트에 그대로 대 볼 수 있습니다. {len(STORIES)}가지 이야기는 가입하지 않아도 모두 볼 수 있습니다.</p>
+  <div class="shelf rv">{_shelf()}</div>
+  <a class="btn rv" href="/learn">기법 이야기 모두 보기</a>
 </div></section>
 
 <section class="blk" id="radar"><div class="wrap two">
   <div>
-    <p class="eyebrow rv">레이더</p>
-    <h2 class="rv">수백 개 종목을 사람이 다 볼 수는 없습니다</h2>
+    <h2 class="rv">평소와 다른 차트는 레이더가 먼저 찾습니다</h2>
     <p class="sub rv">레이더는 종목마다 평소 모습(같은 시간대의 지난 14일)을 기억해 두고, 지금이 평소와 얼마나 다른지를 계속 잽니다.</p>
     <ul class="watch rv">
       <li><b>거래대금 급증</b>5분·1시간 거래대금이 평소의 몇 배인지</li>
       <li><b>연속 상승·하락과 거래 증가</b>3분봉이 한 방향으로 이어지면서 거래가 같이 붙는지</li>
       <li><b>미결제약정·펀딩비</b>새 포지션이 들어오는지, 한쪽으로 쏠렸는지</li>
-      <li><b>내가 정한 조건</b>조건을 직접 만들어 두면 맞는 종목을 찾아 휴대폰으로 알려 줍니다</li>
+      <li><b>내가 정한 조건</b>위에서 짠 조건도 레이더와 함께 돌아갑니다</li>
     </ul>
   </div>
   <div class="rules rv">{_rules(d)}</div>
@@ -395,37 +499,33 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
 
 <section class="blk" id="advice"><div class="wrap two">
   <div>
-    <p class="eyebrow rv">AI투자조언</p>
-    <h2 class="rv">들어가기 전에, 어디서 나올지부터 정합니다</h2>
+    <h2 class="rv">한 번 더 묻고 싶을 때, AI투자조언</h2>
+    <p class="sub rv">분석의 중심은 내 기준이고, AI투자조언은 필요할 때만 1회 {p_adv:,}원에 쓰는 보조 기능입니다. {made_by}</p>
     <ol class="steps rv">
       <li><span><b>코인과 방향, 진입가를 넣습니다</b>롱인지 숏인지, 이미 들어갔는지 들어갈지 검토 중인지</span></li>
       <li><span><b>레이더가 모은 숫자를 AI가 함께 읽습니다</b>여러 주기의 캔들, 이동평균·RSI·볼린저밴드, 거래가 몰린 가격대, 미결제약정·펀딩비</span></li>
       <li><span><b>손절가·익절가와 먼저 정리할 신호가 나옵니다</b>들어간 뒤에도 서버가 계속 보다가, 그 가격에 닿거나 꺾이는 조짐이 보이면 알려 줍니다</span></li>
     </ol>
-    <p class="note rv">{"함께 보이는 카드는 운영자가 받은 분석 중 가장 최근에 결과가 난 것입니다. 잘 맞은 것을 고르지 않습니다. " if sample else ""}분석 1회에 충전금 {p_adv:,}원이 부과되고, 답을 받지 못하면 돌려 드립니다. 점수와 확률은 AI의 추정이며, 코인레이더는 주문을 대신하지 않습니다.</p>
+    <p class="note rv">{"함께 보이는 카드는 운영자가 받은 분석 중 가장 최근에 결과가 난 것입니다. 잘 맞은 것을 고르지 않습니다. " if sample else ""}답을 받지 못하면 충전금을 돌려 드립니다. 점수와 확률은 AI의 추정이며, 코인레이더는 주문을 대신하지 않습니다.</p>
   </div>
   {sample}
-</div></section>
-
-<section class="blk" id="record"><div class="wrap">
-  <p class="eyebrow rv">실측 기록</p>
-  <h2 class="rv">맞았는지 틀렸는지, 숨기지 않고 셉니다</h2>
+</div>
+<div class="wrap" id="record">
+  <h3 class="mid rv">AI투자조언이 맞았는지 틀렸는지, 숨기지 않고 셉니다</h3>
   {_record(d)}
 </div></section>
 
 <section class="blk" id="price"><div class="wrap">
-  <p class="eyebrow rv">이용 요금</p>
   <h2 class="rv">써 보고 결정하세요</h2>
   <p class="sub rv">카드를 미리 등록하지 않고, 기간이 끝나도 저절로 결제되지 않습니다.</p>
   <div class="price rv">
-    <div><h3>가입하면</h3><b>{b.trial_days:g}일 무료</b><p>레이더·검색조건·추적관리·알림을 모두 씁니다.</p></div>
+    <div><h3>가입하면</h3><b>{b.trial_days:g}일 무료</b><p>맞춤 조건·기법 분석·레이더·추적·알림을 모두 씁니다.</p></div>
     <div><h3>그 뒤에는</h3><b class="num">{b.pass_days}일 {b.pass_won:,}원</b><p>부가세 포함. 필요한 주에만 결제하면 되고, 남은 기간이 있으면 뒤에 이어 붙습니다.</p></div>
-    <div><h3>AI 기능</h3><b class="num">1회 {p_adv:,}원</b><p>AI투자조언 분석 기준이고, 논의·의견은 1회 {p_ask:,}원입니다. 충전금에서 쓴 만큼만 빠지고, 쓰지 않은 충전금은 환불됩니다.</p></div>
+    <div><h3>AI 기능은 선택</h3><b class="num">1회 {p_adv:,}원</b><p>AI투자조언 분석 기준이고, 논의·의견은 1회 {p_ask:,}원입니다. 충전금에서 쓴 만큼만 빠지고, 쓰지 않은 충전금은 환불됩니다.</p></div>
   </div>
 </div></section>
 
 <section class="blk" id="faq"><div class="wrap">
-  <p class="eyebrow rv">자주 묻는 것</p>
   <h2 class="rv">시작하기 전에 꼭 알아 두실 것</h2>
   <details><summary>투자 자문이나 리딩 서비스인가요?</summary><p>아닙니다. 공개된 시세 자료를 정리해 보여 주는 정보 서비스이고, AI 의견도 관측 숫자를 읽은 참고 의견입니다. 무엇을 언제 사고팔지는 직접 정하시고, 그 결과도 본인에게 있습니다.</p></details>
   <details><summary>거래소 계정이나 API 키를 연결해야 하나요?</summary><p>필요 없습니다. 코인레이더는 주문·출금을 하지 않고 거래소 계정에 접근하지도 않습니다. 공개 시세만 씁니다.</p></details>
@@ -435,13 +535,13 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
 </div></section>
 
 <section class="end"><div class="wrap">
-  <h2 class="rv">다음에 들어갈 자리는, 숫자를 한 번 보고 정해 보세요</h2>
+  <h2 class="rv">내가 보는 차트의 기준, 한 번 짜 두고 찾아보세요</h2>
   <div class="cta rv">{go}</div>
 </div></section>
 </main>
 
 <footer><div class="wrap">
-  <div class="links"><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
+  <div class="links"><a href="/learn">기법 이야기</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
   <p>{e(c.name)} | 대표 {e(c.ceo)} | 사업자등록번호 {e(c.biz_no)}{reg}</p>
   <p>{e(c.addr)} | {e(c.tel)} | {e(c.email)}</p>
   <p>코인레이더는 관측 정보와 AI 참고 의견을 제공하며 투자 자문·매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있고, 투자 판단과 결과의 책임은 이용자에게 있습니다.</p>

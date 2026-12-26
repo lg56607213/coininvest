@@ -532,3 +532,10 @@ button.odLong:hover, button.odShort:hover { filter: brightness(1.1); }
   .odModal { align-items: flex-end; padding: 0; } .odModalBox { width: 100%; border-radius: 14px 14px 0 0; padding: 18px 16px calc(18px + env(safe-area-inset-bottom)); max-height: 88vh; overflow: auto; }
   .odModalBox h4 { font-size: 16px; } .odModalBox dl { font-size: 14.5px; gap: 9px 14px; } .odModalBox .odF input { font-size: 16px; padding: 10px; }
 }
+
+/* 커뮤니티 */
+.cbForm { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; } .cbForm[hidden] { display: none; } .cbWide { flex: 1 1 220px; min-width: 0; }
+.cbSide { display: flex; gap: 12px; } .cbRow { border-top: 1px solid var(--line); padding-top: 8px; } #cbMsg { color: var(--down); margin: 4px 0; } #cbMsg:empty { display: none; }
+.cbItem { display: flex; gap: 14px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); } .cbItem > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .cbItem p { margin: 4px 0 0; } .cbPct { min-width: 72px; font-variant-numeric: tabular-nums; }
+.cbItem > button { font-size: 12px; padding: 3px 8px; }
+@media (max-width: 720px) { .cbWide { flex-basis: 100%; } }

@@ -126,3 +126,15 @@ footer .links{display:flex;flex-wrap:wrap;gap:4px 18px;margin-bottom:8px}footer 
 .slip .hd em{margin-left:0}#rule{font-size:19px;line-height:2.1}#rule label{display:block;white-space:normal}#rule input[type=range]{width:min(130px,22vw)}#rule output{font-size:1.45em}}
 @media (max-width:820px){.plain{grid-template-columns:minmax(0,1fr)}.plain article:first-child{grid-column:auto}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.fresh *{animation:none!important}}
+
+/* 댓글과 회원 기록 */
+.talk{margin-top:44px;border-top:2px solid var(--ink);padding-top:20px;max-width:820px}.leaf .talk h2{font-size:21px}
+.talk ul,.proof{list-style:none;margin:0;padding:0}.leaf .talk li{padding:14px 0;border-bottom:1px solid var(--rule);color:var(--ink)}
+.by{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;font-size:14px;margin-bottom:3px}.by b{font-size:15px}.by em{font-style:normal;color:var(--pen);font-size:13px}.by span,.none,.join{color:var(--mute)}
+.by button,.proof button{font:inherit;font-size:13px;margin-left:auto;background:none;border:0;color:var(--mute);cursor:pointer;padding:8px 0 8px 12px;text-decoration:underline;text-underline-offset:3px}.by button:hover,.proof button:hover{color:var(--pen)}
+.talk form{margin-top:20px}.talk label{display:block;margin-bottom:10px;font-size:15px}.talk input,.talk textarea{font:inherit;color:inherit;border:1px solid var(--ink);border-radius:0;padding:10px 12px;background:#fff}
+.talk input{margin-left:8px;width:min(240px,60vw)}.talk textarea{display:block;width:100%;resize:vertical}.talk form div{display:flex;align-items:center;gap:14px;margin-top:10px}.talk .go{border:0;font:inherit;font-weight:600;cursor:pointer}.talk [role=status]{color:var(--pen);font-size:14px}.join{margin-top:18px}
+.board{padding-top:22px;min-height:60svh}.board .top2{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px 56px;align-items:end;margin-bottom:34px}.board h1{font-size:clamp(33px,4.1vw,64px)}.board .top2 p{color:var(--soft)}.board .fine{margin:10px 0 16px}
+.proof{border-top:2px solid var(--ink)}.proof li{display:grid;grid-template-columns:200px minmax(0,1fr);gap:4px 28px;padding:18px 0;border-bottom:1px solid var(--rule)}.proof .pc{font-size:34px;font-weight:800;letter-spacing:-.045em;line-height:1.15}.gain .pc{color:var(--pen)}.loss .pc{color:var(--blue)}
+.proof .hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}.proof .hd b{font-size:18px}.proof .hd span,.proof .when{color:var(--mute);font-size:14px}
+@media (max-width:820px){.board .top2,.proof li{grid-template-columns:minmax(0,1fr)}.proof .pc{font-size:28px}}

@@ -181,6 +181,28 @@ class AdminCfg(BaseModel):
     note_chars: int = 1000
 
 
+class ClubCfg(BaseModel):
+    """커뮤니티 1단계(app.api.community): 별명 · 기법 이야기 댓글 · 기록 인증 · 신고."""
+    enabled: bool = True
+    nick_min: int = 2
+    nick_max: int = 12
+    nick_change_days: int = 30
+    reserved_nicks: list[str] = []
+    comment_chars: int = 500
+    comments_per_day: int = 20
+    comment_gap_sec: float = 10
+    note_chars: int = 200
+    records_per_day: int = 10
+    max_open: int = 5
+    record_max_days: int = 30
+    report_hide: int = 3
+    report_chars: int = 200
+    reports_per_day: int = 20
+    list_limit: int = 50
+    records_nav_min: int = 5
+    blocked_words: list[str] = []
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
@@ -189,6 +211,7 @@ class ServerCfg(BaseModel):
     company: CompanyCfg
     site: SiteCfg = SiteCfg()
     admin: AdminCfg = AdminCfg()
+    club: ClubCfg = ClubCfg()
 
 
 class BaselineCfg(BaseModel):

@@ -260,7 +260,58 @@ def _foot(c: CompanyCfg, note: str) -> str:
   <p>{note}</p></footer>"""
 
 
-def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "") -> str:
+_NAV_RECORDS = '<a href="/records">회원 기록</a>'
+
+
+def comment_list(rows: list[dict]) -> str:
+    """댓글 목록. 별명과 글은 회원이 적은 것이므로 반드시 e() 를 거친다."""
+    if not rows:
+        return '<p class="none">아직 댓글이 없습니다. 이 방법을 써 본 이야기를 처음으로 남겨 보세요.</p>'
+    out = ""
+    for r in rows:
+        act = (f'<button type="button" data-del="{r["id"]}">지우기</button>' if r["mine"] else f'<button type="button" data-report="{r["id"]}">신고</button>')
+        out += (f'<li><p class="by"><b>{e(r["nick"])}</b>{"<em>운영자</em>" if r["staff"] else ""}<span>{_kst(r["created_ms"], "%Y.%m.%d %H:%M")}</span>{act}</p>'
+                f'<p>{e(r["text"]).replace(chr(10), "<br>")}</p></li>')
+    return f"<ul>{out}</ul>"
+
+
+def _talk_box(s: dict, talk: dict, logged_in: bool, app: str) -> str:
+    rows = talk["by"].get(s["id"], [])
+    if logged_in:
+        nick = ("" if talk["nick"] else f'<label>별명 <input name="nick" maxlength="{talk["nick_max"]}" required autocomplete="off" placeholder="모두에게 보입니다"></label>')
+        form = f"""<form data-story="{s["id"]}">{nick}<textarea name="text" rows="3" maxlength="{talk["chars"]}" required aria-label="댓글"
+      placeholder="써 보니 어땠는지, 언제 틀렸는지 적어 주세요"></textarea>
+      <div><button class="go" type="submit">댓글 남기기</button><span role="status"></span></div></form>"""
+    else:
+        form = f'<p class="join"><a href="{app}/login">로그인</a>하면 댓글을 남길 수 있습니다.</p>'
+    return f"""<section class="talk"><h2>읽은 사람들의 이야기</h2><div class="list">{comment_list(rows)}</div>{form}</section>"""
+
+
+def records_page(rows: list[dict], c: CompanyCfg, b: BillingCfg, max_days: int, logged_in: bool = False, app: str = "") -> str:
+    """회원 기록(/records). 끝난 기록만, 이익과 손실을 가리지 않고 새것부터. 실제 주문 여부는 증명하지 못한다고 늘 적는다."""
+    app = e(app)
+    go = (f'<a class="go" href="{app}/#/club">내 기록 남기기</a>' if logged_in else f'<a class="go" href="{app}/signup">{b.trial_days:g}일 무료로 시작하기</a>')
+    body = ""
+    for r in rows:
+        t, gain = r["tally"], r["pct"] > 0
+        why = "".join(f"<p>{e(x).replace(chr(10), '<br>')}</p>" for x in (r["why"], r["after"]) if x)
+        rep = "" if r["mine"] or not logged_in else f'<button type="button" data-report="{r["id"]}" data-kind="record">신고</button>'
+        body += f"""<li class="{"gain" if gain else "loss"}"><p class="pc num">{r["pct"]:+.2f}%</p><div>
+    <p class="hd"><b>{e(r["symbol"].removesuffix("USDT"))}</b> {"롱" if r["side"] == "long" else "숏"}<span>{e(r["nick"])}, 지금까지 {t["done"]}건 가운데 이익 {t["win"]}건{f", 진행 중 {t['open']}건" if t["open"] else ""}</span>{rep}</p>
+    <p class="num when">{_kst(r["entry_ms"])}에 {_px(r["entry"])}, {_kst(r["exit_ms"])}에 {_px(r["exit"])}{f". {max_days}일이 지나 그때 시세로 닫힘" if r["by_time"] else ""}</p>{why}</div></li>"""
+    listing = f'<ol class="proof">{body}</ol>' if rows else '<p class="none">아직 끝난 기록이 없습니다.</p>'
+    return _head("회원 기록: 손실도 지울 수 없는 매매 기록 | 코인레이더",
+                 "캡처 사진이 아니라 서버가 그 순간의 시세와 시각을 적은 기록입니다. 이익도 손실도 그대로 남습니다.",
+                 "회원 기록: 손실도 지울 수 없습니다", "/records", "website") + f"""
+<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/learn">기법 이야기</a><a href="/records">회원 기록</a></nav></header>
+<main class="sheet-w board"><div class="top2"><h1>손실도 지울 수 없는 기록</h1><div><p>회원이 들어갈 때와 나올 때 단추를 누르면, 서버가 그 순간의 바이비트 선물 시세와 시각을 적습니다. 고치거나 지우는 단추는 없습니다. {max_days}일 안에 끝내지 않으면 그때 시세로 닫힙니다.</p>
+  <p class="fine">실제로 주문했는지까지 증명하지는 않습니다. 가격이 움직인 폭이며 배율, 수수료, 펀딩비는 넣지 않았습니다. 지난 기록이 앞으로의 결과를 뜻하지 않습니다.</p>{go}</div></div>
+{listing}</main>
+{_foot(c, "회원이 남긴 기록이며 투자 자문이나 매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
+<script>{_JS}</script></body></html>"""
+
+
+def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", talk: dict | None = None, nav: bool = False) -> str:
     """기법 이야기(/learn). 로그인 없이 누구나 읽는다. 내용은 투자기법 메뉴와 같은 app.live.stories 에서 온다. 책처럼 한 편씩 펼친다."""
     app = e(app)
     go = (f'<a class="go" href="{app}/#/ta">코인 차트에 대 보기</a>' if logged_in else
@@ -274,18 +325,18 @@ def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str =
   <div class="cols"><div><p class="tagline">{e(s["tagline"])}</p><p>{e(s["story"])}</p>
     <p class="fine">참고: {e(s["src"])}. 그림은 설명하려고 그린 것이며 실제 시세가 아닙니다.</p></div>
   <div><h2>차트에서는 이렇게 봅니다</h2><ul>{"".join(f"<li>{e(x)}</li>" for x in s["how"])}</ul><h2>이럴 때 틀립니다</h2><p>{e(s["miss"])}</p></div></div>
-  <div class="turn"><a href="#{nxt["id"]}">다음 이야기, {e(nxt["name"])}</a>{go}</div></article>"""
+  <div class="turn"><a href="#{nxt["id"]}">다음 이야기, {e(nxt["name"])}</a>{go}</div>{_talk_box(s, talk, logged_in, app) if talk else ""}</article>"""
     return _head("기법 이야기: 제시 리버모어부터 엘리어트 파동이론까지 | 코인레이더",
                  f"제시 리버모어 방식, 터틀 트레이딩, 다우 이론, 엘리어트 파동이론, 일목균형표, 볼린저밴드, RSI. 누가 왜 만들었고 차트에서 어떻게 보며 언제 틀리는지 쉽게 읽는 {len(STORIES)}가지 이야기.",
                  "기법 이야기: 차트 보는 법을 이야기로", "/learn", "article") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a></nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}</nav></header>
 <main class="book sheet-w"><nav class="index" aria-label="기법 차례"><b>기법 이야기</b>{toc}</nav><div>
 {body}</div></main>
 {_foot(c, "공부를 위한 설명이며 투자 자문이나 매매 권유가 아닙니다. 소개한 인물과 단체는 이 서비스와 관계가 없습니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
 <script>{_JS}</script></body></html>"""
 
 
-def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", ai_model: str = "", chart: dict | None = None) -> str:
+def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", ai_model: str = "", chart: dict | None = None, nav: bool = False) -> str:
     """app: 이용 화면 주소(홈페이지 주소에서 열렸을 때만 채워진다). 시작하기·로그인·내 화면 버튼이 그 주소로 간다.
     chart: ChartFeed 의 실제 일봉. 없으면 차트 자리에 설명용 그림을 둔다."""
     app = e(app)
@@ -318,7 +369,7 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
                  "모든 것은 차트에서 보입니다. RSI, 볼린저밴드, 이동평균, 거래대금으로 내 기준을 짜 두면 바이비트 선물 전 종목에서 그 자리를 찾아 알려 주는 기술적 분석 서비스.",
                  "코인레이더: 모든 것은 차트에서 보입니다", "/", "website") + f"""
 <header class="head sheet-w"><a class="name" href="/intro">코인레이더</a>
-  <nav><a href="/learn">기법 이야기</a><a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">요금</a></nav>{login}</header>
+  <nav><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}<a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">요금</a></nav>{login}</header>
 <main class="sheet-w">
 <section class="front" id="masters">
   <div class="say"><h1>모든 것은 차트에서 보입니다</h1>

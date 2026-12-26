@@ -29,6 +29,7 @@ export async function init() {
   $("tabOrder").hidden = !me.trade;                      // 주문 메뉴: 서버가 열어 준 사람에게만(관리자)
   $("tabJournal").hidden = !me.journal;                  // 투자일지 메뉴: 서버가 열어 준 사람에게만(지금은 관리자)
   $("tabPaper").hidden = !me.paper;                      // 모의투자 메뉴: 서버가 열어 준 사람에게만(지금은 관리자)
+  $("tabClub").hidden = !me.club;                        // 커뮤니티: 회원 계정이 있는 서버에서만
   if (!me.user) return;
   const u = me.user;
   $("acct").textContent = u.username;

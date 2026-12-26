@@ -51,6 +51,7 @@ import secrets
 
 from app.api.accounts import AccountError, Accounts
 from app.api.adminops import AdminOps, OpsError
+from app.api.community import Club, ClubError
 from app.api.oauth import PROVIDERS, OAuth, OAuthError
 from app.api.sms import PhoneVerify, SmsError
 from app.api import auth as auth_mod
@@ -209,6 +210,32 @@ class NoticeIn(BaseModel):
     push: bool = False
 
 
+class NickIn(BaseModel):
+    nick: str
+
+
+class CommentIn(BaseModel):
+    story: str
+    text: str
+    nick: str = ""
+
+
+class ReportIn(BaseModel):
+    kind: str
+    id: int
+    reason: str = ""
+
+
+class RecordIn(BaseModel):
+    symbol: str
+    side: str
+    why: str = ""
+
+
+class RecordEnd(BaseModel):
+    after: str = ""
+
+
 class NoteIn(BaseModel):
     text: str
 
@@ -359,6 +386,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     ops = None if accounts is None else AdminOps(events_db, adm_cfg.notice_title_chars, adm_cfg.notice_body_chars, adm_cfg.note_chars,
                                                  **({"clock": billing._clock} if billing is not None else {}))
     app.state.ops = ops
+    club_cfg = agent.live.server.club
+    club = None if accounts is None or not club_cfg.enabled else Club(events_db, club_cfg)      # 회원 계정이 있을 때만
+    app.state.club = club
     advisor.meter = Meter(billing) if billing is not None else None
     auth_mod.FOOTER = pages.footer(company)
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
@@ -637,7 +667,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     async def api_me(request: Request) -> dict:
         u = me(request)
         bill = await asyncio.to_thread(billing.view, u) if billing is not None and u else None
-        return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill, "paper": _paper_open(request),
+        return {"accounts": accounts is not None, "user": _pub(u) if u else None, "billing": bill, "paper": _paper_open(request), "club": club is not None,
                 "journal": _journal_open(request), "trade": _trade_open(request)}
 
     DOC_CACHE = {"Cache-Control": "public, max-age=300"}
@@ -1006,7 +1036,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         user = auth.user(token) if auth.enabled and auth.accounts is not None else None
         signed = user is not None or bool(auth.enabled and auth.accounts is None and auth.valid(token))
         resp = HTMLResponse(landing.landing_page(showcase.snapshot(), company, bill_cfg, logged_in=signed,
-                                                 app=auth.app_prefix(host_of(request.headers)), ai_model=agent.live.advice.model, chart=chart),
+                                                 app=auth.app_prefix(host_of(request.headers)), ai_model=agent.live.advice.model, chart=chart, nav=_club_nav()),
                             headers={"Cache-Control": "no-cache"})
         if user is not None and auth.cookie_domain(host_of(request.headers)):
             _set_cookie(resp, request, user)                 # 주소를 나누기 전에 로그인한 사람도 이용 화면 주소에서 다시 로그인하지 않게
@@ -1019,8 +1049,122 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     @app.get("/learn", include_in_schema=False)
     async def learn(request: Request) -> HTMLResponse:
         user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
-        return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers))),
-                            headers={"Cache-Control": "no-cache"})
+        talk = await asyncio.to_thread(_talk, user) if club is not None else None
+        return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
+                                               talk=talk, nav=_club_nav()), headers={"Cache-Control": "no-cache"})
+
+    # ---- 커뮤니티 1단계: 별명 · 기법 이야기 댓글 · 기록 인증 · 신고 (§9.40) -------------------
+    story_ids = {s["id"] for s in STORIES}
+
+    def need_club() -> Club:
+        if club is None:
+            raise HTTPException(404, "커뮤니티가 꺼져 있습니다")
+        return club
+
+    async def _club(fn, *args):
+        try:
+            return await asyncio.to_thread(fn, *args)
+        except ClubError as e:
+            raise HTTPException(422, str(e)) from None
+
+    def _club_nav() -> bool:
+        """끝난 기록이 어느 정도 모인 뒤에만 홈페이지 위쪽에 '회원 기록'을 건다(빈 화면으로 보내지 않게)."""
+        return club is not None and club.finished() >= club_cfg.records_nav_min
+
+    def _talk(user: dict | None) -> dict:
+        uid = user["uid"] if user else None
+        return {"nick": club.nick(uid) if user else None, "chars": club_cfg.comment_chars, "nick_max": club_cfg.nick_max,
+                "by": {i: club.comments(i, uid) for i in story_ids}}
+
+    def _set_nick(request: Request, nick: str) -> str:
+        u = me(request) or {}
+        return club.set_nick(actor.uid(), nick, (u.get("username") or "", u.get("name") or ""))
+
+    def _record_symbol(raw: str) -> str:
+        sym = (raw or "").strip().upper()
+        sym = sym if sym in agent.rows else f"{sym}USDT"
+        if sym not in agent.rows:
+            raise ClubError("종목을 찾을 수 없습니다. 목록에서 골라 주세요")
+        return sym
+
+    @app.get("/records", include_in_schema=False)
+    async def records_page(request: Request) -> HTMLResponse:
+        c = need_club()
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled else None
+        await asyncio.to_thread(c.sweep, _paper_prices)
+        rows = await asyncio.to_thread(c.records, user["uid"] if user else None)
+        return HTMLResponse(landing.records_page(rows, company, bill_cfg, club_cfg.record_max_days, logged_in=user is not None,
+                                                 app=auth.app_prefix(host_of(request.headers))), headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/club/board")
+    async def club_board() -> dict:
+        c, uid = need_club(), actor.uid()
+        await asyncio.to_thread(c.sweep, _paper_prices)
+        names = {s["id"]: s["name"] for s in STORIES}
+        talk = [x | {"story_name": names.get(x["story"], "")} for x in await asyncio.to_thread(c.comments, None, uid)]
+        return {"me": await asyncio.to_thread(c.mine, uid, _paper_prices), "records": await asyncio.to_thread(c.records, uid), "comments": talk,
+                "limits": {k: getattr(club_cfg, k) for k in ("max_open", "record_max_days", "note_chars", "nick_max")}}
+
+    @app.post("/api/club/nick")
+    async def club_nick(body: NickIn, request: Request) -> dict:
+        need_club()
+        return {"nick": await _club(_set_nick, request, body.nick)}
+
+    def _comment_html(story: str) -> dict:
+        return {"html": landing.comment_list(club.comments(story, actor.uid()))}
+
+    @app.post("/api/club/comments")
+    async def club_comment(body: CommentIn, request: Request) -> dict:
+        c = need_club()
+        if body.story not in story_ids:
+            raise HTTPException(404, "없는 이야기입니다")
+        if body.nick and await asyncio.to_thread(c.nick, actor.uid()) is None:       # 첫 댓글이면 별명을 같이 받는다
+            await _club(_set_nick, request, body.nick)
+        await _club(c.add_comment, actor.uid(), body.story, body.text)
+        return await asyncio.to_thread(_comment_html, body.story)
+
+    @app.post("/api/club/comments/{cid}/delete")
+    async def club_comment_delete(cid: int) -> dict:
+        story = await _club(need_club().delete_comment, actor.uid(), cid)
+        return await asyncio.to_thread(_comment_html, story)
+
+    @app.post("/api/club/report")
+    async def club_report(body: ReportIn) -> dict:
+        hidden = await _club(need_club().report, actor.uid(), body.kind, body.id, body.reason)
+        if push.ready:                                     # 관리자 휴대폰으로 알린다(글 내용은 싣지 않는다)
+            threading.Thread(target=push.send, args=({"title": "커뮤니티 신고가 들어왔습니다", "body": "신고가 쌓여 가려졌습니다" if hidden else "관리자 화면에서 확인해 주세요",
+                                                       "url": "/admin#club", "tag": "club-report"},), kwargs={"owner": 0}, daemon=True).start()
+        return {"hidden": hidden}
+
+    @app.post("/api/club/records")
+    async def club_record_start(body: RecordIn) -> dict:
+        c, sym = need_club(), await _club(_record_symbol, body.symbol)
+        await _club(c.start, actor.uid(), sym, body.side, body.why, _paper_prices([sym]).get(sym))
+        return await club_board()
+
+    @app.post("/api/club/records/{rid}/finish")
+    async def club_record_finish(rid: int, body: RecordEnd) -> dict:
+        c = need_club()
+        sym = await _club(c.open_symbol, actor.uid(), rid)
+        await _club(c.finish, actor.uid(), rid, body.after, _paper_prices([sym]).get(sym))
+        return await club_board()
+
+    def _club_admin() -> dict:
+        who = {u["uid"]: u for u in ({"uid": 0 if x["id"] == accounts.primary_admin_id() else x["id"], "username": x["username"], "name": x["name"]} for x in accounts.list())}
+        names = {s["id"]: s["name"] for s in STORIES}
+        return {"items": [r | {"username": who.get(r["uid"], {}).get("username", "?"), "name": who.get(r["uid"], {}).get("name", "?"),
+                               "story_name": names.get(r.get("story"), "")} for r in need_club().admin_list()], "hide_at": club_cfg.report_hide}
+
+    @app.get("/api/admin/club")
+    async def admin_club() -> dict:
+        return await asyncio.to_thread(_club_admin)
+
+    @app.post("/api/admin/club/{kind}/{target}/{what}")
+    async def admin_club_state(kind: str, target: int, what: str) -> dict:
+        if what not in ("hide", "show"):
+            raise HTTPException(404, f"없는 처리: {what}")
+        await _club(need_club().set_state, kind, target, what == "show")
+        return await asyncio.to_thread(_club_admin)
 
     @app.get("/api/ta/stories")
     async def ta_stories() -> dict:

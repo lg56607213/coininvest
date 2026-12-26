@@ -246,10 +246,11 @@ class Agent:
         now = now or now_ms()
         changed: list[dict] = []
         new_events: list[dict] = []
+        fund_min = {i.symbol: i.funding_interval_min for i in self.universe}
         for sym in self.symbols:
             st = self.state.get(sym)
             m = evaluate(st, self.baselines.get(sym), self.live, now, self.clock_offset_ms)
-            row = row_of(m)
+            row = row_of(m) | {"funding_min": fund_min.get(sym) or None}   # 펀딩비 정산 간격(분). 모르면 None
             if row != self.rows.get(sym):
                 self.rows[sym] = row
                 changed.append(row)
@@ -684,10 +685,11 @@ class Agent:
                     if st:
                         st.confirmed_60.pop(s, None)
             new_syms = result["universe"]
+            if new_syms:
+                self.universe = result["universe_inst"]        # 종목이 그대로여도 펀딩비 정산 간격은 바뀔 수 있다
             if new_syms and set(new_syms) != set(self.symbols):
                 log.info("universe changed: +%s -%s", sorted(set(new_syms) - set(self.symbols))[:20],
                          sorted(set(self.symbols) - set(new_syms))[:20])
-                self.universe = result["universe_inst"]
                 self.symbols = new_syms
                 self.sync_info["universe_changes"] += 1
                 await self._restart_streams()

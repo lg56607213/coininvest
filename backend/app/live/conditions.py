@@ -169,11 +169,23 @@ M5_FIELDS: dict[str, tuple[str, str, float, float]] = {
     "flow_rise_pct": ("최근 1시간 흐름 등락", "%", -100, 1000),
     "flow_up_bars": ("최근 1시간 양봉 수 (5분봉 12개 중)", "개", 0, 12),
     "flow_turnover_ratio": ("거래대금 추세 (뒤 30분 ÷ 앞 30분)", "배", 0, 10000),
+    "burst_15m_pct": ("급등 첫 신호: 15분 상승 (30분~2시간 전)", "%", -100, 1000),
+    "burst_age_min": ("급등 첫 신호 뒤 지난 시간", "분", 30, 120),
+    "burst_low_gap_pct": ("첫 신호 때 24시간 저점보다", "%", 0, 10000),
+    "hold_turnover_pct": ("첫 신호 뒤 거래대금 유지", "%", 0, 100000),
+    "hold_rise_pct": ("첫 신호 뒤 상승분 유지", "%", -10000, 100000),
+    "range_7d_pct": ("첫 신호 전 7일 안 하루 최대 변동폭", "%", 0, 100000),
 }
+HOLD_FIELDS = {"burst_15m_pct", "burst_age_min", "hold_turnover_pct", "hold_rise_pct"}
 
 
 def is_m5(c: UserCondition) -> bool:
     return c.interval == "5"
+
+
+def is_hold(c: UserCondition) -> bool:
+    """급등 첫 신호 뒤 힘이 남았는지 보는 조건. 같은 급등이 최대 2시간 동안 계속 맞으므로 알림은 새로 맞은 종목이 있을 때만 보낸다."""
+    return is_m5(c) and any(r.field in HOLD_FIELDS for r in c.rules)
 
 
 def fields_of(c: UserCondition) -> dict[str, tuple[str, str, float, float]]:
@@ -319,6 +331,17 @@ M5_MEANING: dict[str, dict[str, str]] = {
     "flow_rise_pct": {"what": "최근 1시간(5분봉 12개)의 첫 봉 시가에서 마지막 봉 종가까지의 등락입니다.", "why": "최근 1시간의 방향과 크기를 봅니다."},
     "flow_up_bars": {"what": "최근 1시간(5분봉 12개) 가운데 양봉(종가가 시가보다 높은 봉)의 개수입니다.", "why": "고르게 올랐는지 봅니다."},
     "flow_turnover_ratio": {"what": "최근 1시간 가운데 뒤 30분 거래대금을 앞 30분과 견준 배수입니다.", "why": "거래가 늘면서 움직였는지 봅니다."},
+    "burst_15m_pct": {"what": "30분 전부터 2시간 전 사이에 가장 많이 오른 15분(5분봉 3개)의 상승폭입니다. 이 구간을 '첫 신호'로 봅니다.",
+                      "why": "급등이 시작된 자리를 찾습니다. 막 터진 순간이 아니라 30분이 지난 것만 봅니다."},
+    "burst_age_min": {"what": "첫 신호가 난 뒤 지금까지 지난 시간입니다. 30분이 안 된 것은 잡지 않고, 2시간이 지나면 빠집니다.",
+                      "why": "터진 직후에는 진짜와 가짜가 비슷해 보여, 30분을 기다린 뒤에 확인합니다."},
+    "burst_low_gap_pct": {"what": "첫 신호 때 가격이 그때까지의 24시간 최저가보다 몇 % 위였는지입니다.", "why": "이미 많이 오른 뒤의 움직임을 빼고 초기에 가까운 것만 봅니다."},
+    "hold_turnover_pct": {"what": "첫 신호 뒤 지금까지의 5분 평균 거래대금을 첫 신호 15분의 5분 평균과 견준 비율입니다. 100%면 그대로입니다.",
+                          "why": "불이 바로 꺼졌는지 봅니다. 한 번 터지고 거래가 식은 종목은 여기서 빠집니다."},
+    "hold_rise_pct": {"what": "첫 신호 때 오른 폭 가운데 지금 남아 있는 비율입니다. 100%면 그때 고점 가격이고, 100%보다 크면 더 올랐습니다.",
+                      "why": "오른 가격을 지키고 있는지 봅니다."},
+    "range_7d_pct": {"what": "첫 신호 전 7일 가운데 24시간 동안 가장 크게 움직인 폭(최고가 ÷ 최저가)입니다. 상장한 지 7일이 안 됐으면 있는 만큼만 봅니다.",
+                     "why": "최근에 크게 움직인 적이 있는 종목인지 봅니다."},
 }
 KIND_STORY = {
     "surge": "지금 막 강하게 오르는 종목을 찾습니다. 5분과 1시간 모두 오르는 중이고, 미결제약정이 함께 늘어 새 돈이 들어오며 오르는 모습이며, "
@@ -604,7 +627,11 @@ COND_LABELS = {"cond_found": "조건에 맞는 종목"}
 def pick_brief(c: UserCondition, pick: dict) -> str:
     """찾은 종목 한 줄 요약(관측값만)."""
     m = pick.get("metrics") or {}
-    if c.kind == "gradual" and m.get("rise_pct") is not None:
+    if is_hold(c):
+        parts = [f"{n} {m[k]:{f}}{u}" for k, n, f, u in (("burst_age_min", "첫 신호 뒤", ".0f", "분"), ("burst_15m_pct", "15분", "+.1f", "%"),
+                                                           ("hold_turnover_pct", "거래대금 유지", ".0f", "%"), ("hold_rise_pct", "상승분 유지", ".0f", "%"))
+                 if m.get(k) is not None]
+    elif c.kind == "gradual" and m.get("rise_pct") is not None:
         parts = [f"{c.bars}시간 {m['rise_pct']:+.2f}%", f"양봉 {m['up_bars']}개", f"미결제약정 {m['oi_pct']:+.2f}%"]
     else:
         parts = [f"{n} {m[k]:+.2f}%" for k, n in (("chg_5m", "5분"), ("chg_1h", "1시간"), ("chg_24h", "24시간")) if m.get(k) is not None][:2]

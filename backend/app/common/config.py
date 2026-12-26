@@ -260,6 +260,7 @@ class RulesCfg(BaseModel):
     moved_24h_pct: float
     min_turnover_24h_usdt: float
     vol_view_min_turnover_24h_usdt: float = Field(ge=0)
+    funding_view_min_pct: float = Field(gt=0)
     score_clip: float
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import polars as pl
 import pytest
@@ -502,3 +503,16 @@ def test_condition_auto_check_runs_each_condition_on_its_own_interval(cfg):
     assert [(p["cond"], p["kind"], p["symbol"]) for p in book.all()] == [("u1", "scan", SYM)]
     book.close()
     assert a.event_hooks == [] and a.cond_hooks == []                 # 자동 의견(유료) 훅과는 따로 간다
+
+
+def test_row_carries_funding_interval_and_view_threshold(cfg):
+    """레이더 숏펀비·롱펀비 보기: 정산 간격(분)을 행에 싣고, 모르는 종목은 비워 둔다."""
+    a = _agent(cfg)
+    now = T0 + 30 * 60_000
+    a.state = _state(cfg, now, fundingRate=-0.0111)
+    a.tick(now)
+    assert a.rows[SYM]["funding_min"] is None and a.rows[SYM]["funding"] == pytest.approx(-0.0111)
+    a.universe = [SimpleNamespace(symbol=SYM, funding_interval_min=240)]
+    a.tick(now)
+    assert a.rows[SYM]["funding_min"] == 240
+    assert cfg.live.rules.funding_view_min_pct == 1.0

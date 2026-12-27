@@ -237,7 +237,7 @@ def test_alert_kinds_and_condition_auto_settings_api(cfg, tmp_path):
     c = TestClient(app)
     svc.subscribe(EP, KEYS["p256dh"], KEYS["auth"])
     d = c.get("/api/alerts").json()
-    assert {k["key"]: k["on"] for k in d["kinds"]} == {"watch": True, "advice": True, "cond": True}
+    assert {k["key"]: k["on"] for k in d["kinds"]} == {"watch": True, "advice": True, "cond": True, "level": True}
     u = {x["id"]: x for x in d["conds"]}
     assert not u["u2"]["enabled"] and u["u2"]["interval_min"] == 15 and not u["u1"]["enabled"]      # 처음부터 켜진 조건은 없다(2026-12-26)
     r = c.post("/api/alerts/cond/u1", json={"enabled": True, "interval_min": 5, "notify_empty": False})

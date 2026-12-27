@@ -21,6 +21,7 @@ GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
 GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다) / advisor(자동 의견 도착)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
+GET|PUT /api/price-alerts · DELETE /api/price-alerts/{id}   가격 도달 알림 (app.live.levels)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
 GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입(바로 로그인) · POST /signup/code 휴대폰 인증번호 문자 · GET|POST /signup/phone 간편 로그인 첫 가입의 휴대폰 인증(app.api.sms, 문자 키가 있을 때만) · GET /auth/{google|kakao}[/callback] 간편 로그인 · /find 아이디·비밀번호 찾기 · /logout
@@ -72,6 +73,8 @@ from app.live.trade import OrderBook, Trader
 from app.live.feed import TradeFeed
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
+from app.live.levels import LevelError, PriceAlertBook, payload as level_payload
+from app.live.state import H1
 from app.live.calendar import KINDS as CAL_KINDS, CalendarError, CoinCalendar
 from app.live.coininfo import CoinInfoService
 from app.live.klines import COLS as KLINE_COLS
@@ -138,6 +141,21 @@ class AlertCond(BaseModel):
     enabled: bool | None = None
     interval_min: float | None = None
     notify_empty: bool | None = None
+
+
+class PriceAlertIn(BaseModel):
+    symbol: str = Field(min_length=2, max_length=30)
+    side: str
+    mode: str = "zone"
+    lo: float | None = None
+    hi: float | None = None
+    stop: float | None = None
+    note: str = ""
+    hours: float | None = None
+
+
+class PriceAlertSet(BaseModel):
+    items: list[PriceAlertIn]
 
 
 class PasswordChange(BaseModel):
@@ -390,6 +408,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
         papers = asyncio.create_task(paper_loop(), name="paper") if start_agent and paper is not None else None
         cal = asyncio.create_task(calendar_loop(), name="calendar") if start_agent else None
+        lvl = asyncio.create_task(level_loop(), name="price_alerts") if start_agent and levels is not None else None
         journals = asyncio.create_task(journal_loop(), name="journal") if start_agent and journal is not None else None
         try:
             yield
@@ -404,6 +423,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 journals.cancel()
             if cal:
                 cal.cancel()
+            if lvl:
+                lvl.cancel()
             if start_agent:
                 await agent.stop()
 
@@ -416,6 +437,9 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     cal_cfg = agent.live.calendar
     calendar = calendar or CoinCalendar(cal_cfg, events_db, agent.cfg.resolve(cal_cfg.file), lambda: agent.universe, coin_info.announcements)
     app.state.calendar = calendar
+    lv_cfg = agent.live.price_alerts
+    levels = PriceAlertBook(lv_cfg, events_db) if lv_cfg.enabled else None      # 정해 둔 가격에 닿으면 알림(AI 호출 없음)
+    app.state.levels = levels
     if auth.enabled and auth.accounts is None:       # 회원 계정. 처음이면 기존 사이트 비밀번호로 관리자 계정을 만든다
         auth.accounts = Accounts(auth.cfg, events_db, auth.secret)
         auth.accounts.bootstrap_admin(os.environ.get(ENV_ADMIN) or auth.cfg.admin_id, auth.pw_hash)
@@ -869,6 +893,30 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             out["targets"] += 1
             out["sent"] += r["sent"]
         return out
+
+    def level_check(now: int | None = None) -> int:
+        """가격 도달 알림을 한 번 확인하고, 닿은 것을 그 회원의 기기로 보낸다. 닿은 건수를 돌려준다."""
+        bars = {}
+        for sym, st in list(agent.state.symbols.items()):
+            done = dict(st.confirmed_60)
+            if done:
+                last = max(done)
+                bars[sym] = (last + H1 + agent.clock_offset_ms, done[last].close)
+        fired = levels.check(agent.rows, bars, now)
+        for a in fired:
+            hm = datetime.fromtimestamp(a["done_ms"] / 1000, KST).strftime("%H:%M")
+            r = push.send(level_payload(a, hm), kind="level", owner=a["uid"])
+            log.info("price alert: uid %s %s %s @ %s %s", a["uid"], a["symbol"], a["side"], a["done_price"], r)
+        return len(fired)
+    app.state.level_check = level_check
+
+    async def level_loop() -> None:
+        while True:
+            await asyncio.sleep(lv_cfg.check_sec)
+            try:
+                await asyncio.to_thread(level_check)
+            except Exception:
+                log.exception("price alert check failed")
 
     async def calendar_loop() -> None:                     # 캘린더에 실을 뉴스 제목을 주기적으로 모은다
         while True:
@@ -2338,6 +2386,34 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             return agent.cond_auto.set(cid, body.enabled, body.interval_min, body.notify_empty)
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
+
+    def _levels() -> PriceAlertBook:
+        if levels is None:
+            raise HTTPException(404, "가격 도달 알림이 꺼져 있습니다")
+        return levels
+
+    @app.get("/api/price-alerts")
+    async def price_alerts_list() -> dict:
+        b = _levels()
+        return {"items": b.active(), "recent": b.recent()}
+
+    @app.put("/api/price-alerts")
+    async def price_alerts_set(body: PriceAlertSet) -> dict:
+        """내 감시 목록을 통째로 바꾼다."""
+        b, items = _levels(), [x.model_dump() | {"symbol": x.symbol.upper()} for x in body.items]
+        bad = sorted({x["symbol"] for x in items} - set(agent.symbols))
+        if bad:
+            raise HTTPException(422, f"감시할 수 없는 종목: {', '.join(bad)}")
+        try:
+            return b.replace(items)
+        except LevelError as e:
+            raise HTTPException(422, str(e)) from None
+
+    @app.delete("/api/price-alerts/{aid}")
+    async def price_alerts_cancel(aid: int) -> dict:
+        if not _levels().cancel(aid):
+            raise HTTPException(404, "감시 중인 항목이 아닙니다")
+        return {"cancelled": aid}
 
     @app.post("/api/push/test")
     async def push_test() -> dict:

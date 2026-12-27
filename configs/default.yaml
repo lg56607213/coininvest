@@ -490,6 +490,15 @@ live:
     max_events: 500             # 한 사람이 넣어 둘 수 있는 일정 수
     paste_lines: 100
     ahead_days: 45              # 코인 상세 화면에 보이는 앞날
+  price_alerts:                 # 가격 도달 알림(2026-12-27 지시). app.live.levels. AI 호출 없음
+    enabled: true
+    check_sec: 20               # 실시간 시세와 견주는 간격(최대 1분 안에 알린다)
+    max_active: 20              # 한 사람이 함께 감시할 수 있는 수
+    default_hours: 2            # 시한을 적지 않으면 이만큼 뒤 끝난다(낡은 판단으로 울리지 않게)
+    max_hours: 168
+    realert_hours: 6            # 울린 종목·방향은 이 시간 안에 다시 등록하지 않는다
+    note_chars: 200
+    recent_show: 10
   chart:                        # 코인 상세 화면 캔들 차트 (/api/klines). 지표 기준값은 research.ta 를 쓴다
     intervals:                  # 주기 → 봉 길이(ms). "60"·"5"는 저장분+실시간, 나머지는 Bybit 공개 REST
       "5": 300000

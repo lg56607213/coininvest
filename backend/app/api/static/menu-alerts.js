@@ -39,6 +39,26 @@ async function saveCond(el) {
   catch (e) { $("alSetMsg").textContent = " " + e.message; if (f !== "interval_min") el.checked = !el.checked; }
 }
 
+const LV_END = { fired: '<span class="up">닿음</span>', broken: "깨지는 가격을 먼저 지남", expired: "시한 지남" };
+
+function levels(d) {
+  const row = (a, right) => `<div class="alCond"><b>${esc(a.symbol.replace(/USDT$/, ""))} ${a.side === "long" ? "롱" : "숏"}</b><span>${esc(a.where)}</span>
+    ${a.stop != null ? `<span class="dim">깨지는 가격 ${esc(a.stop)}</span>` : ""}${right}${a.note ? `<span class="dim alCondInfo">${esc(a.note)}</span>` : ""}</div>`;
+  const now = d.items.map((a) => row(a, `<span class="dim">${day(a.expires_ms)} ${time(a.expires_ms)}까지</span><button data-allevel="${a.id}">그만 보기</button>`)).join("");
+  const past = d.recent.map((a) => row(a, `<span class="dim">${day(a.done_ms)} ${time(a.done_ms)}</span><span>${LV_END[a.state]}</span>`)).join("");
+  $("alLevels").innerHTML = `<h4>가격 도달 알림</h4>${now || '<div class="empty">지금 감시 중인 가격이 없습니다.</div>'}
+    ${past ? `<details><summary>끝난 것 ${d.recent.length}건</summary>${past}</details>` : ""}<span id="alLvMsg" class="down"></span>`;
+  $("alLevels").hidden = !now && !past;
+}
+
+async function loadLevels() {
+  try { levels(await api("/api/price-alerts")); } catch { $("alLevels").hidden = true; }      // 서버에서 꺼 두면 칸을 보이지 않는다
+}
+
+async function cancelLevel(id) {
+  try { await api(`/api/price-alerts/${id}`, { method: "DELETE" }); await loadLevels(); } catch (e) { $("alLvMsg").textContent = e.message; }
+}
+
 function render(d) {
   const items = d.items, p = d.push || {};
   settings(d);
@@ -57,6 +77,7 @@ function render(d) {
 }
 
 async function load() {
+  loadLevels();
   try { render(await api("/api/alerts")); }
   catch (e) { $("alList").innerHTML = `<div class="card"><div class="empty">알림 기록을 불러오지 못했습니다: ${esc(e.message)}</div></div>`; }
 }
@@ -65,6 +86,7 @@ export function show() { load(); }
 
 export function init() {
   $("alReload").addEventListener("click", load);
+  $("alLevels").addEventListener("click", (e) => { const b = e.target.closest("[data-allevel]"); if (b) cancelLevel(b.dataset.allevel); });
   $("alSet").addEventListener("change", (e) => { const t = e.target; if (t.dataset.alkind) saveKind(t); else if (t.dataset.alcond) saveCond(t); });
   setInterval(() => { if ($("view-alerts").classList.contains("on")) load(); }, 60_000);       // 조건 조회 알림은 신호 없이도 오므로 주기적으로 다시 읽는다
   on("signals", (evs) => {                       // 새 알림이 울리면 조금 뒤(전송이 끝난 뒤) 다시 읽는다

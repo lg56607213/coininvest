@@ -559,6 +559,18 @@ class CalendarCfg(BaseModel):
     ahead_days: int
 
 
+class PriceAlertsCfg(BaseModel):
+    """가격 도달 알림(app.live.levels)."""
+    enabled: bool
+    check_sec: float = Field(gt=0)
+    max_active: int = Field(ge=1)
+    default_hours: float = Field(gt=0)
+    max_hours: float = Field(gt=0)
+    realert_hours: float = Field(ge=0)
+    note_chars: int
+    recent_show: int
+
+
 class ChartCfg(BaseModel):
     intervals: dict[str, int]
     default_interval: str
@@ -599,6 +611,7 @@ class LiveCfg(BaseModel):
     push: PushCfg
     coin_info: CoinInfoCfg
     calendar: CalendarCfg
+    price_alerts: PriceAlertsCfg
     watch: WatchCfg
 
 

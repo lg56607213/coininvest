@@ -30,7 +30,7 @@ def host_allowed(endpoint: str, allowed: list[str]) -> bool:
     return u.scheme == "https" and any(host == a or host.endswith("." + a) for a in allowed)
 
 
-KINDS = {"watch": "추적 알림", "advice": "AI조언 알림", "cond": "사용자조건 알림"}     # 화면 [알림]에서 종류별로 켜고 끈다(서버 전체)
+KINDS = {"watch": "추적 알림", "advice": "AI조언 알림", "cond": "사용자조건 알림", "level": "가격 도달 알림"}     # 화면 [알림]에서 종류별로 켜고 끈다(서버 전체)
 
 
 def kind_of(rule: str) -> str | None:

@@ -148,3 +148,32 @@ def test_other_levels_of_the_same_coin_survive_after_one_fires(book):
     r = book.replace([LONG | {"side": "short", "stop": None, "lo": 98, "hi": 99.5}, low, close], T0 + 2)
     assert r["skipped"] == [f"{SYM} short"]                                # 울린 구간과 겹치는 것만 막는다
     assert [a["mode"] for a in r["items"]] == ["zone", "close_below"]
+
+
+def test_wick_seen_only_in_the_bar_still_alerts(cfg, tmp_path):
+    """체결가 알림에는 안 찍히고 3분봉 고가에만 남은 꼬리(12/28 00:43 MAGMA)."""
+    s, a = Sent(), _agent(cfg)
+    app = create_app(a, start_agent=False, push=_svc(cfg, tmp_path, s))
+    near, far = ({"symbol": SYM, "side": "short", "lo": lo, "hi": hi} for lo, hi in ((103, 104), (106, 108)))
+    now = T0 + 1000
+
+    def bar(start, high, low, at, interval="3"):
+        m = kline(interval, start, 5.0, ts=at)
+        m["data"][0] |= {"high": str(high), "low": str(low)}
+        a.state.apply(m, at)
+
+    a.state.apply(ticker(ts=now, lastPrice="100"), now)
+    bar(T0, 110, 99, now)                                                  # 켜진 뒤 처음 받은 봉: 언제 찍힌 고가인지 몰라 쓰지 않는다
+    app.state.levels.replace([near, far], T0)
+    a.tick(now)
+    assert app.state.level_check(now) == 0
+    bar(T0, 110, 99, now + 1000)                                           # 넓어지지 않았으면 그대로
+    a.tick(now + 1000)
+    assert app.state.level_check(now + 1000) == 0
+    bar(T0 + 180_000, 105, 99, now + 180_000)                              # 새 봉의 꼬리 105: 가까운 구간만 울린다
+    a.state.apply(ticker(ts=now + 180_000, lastPrice="100"), now + 180_000)
+    a.tick(now + 180_000)
+    assert app.state.level_check(now + 180_000) == 1
+    bar(T0 + 180_000, 107, 99, now + 181_000)
+    a.tick(now + 181_000)
+    assert app.state.level_check(now + 181_000) == 1

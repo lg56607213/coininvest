@@ -63,7 +63,8 @@ class SymbolState:
     price_hist: deque = field(default_factory=lambda: deque(maxlen=400))   # (ts, price)
     oi_hist: deque = field(default_factory=lambda: deque(maxlen=200))      # (ts, oi)
     liq: deque = field(default_factory=lambda: deque(maxlen=5000))         # (ts, notional_usdt, side)
-    span: tuple[float, float] | None = None                                 # 지난 take_span 뒤 받은 체결가의 (최저, 최고)
+    span: tuple[float, float] | None = None                                 # 지난 take_span 뒤 받은 가격의 (최저, 최고)
+    seen_bar: dict[int, tuple[int, float, float]] = field(default_factory=dict)   # 봉 길이 → 마지막으로 받은 봉 (시작, 고가, 저가)
     confirmed_60: dict[int, Bar] = field(default_factory=dict)              # REST 대조용 최근 확정 1h봉
     confirmed_5: dict[int, Bar] = field(default_factory=dict)               # 최근 확정 5분봉(꾸준한 상승 판정용)
     confirmed_3: dict[int, Bar] = field(default_factory=dict)               # 최근 확정 3분봉(연속 상승·하락 판정용)
@@ -75,6 +76,26 @@ class SymbolState:
     @property
     def price(self) -> float | None:
         return self.num("lastPrice")
+
+    def widen(self, lo: float, hi: float) -> None:
+        self.span = (min(self.span[0], lo), max(self.span[1], hi)) if self.span else (lo, hi)
+
+    def widen_by_bar(self, bar: Bar) -> None:
+        """체결가 알림에 안 찍힌 아주 짧은 꼬리를 봉의 고가·저가에서 찾는다. 지난번 받은 봉보다 새로 넓어진 쪽만 쓴다.
+
+        켜진 뒤 처음 받은 봉은 언제 찍힌 고가·저가인지 알 수 없어 기준으로만 둔다.
+        """
+        old = self.seen_bar.get(bar.interval_ms)
+        if old is not None and bar.start < old[0]:
+            return
+        self.seen_bar[bar.interval_ms] = (bar.start, bar.high, bar.low)
+        if old is None:
+            return
+        fresh = bar.start > old[0]
+        if fresh or bar.high > old[1]:
+            self.widen(bar.high, bar.high)
+        if fresh or bar.low < old[2]:
+            self.widen(bar.low, bar.low)
 
     def take_span(self) -> tuple[float, float] | None:
         """지난번 호출 뒤 받은 가격의 (최저, 최고)를 돌려주고 새로 모은다. 그 사이 받은 가격이 없으면 None."""
@@ -191,7 +212,7 @@ class MarketState:
         ts = int(msg.get("ts") or recv_ms)
         p = st.price
         if p is not None:
-            st.span = (min(st.span[0], p), max(st.span[1], p)) if st.span else (p, p)
+            st.widen(p, p)
         step = int(self.cfg.price_sample_sec * 1000)
         if p is not None and (not st.price_hist or ts - st.price_hist[-1][0] >= step):
             st.price_hist.append((ts, p))
@@ -209,6 +230,8 @@ class MarketState:
                       low=float(d["low"]), close=float(d["close"]), volume=float(d["volume"]),
                       turnover=float(d["turnover"]), confirm=bool(d.get("confirm")),
                       ts=int(d.get("timestamp") or msg.get("ts") or recv_ms))
+            if iv_ms in (M3, M5):
+                st.widen_by_bar(bar)
             if iv_ms == M5:
                 if st.bar5 is None or bar.start >= st.bar5.start:
                     st.bar5 = bar

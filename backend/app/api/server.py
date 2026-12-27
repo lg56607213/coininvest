@@ -896,13 +896,15 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     def level_check(now: int | None = None) -> int:
         """가격 도달 알림을 한 번 확인하고, 닿은 것을 그 회원의 기기로 보낸다. 닿은 건수를 돌려준다."""
-        bars = {}
+        bars, spans = {}, {}
         for sym, st in list(agent.state.symbols.items()):
+            if (span := st.take_span()) is not None:
+                spans[sym] = span
             done = dict(st.confirmed_60)
             if done:
                 last = max(done)
                 bars[sym] = (last + H1 + agent.clock_offset_ms, done[last].close)
-        fired = levels.check(agent.rows, bars, now)
+        fired = levels.check(agent.rows, bars, now, spans)
         for a in fired:
             hm = datetime.fromtimestamp(a["done_ms"] / 1000, KST).strftime("%H:%M")
             r = push.send(level_payload(a, hm), kind="level", owner=a["uid"])

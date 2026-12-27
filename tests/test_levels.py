@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api.server import create_app
 from app.common.actor import scope
-from app.live.levels import LevelError, PriceAlertBook
+from app.live.levels import LevelError, PriceAlertBook, payload
 from app.live.state import H1
 
 from conftest import T0
@@ -107,3 +107,34 @@ def test_confirmed_hour_bar_from_stream_reaches_the_alert(cfg, tmp_path):
     assert app.state.level_check(now) == 0
     a.state.apply(kline("60", T0, 5.0, confirm=True, close=97.5), now)
     assert app.state.level_check(now) == 1
+
+
+def test_short_spike_between_checks_is_not_missed(book):
+    book.replace([LONG | {"side": "short", "lo": 110, "hi": 112, "stop": 120}], T0)
+    assert book.check(_row(100), {}, T0 + 1, {SYM: (99, 111)}) == []       # 등록 뒤 첫 확인: 등록 전 가격일 수 있어 쓰지 않는다
+    assert book.check(_row(100), {}, T0 + 2, {SYM: (99, 109.9)}) == []
+    a = book.check(_row(100), {}, T0 + 3, {SYM: (99, 111)})[0]
+    assert a["touch"] == 111 and a["done_price"] == 100
+    assert "111까지 잠깐 닿음 · 지금 100" in payload(a, "00:00")["body"]
+
+
+def test_spike_through_zone_and_stop_still_alerts(book):
+    book.replace([LONG], T0)
+    book.check(_row(103), {}, T0 + 1)
+    a = book.check(_row(94), {}, T0 + 2, {SYM: (94, 103)})[0]
+    assert a["touch"] == 101 and a["done_price"] == 94
+
+
+def test_stream_spike_reaches_the_phone(cfg, tmp_path):
+    s, a = Sent(), _agent(cfg)
+    app = create_app(a, start_agent=False, push=_svc(cfg, tmp_path, s))
+    app.state.levels.replace([LONG | {"side": "short", "lo": 110, "hi": 112, "stop": 120}], T0)
+    now = T0 + 1000
+    for i, px in enumerate(("100", "111", "100")):
+        a.state.apply(ticker(ts=now + i, lastPrice=px), now + i)
+        if i == 0:
+            a.tick(now)
+            assert app.state.level_check(now) == 0
+    a.tick(now + 5)
+    assert app.state.level_check(now + 20_000) == 1
+    assert a.state.get(SYM).take_span() is None

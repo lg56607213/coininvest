@@ -138,3 +138,13 @@ def test_stream_spike_reaches_the_phone(cfg, tmp_path):
     a.tick(now + 5)
     assert app.state.level_check(now + 20_000) == 1
     assert a.state.get(SYM).take_span() is None
+
+
+def test_other_levels_of_the_same_coin_survive_after_one_fires(book):
+    low = LONG | {"side": "short", "lo": 90, "hi": 95, "stop": None}
+    close = {"symbol": SYM, "side": "short", "mode": "close_below", "hi": 98}
+    book.replace([LONG | {"side": "short", "stop": None}, low], T0)
+    assert len(book.check(_row(100), {}, T0 + 1)) == 1
+    r = book.replace([LONG | {"side": "short", "stop": None, "lo": 98, "hi": 99.5}, low, close], T0 + 2)
+    assert r["skipped"] == [f"{SYM} short"]                                # 울린 구간과 겹치는 것만 막는다
+    assert [a["mode"] for a in r["items"]] == ["zone", "close_below"]

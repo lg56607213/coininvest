@@ -4,7 +4,7 @@
 - 방식 3가지: zone(가격이 lo~hi 안) · close_above(확정 1시간봉 종가가 lo 이상) · close_below(확정 1시간봉 종가가 hi 이하).
 - 확인 간격 사이에 몇 초만 스치고 돌아온 가격도 놓치지 않게, 그 사이 받은 가격의 최저·최고(span)로 구간을 본다.
 - 깨지는 가격(stop)을 먼저 지나면 알리지 않고 끝낸다. 시한(expires_ms)이 지나도 끝낸다(낡은 판단으로 울리지 않게).
-- 한 번 울린 항목은 다시 울리지 않고, 같은 종목·방향은 realert_hours 안에 다시 등록되지 않는다.
+- 한 번 울린 항목은 다시 울리지 않고, 같은 종목·방향의 같은 가격(겹치는 구간, 같은 마감 기준)은 realert_hours 안에 다시 등록되지 않는다.
 - 회원마다 자기 것만 보고, 자기 기기로만 받는다.
 """
 from __future__ import annotations
@@ -66,6 +66,15 @@ def judge(a: dict, price: float | None, last_bar: tuple[int, float] | None, span
     return "fired" if ok else None
 
 
+def same_level(a: dict, b: dict) -> bool:
+    """같은 종목·방향의 같은 가격 조건인가. 구간은 겹치면 같다고 본다(경계만 맞닿은 것은 다른 가격)."""
+    if any(a[k] != b[k] for k in ("symbol", "side", "mode")):
+        return False
+    if a["mode"] == "zone":
+        return (a["lo"], a["hi"]) == (b["lo"], b["hi"]) or (a["lo"] < b["hi"] and b["lo"] < a["hi"])
+    return (a["lo"], a["hi"]) == (b["lo"], b["hi"])
+
+
 def payload(a: dict, hm: str) -> dict:
     base = a["symbol"].removesuffix("USDT")
     lines = [f"지금 {_num(a['done_price'])} · 정한 가격 {where_text(a)}"]
@@ -122,19 +131,20 @@ class PriceAlertBook:
         return {"symbol": x["symbol"], "side": side, "mode": mode, **v, "note": note, "created_ms": now, "expires_ms": now + int(hours * H1)}
 
     def replace(self, items: list[dict], now: int | None = None) -> dict:
-        """지금 회원의 감시 목록을 통째로 바꾼다. 하나라도 틀리면 아무것도 바꾸지 않는다. 최근에 울린 종목·방향은 skipped 로 돌려준다."""
+        """지금 회원의 감시 목록을 통째로 바꾼다. 하나라도 틀리면 아무것도 바꾸지 않는다. 최근에 울린 가격은 skipped 로 돌려준다."""
         now, u = now or now_ms(), uid()
         if len(items) > self.c.max_active:
             raise LevelError(f"한 번에 {self.c.max_active}개까지 감시할 수 있습니다")
         rows = [self._clean(x, now) for x in items]
         with self._lock:
-            recent = {(r["symbol"], r["side"]) for r in self._rows("uid = ? AND state = 'fired' AND done_ms > ?", (u, now - int(self.c.realert_hours * H1)))}
+            recent = self._rows("uid = ? AND state = 'fired' AND done_ms > ?", (u, now - int(self.c.realert_hours * H1)))
+            skip = [r for r in rows if any(same_level(r, f) for f in recent)]
             self.db.execute("UPDATE price_alerts SET state = 'replaced', done_ms = ? WHERE uid = ? AND state = 'active'", (now, u))
             for r in rows:
-                if (r["symbol"], r["side"]) not in recent:
+                if r not in skip:
                     self.db.execute(f"INSERT INTO price_alerts(uid, {', '.join(r)}) VALUES ({', '.join('?' * (len(r) + 1))})", (u, *r.values()))
             self.db.commit()
-        return {"items": self.active(), "skipped": [f"{s} {d}" for s, d in sorted({(r["symbol"], r["side"]) for r in rows} & recent)]}
+        return {"items": self.active(), "skipped": [f"{r['symbol']} {r['side']}" for r in skip]}
 
     def active(self) -> list[dict]:
         with self._lock:

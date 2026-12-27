@@ -496,7 +496,7 @@ live:
     max_active: 20              # 한 사람이 함께 감시할 수 있는 수
     default_hours: 2            # 시한을 적지 않으면 이만큼 뒤 끝난다(낡은 판단으로 울리지 않게)
     max_hours: 168
-    realert_hours: 6            # 울린 종목·방향은 이 시간 안에 다시 등록하지 않는다
+    realert_hours: 6            # 울린 가격(같은 종목·방향의 겹치는 구간)은 이 시간 안에 다시 등록하지 않는다
     note_chars: 200
     recent_show: 10
   chart:                        # 코인 상세 화면 캔들 차트 (/api/klines). 지표 기준값은 research.ta 를 쓴다

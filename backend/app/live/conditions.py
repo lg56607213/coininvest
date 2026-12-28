@@ -848,13 +848,13 @@ def store_ta(cfg: AppConfig, extra_bars: Callable[[str], list[tuple]] | None = N
         if hit is None or hit[0] != sig:
             df = bars(dataset, sym, n, more)
             last = None if df is None or df.height == 0 else int(df["open_time"][-1])
-            if last is None or now() - last > stale_ms:       # 어차피 판단 불가인 종목은 지표를 계산하지 않는다
+            if last is None or now() - last > stale_ms:       # 어차피 판단 불가인 종목은 지표를 계산하지 않는다. 봉이 바뀔 때까지 다시 읽지도 않는다
+                memo[(sym, dataset)] = (sig, last, None)
                 return None
             vals = m5.last_values(df.tail(n), cfg.research.ta) if interval == "5" else ta_values(df, cfg.research.ta, u.ta_flow_bars)
             hit = memo[(sym, dataset)] = (sig, last, vals)
-        if now() - hit[1] > stale_ms:
-            return None
-        return None if hit[2] is None else dict(hit[2])
+        _, last, vals = hit
+        return None if last is None or vals is None or now() - last > stale_ms else dict(vals)
     return ta
 
 

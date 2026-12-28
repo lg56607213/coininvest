@@ -92,6 +92,7 @@ live:
   server:
     host: "127.0.0.1"           # 외부 접속 차단. 바꾸지 말 것
     port: 8765
+    shutdown_wait_sec: 3        # 끌 때 열린 화면 연결을 기다리는 시간. 없으면 화면이 하나라도 열려 있는 한 꺼지지 않아 systemd 가 90초 뒤 강제로 끈다
     auth:                       # 자체 비밀번호 잠금. 해시·비밀값은 서버 환경변수에만(COIN_RADAR_PASSWORD_HASH/SESSION_SECRET), 없으면 꺼짐
       cookie_name: cr_session
       session_days: 365         # 한 번 로그인하면 이 기간 유지

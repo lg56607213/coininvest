@@ -118,6 +118,11 @@ class WatchPatch(BaseModel):
     rebound_pct: float | None = Pct
 
 
+class StreamView(BaseModel):
+    id: str = Field(min_length=8, max_length=40)
+    hidden: bool
+
+
 class PushKeys(BaseModel):
     p256dh: str = Field(min_length=20, max_length=200)
     auth: str = Field(min_length=8, max_length=100)
@@ -2510,11 +2515,18 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             hit = sent[event] = (data, _to_json(data))
         return hit[1]
 
+    @app.post("/api/stream/view")
+    async def stream_view(body: StreamView) -> dict:
+        """화면이 가려졌는지 알려 온다. 가려진 동안 시세 표를 보내지 않는다."""
+        if not agent.rest_stream(body.id, body.hidden):
+            raise HTTPException(404, "없는 연결입니다")
+        return {"hidden": body.hidden}
+
     @app.get("/api/stream", response_class=EventSourceResponse)
     async def stream() -> AsyncIterable[ServerSentEvent]:
         q = agent.subscribe()
         try:
-            yield ServerSentEvent(raw_data=_to_json(snapshot()), event="snapshot", retry=3000)
+            yield ServerSentEvent(raw_data=_to_json(snapshot() | {"stream": agent.name_stream(q)}), event="snapshot", retry=3000)
             while True:
                 try:
                     event, data = await asyncio.wait_for(q.get(), timeout=15)

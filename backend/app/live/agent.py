@@ -15,6 +15,7 @@ import threading
 import logging
 import math
 import os
+import secrets
 import sys
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -88,6 +89,8 @@ class Agent:
         self.rows: dict[str, dict] = {}
         self.subscribers: set[asyncio.Queue] = set()
         self._sub_uid: dict[asyncio.Queue, int] = {}      # 화면 연결 → 회원 번호(자기 것만 받는다)
+        self._sub_id: dict[str, asyncio.Queue] = {}       # 연결 이름 → 화면 연결(보고 있는지 알려 올 때 찾는다)
+        self._resting: set[asyncio.Queue] = set()         # 지금 보고 있지 않은 화면: 시세 표를 보내지 않는다
         self.uids_fn: Callable[[], list[int]] = lambda: [0]   # 감시를 돌릴 회원들(서버가 계정 목록으로 바꿔 끼운다)
         self.auto_ok_fn: Callable[[int], bool] = lambda u: True   # 조건 자동 확인을 돌려도 되는 회원인가(서버가 이용 기한으로 바꿔 끼운다)
         self.lags: deque = deque(maxlen=20_000)       # 거래소 시각 → 화면 전송 지연(ms)
@@ -557,13 +560,46 @@ class Agent:
     def unsubscribe(self, q: asyncio.Queue) -> None:
         self.subscribers.discard(q)
         self._sub_uid.pop(q, None)
+        self._resting.discard(q)
+        for k in [k for k, v in self._sub_id.items() if v is q]:
+            del self._sub_id[k]
+
+    def name_stream(self, q: asyncio.Queue) -> str:
+        """화면 연결에 이름을 붙인다. 화면이 가려지거나 다시 보일 때 이 이름으로 알려 온다."""
+        sid = secrets.token_urlsafe(12)
+        self._sub_id[sid] = q
+        return sid
+
+    def rest_stream(self, sid: str, hidden: bool) -> bool:
+        """보고 있지 않은 화면은 시세 표(BULK_EVENTS)를 쉬게 하고, 다시 보면 지금 값을 통째로 보낸다.
+        감시 · 기록 · 푸시와 신호 · 의견 소식은 그대로다. 내 연결이 아니면 False."""
+        q = self._sub_id.get(sid)
+        if q is None or self._sub_uid.get(q) != actor_uid():
+            return False
+        if hidden:
+            self._resting.add(q)
+        elif q in self._resting:
+            self._resting.discard(q)
+            for event, data in (("rows", list(self.rows.values())), ("watch", list(self.watch_view.values())), ("status", self.status())):
+                self._put(q, event, data)
+        return True
 
     PRIVATE_EVENTS = frozenset({"watch", "advisor", "advice"})      # 한 회원의 화면에만 보내는 소식
+    BULK_EVENTS = frozenset({"rows", "watch", "status"})            # 매초 바뀌는 숫자. 마지막 값만 있으면 되므로 안 보는 화면에는 보내지 않는다
+
+    @staticmethod
+    def _put(q: asyncio.Queue, event: str, data: Any) -> None:
+        try:
+            q.put_nowait((event, data))
+        except asyncio.QueueFull:           # 느린 화면은 이번 묶음을 건너뛴다(다음 스냅샷에서 회복)
+            pass
 
     def _broadcast(self, event: str, data: Any, uid: int | None = None) -> None:
         """화면으로 보낸다. 추적·의견·조언 소식은 그 회원(uid, 없으면 지금 회원)에게만, 신호는 모두의 것 + 각자 것만."""
         me = actor_uid() if uid is None else uid
         for q in list(self.subscribers):
+            if event in self.BULK_EVENTS and q in self._resting:
+                continue
             qu, d = self._sub_uid.get(q, 0), data
             if event in self.PRIVATE_EVENTS:
                 if qu != me:
@@ -572,10 +608,7 @@ class Agent:
                 d = [e for e in data if e.get("uid") in (None, qu)]
                 if not d:
                     continue
-            try:
-                q.put_nowait((event, d))
-            except asyncio.QueueFull:   # 느린 화면은 이번 묶음을 건너뛴다(다음 스냅샷에서 회복)
-                pass
+            self._put(q, event, d)
 
     def status(self, now: int | None = None) -> dict:
         now = now or now_ms()
@@ -864,7 +897,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         agent = Agent(cfg)
         uvicorn.Server(uvicorn.Config(create_app(agent), host=host, port=cfg.live.server.port,
-                                      log_level="warning")).run()
+                                      log_level="warning", timeout_graceful_shutdown=cfg.live.server.shutdown_wait_sec)).run()
     finally:
         pid_file.unlink(missing_ok=True)
     return 0

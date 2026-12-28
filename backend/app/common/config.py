@@ -218,6 +218,7 @@ class DiaryCfg(BaseModel):
 class ServerCfg(BaseModel):
     host: str
     port: int
+    shutdown_wait_sec: int = 3
     auth: AuthCfg
     billing: BillingCfg
     company: CompanyCfg

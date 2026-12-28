@@ -145,6 +145,8 @@ class SymbolState:
 
     def liq_sum(self, now: int, window_ms: int = M5) -> float:
         lo = now - window_ms
+        while self.liq and self.liq[0][0] < lo - H1:       # 창에서 한참 지난 청산은 버린다. 쌓아 두면 매초 전부 다시 더하게 된다
+            self.liq.popleft()
         return sum(n for ts, n, _ in self.liq if ts >= lo)
 
 

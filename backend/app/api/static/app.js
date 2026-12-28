@@ -64,10 +64,31 @@ function notify(evs) {
   }
 }
 
+// 보고 있지 않은 창(최소화 · 다른 탭 · 완전히 가려짐)에는 시세 표를 보내지 말라고 서버에 알린다. 신호와 알림은 계속 온다.
+// 잠깐 가려진 것은 치지 않는다. 다시 보면 서버가 지금 값을 통째로 보내 준다.
+const REST_AFTER_MS = 5000;
+let streamId = null, resting = false, telling = false, restTimer = 0;
+async function tellView(hidden) {
+  const id = streamId; if (!id || telling || resting === hidden) return;
+  telling = true;                                       // 한 번에 하나씩: 가렸다 바로 다시 볼 때 순서가 뒤바뀌지 않게
+  const r = await fetch("/api/stream/view", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, hidden }) }).catch(() => null);
+  telling = false;
+  if (id !== streamId) return watchView();              // 그사이 새로 연결됐다
+  if (r?.ok) { resting = hidden; return watchView(); }
+  if (!hidden) { source.close(); connect(); }           // 다시 보는데 알리지 못했으면 새로 연결해 지금 값을 받는다
+}
+function watchView() {
+  clearTimeout(restTimer);
+  if (document.hidden) restTimer = setTimeout(() => tellView(true), REST_AFTER_MS); else tellView(false);
+}
+document.addEventListener("visibilitychange", watchView);
+
+let source = null;
 function connect() {
-  const es = new EventSource("/api/stream");
+  const es = source = new EventSource("/api/stream");
   es.addEventListener("snapshot", (e) => {
     const d = JSON.parse(e.data);
+    streamId = d.stream; resting = false; watchView();
     Object.assign(S, { labels: d.labels, rows: new Map(d.rows.map((r) => [r.symbol, r])), events: d.events, watch: d.watch || [], chart: d.chart, status: d.status,
       conditions: d.conditions || [], watchGroups: d.watch_groups || [] });
     renderStatus(d.status); emit("snapshot", d); emit("watch", S.watch);

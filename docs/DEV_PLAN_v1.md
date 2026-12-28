@@ -814,3 +814,11 @@ CREATE TABLE trade_edits (
 - 이용 기간이 끝난 회원의 조건 자동 확인은 쉰다(`agent.auto_ok_fn`). 설정은 남아 있어 다시 결제하면 이어서 돈다. 고객별 개수 · 간격 제한은 두지 않는다(2026-12-28 지시).
 - 판정 결과와 화면에 보내는 값은 그대로다. 모의 자료 24종목 · 70분 · 조건 6개(420번 확인)에서 고치기 전과 찾은 종목 2,230건, 종목 행 1,680개가 글자까지 같다.
 - 테스트: `tests/test_m5_conditions.py::test_ta_is_computed_once_until_bars_change`, `tests/test_billing.py::test_auto_condition_check_stops_after_expiry_and_resumes`.
+
+### 9.47 보고 있지 않은 화면 쉬게 하기 (2026-12-28 지시: "화면을 닫으면 쉬게해")
+- 창을 최소화했거나 다른 탭 · 다른 창에 완전히 가려진 지 5초가 지나면 그 화면에 매초 보내던 숫자(`rows` · `watch` · `status`)를 멈춘다. 다시 보면 지금 값을 통째로 받는다. 창을 닫은 화면은 전부터 연결이 끊긴다.
+- 레이더 감시 · 기록 · 휴대폰 푸시는 그대로 돈다. 신호 · 의견 · 조언 소식은 가려진 화면에도 계속 보내 PC 화면 알림을 놓치지 않는다.
+- 가려졌는지는 브라우저가 알려 주는 값(`document.hidden`)을 따른다. 조금이라도 보이는 창과 다른 모니터에 띄운 창은 보고 있는 것으로 친다.
+- 주소 `POST /api/stream/view`(연결 이름 · 가려짐). 자기 연결만 바꿀 수 있다. 알리지 못하면 새로 연결한다.
+- 끌 때 90초가 걸리던 것: 열린 화면 연결이 끝나기를 끝없이 기다려 systemd 가 강제로 껐다. `live.server.shutdown_wait_sec`(3초)만 기다리고 정상 종료해 마지막 체결 자료까지 저장한다.
+- 테스트: `tests/test_stream_rest.py`.

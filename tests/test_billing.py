@@ -18,6 +18,7 @@ from test_advisor import SYM, FakeClient, FakeStream
 from test_auth import _auth
 from test_live_agent import _agent
 from test_analysis import series
+from conftest import T0
 
 
 class FakePay:
@@ -296,3 +297,18 @@ def test_refund_blocked_when_unused_credit_is_not_above_fee(cfg, tmp_path):
     bill.charge(uid, 4000, "AI투자조언")                                            # 1,000원만 남음 = 수수료와 같다
     r = user.post("/api/billing/refund")
     assert r.status_code == 422 and "거래수수료" in r.text and bill.balance(uid) == 1000 and not getattr(pay, "refunds", [])
+
+
+def test_auto_condition_check_stops_after_expiry_and_resumes(cfg, tmp_path):
+    """이용 기간이 끝난 회원의 조건 자동 확인은 쉬고, 다시 늘리면 설정 그대로 이어서 돈다. 관리자는 그대로 돈다."""
+    admin, user, bill, _, clock, _ = _setup(cfg, tmp_path)
+    agent, uid = user.app.state.agent, user.get("/api/me").json()["user"]["id"]
+    for c in (admin, user):
+        assert c.post("/api/alerts/cond/u1", json={"enabled": True, "interval_min": 5}).status_code == 200
+    now = T0 + 10 * 60_000
+    ran = lambda t: sorted(d["uid"] for d in agent.cond_auto_check(t)[1] if d["cond"].id == "u1")
+    assert ran(now) == [0, uid]
+    clock.t += int(cfg.live.server.billing.trial_days * DAY_MS) + 1
+    assert ran(now + 5 * 60_000) == [0]
+    bill.adjust(uid, days=1)
+    assert ran(now + 10 * 60_000) == [0, uid]

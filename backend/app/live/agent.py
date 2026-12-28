@@ -89,6 +89,7 @@ class Agent:
         self.subscribers: set[asyncio.Queue] = set()
         self._sub_uid: dict[asyncio.Queue, int] = {}      # 화면 연결 → 회원 번호(자기 것만 받는다)
         self.uids_fn: Callable[[], list[int]] = lambda: [0]   # 감시를 돌릴 회원들(서버가 계정 목록으로 바꿔 끼운다)
+        self.auto_ok_fn: Callable[[int], bool] = lambda u: True   # 조건 자동 확인을 돌려도 되는 회원인가(서버가 이용 기한으로 바꿔 끼운다)
         self.lags: deque = deque(maxlen=20_000)       # 거래소 시각 → 화면 전송 지연(ms)
         self.msg_count = 0
         self._last_msg_count = 0
@@ -428,6 +429,8 @@ class Agent:
         for u in self.uids():                      # 회원마다 자기 조건·자기 간격으로
             with scope(u):
                 try:
+                    if not self.auto_ok_fn(u):     # 이용 기간이 끝난 회원의 조건은 쉰다(설정은 남아 있어 다시 결제하면 이어서 돈다)
+                        continue
                     e, d = self._cond_auto_check(now)
                 except Exception:
                     log.exception("condition auto check failed: uid %s", u)

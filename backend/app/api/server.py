@@ -462,6 +462,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         billing = Billing(bill_cfg, events_db, StoryPay(bill_cfg, events_db.parent / bill_cfg.key_file))
     if accounts is None:
         billing = None
+    if billing is not None:
+        def _auto_ok(u: int) -> bool:
+            """이용 기간이 끝난 회원의 조건 자동 확인은 멈춘다. 관리자와 아직 기한이 없는 회원은 그대로 둔다."""
+            acct = billing.peek(u) if u else None
+            return acct is None or acct["active"] or (accounts.get(u) or {}).get("role") == "admin"
+        agent.auto_ok_fn = _auto_ok
     auth.billing = billing
     auth.site = agent.live.server.site               # 홈페이지 주소와 이용 화면 주소 나누기
     adm_cfg = agent.live.server.admin

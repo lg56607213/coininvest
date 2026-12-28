@@ -428,6 +428,20 @@ class TradeCfg(BaseModel):
     ws_account_fallback_sec: float = 5
 
 
+class GuardCfg(BaseModel):
+    """손실 지킴이(app.live.guard): 하루 손실 한도와 손절 없는 포지션·예약 주문을 알린다. 주문은 내지 않는다."""
+    enabled: bool = False
+    category: str = "linear"
+    settle_coin: str = "USDT"
+    check_sec: float = Field(default=30, gt=0)
+    day_loss_pct: float = Field(default=3, gt=0)
+    stop_pct: float = Field(default=8, gt=0)
+    warn_frac: float = Field(default=0.7, gt=0, le=1)
+    max_pct: float = Field(default=50, gt=0, lt=100)
+    fail_alert: int = Field(default=5, ge=1)
+    show_max: int = Field(default=4, ge=1)
+
+
 class JournalCfg(BaseModel):
     """투자일지(app.live.journal): 회원 자신의 바이비트 거래를 API 키로 가져와 기록·복기한다."""
     enabled: bool = False
@@ -451,6 +465,7 @@ class JournalCfg(BaseModel):
     allow_wallet_key: bool = False
     trade_key_require_ip: bool = True
     trading: TradeCfg = TradeCfg()
+    guard: GuardCfg = GuardCfg()
 
 
 class AdviceCfg(BaseModel):

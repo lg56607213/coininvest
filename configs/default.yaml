@@ -428,6 +428,17 @@ live:
       ws_retry_max_sec: 30      # 끊겼을 때 다시 붙는 간격 상한
       ws_auth_ttl_ms: 10000     # 개인 통로 인증 서명의 유효 시간
       ws_account_fallback_sec: 5   # 소식이 없어도 이 간격마다 계좌를 다시 읽는다(시장가·미실현 손익 갱신, 통로가 조용히 죽었을 때 대비)
+    guard:                      # 손실 지킴이(app.live.guard, §9.48). 알리기만 하고 주문은 내지 않는다
+      enabled: false            # 서버에서 쓸지. 켜는 것은 사용자 승인 뒤. 켜도 [주문] 화면에서 사람이 따로 켜야 지켜본다
+      category: "linear"
+      settle_coin: "USDT"
+      check_sec: 30             # 계좌를 읽는 간격(조회 3건)
+      day_loss_pct: 3           # 하루 손실 한도 처음 값(자산 대비 %). 화면에서 바꾼다
+      stop_pct: 8               # 손절 폭 처음 값(진입가 대비 %). 손절 자리와 그때 손실을 셈하는 데만 쓴다
+      warn_frac: 0.7            # 한도의 이 비율에 닿으면 미리 한 번 알린다
+      max_pct: 50               # 화면에서 넣을 수 있는 % 상한
+      fail_alert: 5             # 계좌를 이 횟수만큼 이어서 못 읽으면 알린다
+      show_max: 4               # 알림 한 건에 적는 항목 수
   paper:                        # 모의 투자 장부(2026-12-20 지시: "모의금액으로 투자", "1차·2차 손절·익절이 오면 그대로 진행"). 거래소에 주문을 보내지 않는다
     enabled: true
     start_equity_usdt: 10000    # 처음 모의 자산(USDT)

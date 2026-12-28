@@ -21,6 +21,7 @@ GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
 GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다) / advisor(자동 의견 도착)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
+GET|PUT /api/guard · POST /api/guard/rebase   손실 지킴이: 알리기만 한다 (app.live.guard)
 GET|PUT /api/price-alerts · DELETE /api/price-alerts/{id}   가격 도달 알림 (app.live.levels)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
@@ -74,6 +75,7 @@ from app.live.trade import OrderBook, Trader
 from app.live.feed import TradeFeed
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
+from app.live.guard import Guard
 from app.live.levels import LevelError, PriceAlertBook, payload as level_payload
 from app.live.state import H1
 from app.live.calendar import KINDS as CAL_KINDS, CalendarError, CoinCalendar
@@ -349,6 +351,12 @@ class TradeOrder(BaseModel):
     stop_loss: float | None = Field(default=None, gt=0)
 
 
+class GuardSet(BaseModel):
+    on: bool
+    day_loss_pct: float
+    stop_pct: float
+
+
 class TradeToken(BaseModel):
     token: str = Field(max_length=80)
 
@@ -416,9 +424,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         cal = asyncio.create_task(calendar_loop(), name="calendar") if start_agent else None
         lvl = asyncio.create_task(level_loop(), name="price_alerts") if start_agent and levels is not None else None
         journals = asyncio.create_task(journal_loop(), name="journal") if start_agent and journal is not None else None
+        guards = asyncio.create_task(guard_loop(), name="guard") if start_agent and guard is not None else None
         try:
             yield
         finally:
+            if guards:
+                guards.cancel()
             if watcher:
                 watcher.cancel()
             if expiry:
@@ -1943,7 +1954,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     journal = Journal(events_db, jcfg, auth.secret or None) if jcfg.enabled else None
     trader = Trader(events_db, jcfg.trading, journal) if journal is not None and jcfg.trading.enabled else None
     order_book = OrderBook(jcfg.trading, jcfg.base_url, jcfg.timeout_sec) if trader is not None else None
-    app.state.journal, app.state.trader = journal, trader
+    guard = Guard(events_db, jcfg.guard, journal) if journal is not None and jcfg.guard.enabled else None      # 조회와 알림만. 주문 모듈과 이어지지 않는다
+    app.state.journal, app.state.trader, app.state.guard = journal, trader, guard
 
     def _is_admin(request: Request) -> bool:
         u = me(request)
@@ -2022,6 +2034,46 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         u = _journal_mine(request)
         await _jrun(journal.set_note, u, body.order_id, body.note, body.tags)
         return {"ok": True}
+
+    def guard_check() -> int:
+        """지킴이를 켠 회원의 계좌를 한 번씩 보고 알림을 보낸다. 보낸 알림 건수를 돌려준다."""
+        n = 0
+        for u in guard.uids():
+            try:
+                for p in guard.check(u):
+                    r = push.send(p, owner=u)
+                    log.info("guard: uid %s %s %s", u, p["tag"], r)
+                    n += 1
+            except Exception:
+                log.exception("guard: uid %s check failed", u)      # 한 사람의 실패가 다른 사람의 확인을 막지 않게
+        return n
+    app.state.guard_check = guard_check
+
+    async def guard_loop() -> None:
+        while True:
+            await asyncio.sleep(jcfg.guard.check_sec)
+            await asyncio.to_thread(guard_check)
+
+    def _guard_mine(request: Request) -> int:
+        u = _trade_mine(request)                                  # 관리자 화면에서 온 요청만
+        if guard is None:
+            raise HTTPException(404, "손실 지킴이가 꺼져 있습니다")
+        return u
+
+    @app.get("/api/guard")
+    async def guard_get(request: Request) -> dict:
+        u = _guard_mine(request)
+        return await _jrun(guard.view, u)
+
+    @app.put("/api/guard")
+    async def guard_set(body: GuardSet, request: Request) -> dict:
+        u = _guard_mine(request)
+        return await _jrun(guard.set, u, body.on, body.day_loss_pct, body.stop_pct)
+
+    @app.post("/api/guard/rebase")
+    async def guard_rebase(request: Request) -> dict:
+        u = _guard_mine(request)
+        return await _jrun(guard.rebase, u)
 
     @app.get("/api/trade/account")
     async def trade_account(request: Request) -> dict:

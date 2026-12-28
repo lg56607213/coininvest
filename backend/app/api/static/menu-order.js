@@ -3,6 +3,7 @@
 import { $, api, esc, fmtUsd } from "./util.js";
 import { S, on } from "./state.js";
 import { SymbolChart } from "./chart.js";
+import * as guard from "./guard.js";
 
 const TZ = "Asia/Seoul", ACCT_SEC = 5, BOOK_MS = 1000, BOOK_ROWS = 11;      // ACCT_SEC·BOOK_MS 는 실시간 통로가 끊겼을 때의 주기 조회 간격
 const NARROW = matchMedia("(max-width: 720px)"), BOOK_ROWS_NARROW = 8;      // 휴대폰 폭: 주문 칸과 호가를 나란히 두고 표 대신 카드로 보여 준다
@@ -238,7 +239,15 @@ function pick(sym) {
   head(); renderBook(); renderModal(); renderAcct(); stream(); loadBook(); loadChart();
 }
 
+// 손실 지킴이의 [손절 넣기]: 손절가를 채운 창만 띄운다. [확인]을 눌러야 나간다
+function openStops(symbol, side, sl) {
+  const p = O.acct?.positions.find((x) => x.symbol === symbol && x.side === side);
+  if (!p || !O.acct.can_trade) return say(p ? "지금 키로는 손절가를 걸 수 없습니다." : "열려 있는 포지션이 아닙니다.");
+  O.pre = null; O.stops = p; renderModal(); $("odSetSl").value = sl; $("odSetSl").focus();
+}
+
 export function init() {
+  guard.init(openStops);
   O.chart = new SymbolChart($("odChart"), $("odLegend"));
   $("odSym").addEventListener("change", (e) => pick(e.target.value));
   $("odSym").addEventListener("focus", (e) => e.target.select());
@@ -288,5 +297,5 @@ export function init() {
 export function show() {
   $("odSymList").innerHTML = [...S.rows.keys()].sort().map((s) => `<option value="${s}">`).join("");
   $("odSym").value = O.sym;
-  head(); renderBook(); renderAcct(); loadAcct(); loadBook(); loadChart();
+  head(); renderBook(); renderAcct(); loadAcct(); loadBook(); loadChart(); guard.load();
 }

@@ -652,7 +652,7 @@ class Agent:
 
     async def _warm_5m(self) -> None:
         """가동 직후 '꾸준한 상승' 판정에 쓸 최근 확정 5분봉을 REST로 채운다(없으면 그 종목은 봉이 쌓일 때까지 준비 중)."""
-        n = self.live.rules.climb_bars + 2
+        n = max(self.live.rules.climb_bars, self.live.paper.early.high_bars) + 2
         for sym in list(self.symbols):
             try:
                 now = now_ms() - self.clock_offset_ms

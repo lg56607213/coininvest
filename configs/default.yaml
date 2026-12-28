@@ -456,6 +456,41 @@ live:
       interval_min: 1           # 자동 진입을 켤 때 조건 확인 간격의 처음 값(분). 실시간 항목만 쓰는 조건
       signal_ttl_min: 10        # 진입 방식이 'AI 판단'인 조건: 포착한 뒤 이 시간(분) 안에 분석하지 못하면 그 포착은 버린다(늦은 진입 방지)
       interval_ta_min: 5        # 지표(봉 자료)를 읽는 조건의 처음 값(분). 너무 짧으면 거래소 호출 제한에 걸린다
+    early:                      # 급등 초기 실시간 모의 진입(app.live.early, 2026-12-28 지시: "5분봉으로 계산하되 실시간으로 확인 후 진입"). 켜고 끄는 것은 PUT /api/paper/early
+      ver: "r1"                 # 규칙 이름. 아래 값을 바꾸면 이 이름도 바꾼다(성적을 규칙별로 나눠 센다)
+      check_sec: 1.0            # 확인 간격(초)
+      warmup_sec: 300           # 가동 직후 이 시간은 새로 들어가지 않는다(5분봉 · 미결제약정 이력이 차기 전)
+      leverage: 5
+      margin_pct: 3             # 한 건의 증거금 = 자산의 3%(포지션 금액 15%). 20건이 한꺼번에 열려도 증거금 60%
+      min_rise_pct: 1.0         # 진행 중인 5분봉 시가보다 이만큼(%) 올랐을 때부터 신호
+      max_rise_pct: 3.0         # 5분봉 시가보다 이만큼 넘게 올랐으면 늦음(들어가지 않고 결과만 계산)
+      max_run_pct: 8.0          # 최근 run_bars 개 5분봉(30분) 저가보다 이만큼 넘게 올랐어도 늦음
+      run_bars: 6
+      min_vol_x: 5.0            # 5분 거래대금(지난 시간만큼 환산) ÷ 앞 usual_bars 개(1시간) 평균
+      usual_bars: 12
+      min_elapsed_sec: 60       # 환산할 때 이보다 짧게 지났으면 이만큼 지난 것으로 본다(봉이 막 시작했을 때의 과대평가 방지)
+      high_bars: 48             # 직전 이만큼(4시간)의 고가를 넘었을 때만
+      min_buy_pct: 55           # 최근 flow_min 분 시장가 체결 가운데 매수 비중(%)
+      flow_min: 2
+      min_oi_pct: 0.5           # 최근 oi_min 분 미결제약정 증가(%)
+      oi_min: 15
+      min_turnover_usdt: 20000  # 진행 중인 5분봉에 실제로 쌓인 거래대금(환산 전)
+      min_turnover_24h_usdt: 2000000
+      confirm_ms: 1000          # 신호가 이 시간 이어져야 진입하기로 하고, 그 다음 확인 때의 매도 1호가로 체결한다
+      cooldown_min: 30          # 같은 종목은 이 시간 안에 다시 들어가지 않는다
+      slip_pct: 0.05            # 호가에 더 불리하게 붙이는 밀림(%). 진입 · 정리 때마다
+      stop_pct: 3.0             # 마지막 손절(5배에서 증거금의 15%)
+      even_after_pct: 3.0       # 이만큼 오른 적이 있으면 손절선을 본전(수수료 · 밀림 포함)으로 올린다
+      min_hold_sec: 60          # 진입 직후 이 시간은 매수매도세로 정리하지 않는다(마지막 손절은 바로 본다)
+      exit_flow_min: 3          # 정리 판단에 보는 최근 분. 가격이 이만큼 전보다 낮을 때만 본다
+      exit_buy_pct: 42          # 시장가 매수 비중이 이 % 이하 → 정리
+      exit_weak_pct: 48         # 매수 비중이 이 % 이하이고 미결제약정이 5분에 exit_oi_drop_pct 넘게 줄면 → 정리
+      exit_oi_drop_pct: 0.5
+      exit_confirm_sec: 5       # 정리 신호가 이 시간 이어져야 정리한다
+      max_hold_hours: 24
+      trail_stop_pct: 3.0       # 비교용(계산만): 고정 손절
+      trail_pct: 3.0            # 비교용(계산만): 최고가에서 이만큼 내려오면 정리
+      far_tp_pct: 1000          # 고정 익절을 쓰지 않으므로 장부의 익절가 칸에는 닿지 않을 값(+1000%)을 넣는다
     members: false              # false = [모의투자] 메뉴와 /api/paper 는 관리자만(2026-12-20 지시: "내 장부로만 먼저"). true 로 바꾸면 모든 회원에게 연다
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"

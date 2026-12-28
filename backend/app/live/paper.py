@@ -37,11 +37,12 @@ from app.common.timeutil import now_ms
 SIDES = ("long", "short")
 LIVE = ("pending", "open")
 REASONS = {"reset": "초기화로 닫힘", "stop": "1차 손절", "stop2": "2차 손절(진입가)", "tp1": "1차 익절", "tp2": "2차 익절", "time": "보유 기한", "manual": "직접 정리",
+           "flow": "매도세 우세로 정리", "flow_oi": "매수 약화와 미결제약정 감소로 정리", "even": "본전 정리",      # app.live.early
            "expired": "진입가에 닿지 않아 취소", "canceled": "직접 취소"}
 COLS = ("id", "batch", "symbol", "side", "status", "score", "prob", "action", "note", "created_ms", "expire_ms", "deadline_ms", "price_at",
         "entry", "stop0", "stop", "tp1", "tp2", "qty", "qty_open", "risk_usdt", "equity_at", "filled_ms", "fill_price", "tp1_ms",
         "closed_ms", "exit_reason", "realized_usdt", "fee_usdt", "legs", "rule", "leverage", "margin_usdt", "uid", "epoch",
-        "fund_next_ms", "funding_usdt")
+        "fund_next_ms", "funding_usdt", "slip_pct")
 
 
 class PaperError(Exception):
@@ -85,7 +86,7 @@ class PaperBook:
         have = {r[1] for r in self.db.execute("PRAGMA table_info(paper_trades)")}
         for col, typ in (("rule", "TEXT NOT NULL DEFAULT ''"), ("leverage", "REAL"), ("margin_usdt", "REAL"),
                          ("uid", "INTEGER NOT NULL DEFAULT 0"), ("epoch", "INTEGER NOT NULL DEFAULT 0"),
-                         ("fund_next_ms", "INTEGER"), ("funding_usdt", "REAL NOT NULL DEFAULT 0")):
+                         ("fund_next_ms", "INTEGER"), ("funding_usdt", "REAL NOT NULL DEFAULT 0"), ("slip_pct", "REAL")):
             if col not in have:
                 self.db.execute(f"ALTER TABLE paper_trades ADD COLUMN {col} {typ}")
         if "mode" not in {r[1] for r in self.db.execute("PRAGMA table_info(paper_auto)")}:
@@ -292,6 +293,10 @@ class PaperBook:
                 out.append(a | {"equity_usdt": round(eq, 2), "return_pct": round((eq / self.c.start_equity_usdt - 1) * 100, 2), "live": n[0], "closed": n[1]})
             return out
 
+    def trade(self, tid: int) -> dict | None:
+        with self._lock:
+            return next(iter(self._rows("WHERE id = ?", (tid,))), None)
+
     def symbols(self) -> set[str]:
         with self._lock:
             return {r[0] for r in self.db.execute("SELECT DISTINCT symbol FROM paper_trades WHERE status IN ('pending','open')")}
@@ -361,6 +366,7 @@ class PaperBook:
                  now, now + int(self.c.pending_ttl_min * 60_000), price, entry, stop, stop, tp1, tp2, qty, qty, qty * abs(entry - stop), eq,
                  str(rule or acct["rule"] or "")[:self.c.rule_chars], lev, margin, uid, acct["epoch"]))
             t = self._rows("WHERE id = ?", (cur.lastrowid,))[0]
+            t["slip_pct"] = float(o["slip_pct"]) if o.get("slip_pct") else None      # 시장가로 정리할 때 더 불리하게 잡는 비율(진입가에는 부르는 쪽이 이미 넣었다)
             if (price - entry) * d <= 0:                     # 지금 가격이 진입가와 같거나 더 유리하다 → 지금 가격으로 체결
                 self._fill(t, price, now)
                 self._save(t)
@@ -372,6 +378,8 @@ class PaperBook:
 
     def _exit(self, t: dict, qty: float, price: float, reason: str, now: int) -> None:
         d = 1 if t["side"] == "long" else -1
+        if t["slip_pct"] and reason not in ("tp1", "tp2"):
+            price *= 1 - d * t["slip_pct"] / 100
         fee = qty * (t["fill_price"] + price) * self.c.fee_pct / 100          # 이 수량의 진입·청산 수수료
         pnl = qty * (price - t["fill_price"]) * d - fee
         t["legs"].append({"ms": now, "price": price, "qty": qty, "reason": reason, "pnl_usdt": round(pnl, 4)})
@@ -450,7 +458,7 @@ class PaperBook:
                 self.db.commit()
         return out
 
-    def close(self, tid: int, price: float | None, uid: int | None = None) -> dict:
+    def close(self, tid: int, price: float | None, uid: int | None = None, reason: str = "manual") -> dict:
         """직접 닫는다: 진입 대기는 취소, 보유 중은 지금 가격으로 정리. uid 를 주면 그 회원의 건만 닫는다."""
         now = self._clock()
         with self._lock:
@@ -463,7 +471,7 @@ class PaperBook:
             elif not price or price <= 0:
                 raise PaperError("지금 가격을 알 수 없어 정리하지 못했습니다")
             else:
-                self._exit(t, t["qty_open"], price, "manual", now)
+                self._exit(t, t["qty_open"], price, reason, now)
             self._save(t)
             self.db.commit()
         return t

@@ -22,6 +22,7 @@ GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 �
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
 GET|PUT /api/price-alerts · DELETE /api/price-alerts/{id}   가격 도달 알림 (app.live.levels)
+GET|PUT /api/paper/early  급등 초기 실시간 모의 진입의 성적 · 켬/끔 (app.live.early)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
 GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입(바로 로그인) · POST /signup/code 휴대폰 인증번호 문자 · GET|POST /signup/phone 간편 로그인 첫 가입의 휴대폰 인증(app.api.sms, 문자 키가 있을 때만) · GET /auth/{google|kakao}[/callback] 간편 로그인 · /find 아이디·비밀번호 찾기 · /logout
@@ -68,6 +69,7 @@ from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
 from app.live.edge import baseline as edge_baseline, extra_facts
 from app.live.leading import lead_facts
+from app.live.early import BATCH as EARLY_BATCH, EarlyBook
 from app.live.paper import PaperBook, PaperError
 from app.live.journal import Journal, JournalError
 from app.live.trade import OrderBook, Trader
@@ -384,6 +386,10 @@ class PaperAuto(BaseModel):
     interval_min: float | None = None
 
 
+class PaperEarly(BaseModel):
+    enabled: bool
+
+
 class PaperSignalsDone(BaseModel):
     ids: list[int]
     note: str = ""
@@ -413,6 +419,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
         expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
         papers = asyncio.create_task(paper_loop(), name="paper") if start_agent and paper is not None else None
+        earlies = asyncio.create_task(early_loop(), name="early") if start_agent and early is not None else None
         cal = asyncio.create_task(calendar_loop(), name="calendar") if start_agent else None
         lvl = asyncio.create_task(level_loop(), name="price_alerts") if start_agent and levels is not None else None
         journals = asyncio.create_task(journal_loop(), name="journal") if start_agent and journal is not None else None
@@ -425,6 +432,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 expiry.cancel()
             if papers:
                 papers.cancel()
+            if earlies:
+                earlies.cancel()
             if journals:
                 journals.cancel()
             if cal:
@@ -1675,6 +1684,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     pcfg = agent.live.paper
     paper = PaperBook(events_db, pcfg) if pcfg.enabled else None
     app.state.paper = paper
+    early = EarlyBook(events_db, pcfg.early, pcfg.fee_pct) if paper is not None else None      # 급등 초기 실시간 모의 진입(대표 장부에만)
+    app.state.early = early
 
     def _paper_prices(syms) -> dict:
         """실시간 값이 살아 있는 종목의 지금 가격. 오래된 값으로는 체결·정리하지 않는다."""
@@ -1779,6 +1790,63 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                     log.info("paper: #%s %s %s %s realized %.2f", t["id"], t["symbol"], t["side"], ev["what"], t["realized_usdt"])
             except Exception:
                 log.exception("paper loop failed")
+
+    def early_apply(todo: list[dict], now: int) -> None:
+        """실시간 판정(EarlyBook.tick)이 시킨 일을 모의 장부와 비교 기록에 적는다. 거래소 주문 없음."""
+        c = pcfg.early
+        for x in todo:
+            try:
+                if x["do"] == "shadow":
+                    early.add(x["kind"], x["sig"], x["fill"], now)
+                elif x["do"] == "enter":
+                    s, fill = x["sig"], x["fill"]
+                    note = (f"5분봉 시가보다 {s['rise']:+.2f}%, 30분 저가보다 {s['run']:+.2f}%에서 신호 · 거래대금 {s['vol_x']:g}배 · 매수 {s['buy_pct']:g}% · "
+                            f"미결제약정 15분 {s['oi_pct']:+.2f}% · 신호 뒤 {(now - s['ms']) / 1000:.1f}초에 체결")
+                    try:
+                        t = paper.place({"symbol": s["symbol"], "side": "long", "entry": fill, "stop": fill * (1 - c.stop_pct / 100), "tp1": fill * (1 + c.far_tp_pct / 100),
+                                         "leverage": c.leverage, "margin_pct": c.margin_pct, "action": "급등 초기 실시간", "note": note, "slip_pct": c.slip_pct},
+                                        fill, batch=EARLY_BATCH, rule=f"급등 초기 실시간 롱 {c.ver}", uid=0)
+                    except PaperError as e:                      # 증거금 · 건수가 모자람 → 들어갔다면 어땠을지 계산만 한다
+                        early.add("full", s, fill, now, note=str(e))
+                        continue
+                    early.add("real", s, fill, now, t["id"])
+                    early.add("trail", s, fill, now, t["id"])
+                    log.info("early: #%s %s @ %s (%s)", t["id"], s["symbol"], fill, note)
+                else:
+                    r, price, why = x["row"], x["price"], x["why"]
+                    if r["kind"] == "real":
+                        t = paper.trade(r["trade_id"])
+                        if t and t["status"] == "open":
+                            t = paper.close(t["id"], price / (1 - c.slip_pct / 100), 0, why)      # 밀림은 장부가 붙인다
+                            log.info("early: #%s %s %s realized %.2f", t["id"], t["symbol"], why, t["realized_usdt"])
+                    early.finish(r, price, why, now)
+            except Exception:
+                log.exception("early apply failed: %s", x.get("do"))
+
+    def early_sync(now: int) -> None:
+        """장부가 먼저 닫은 건(마지막 손절 · 직접 정리 · 초기화)을 비교 기록에도 닫는다."""
+        for r in [r for r in early.open.values() if r["kind"] == "real"]:
+            t = paper.trade(r["trade_id"])
+            if t is None or t["status"] != "open":
+                leg = next((g for g in reversed(t["legs"]) if g["reason"] != "funding"), None) if t else None
+                early.finish(r, leg["price"] if leg else r["fill_price"], "stop" if t and t["exit_reason"] == "stop" else "outside", now)
+
+    async def early_loop() -> None:
+        c = pcfg.early
+        while True:
+            await asyncio.sleep(c.check_sec)
+            try:
+                now = user_conditions.now_ms()
+                on = early.enabled and now - agent.started_ms >= c.warmup_sec * 1000
+                if not on and not early.open:
+                    continue
+                await asyncio.to_thread(early_sync, now)
+                todo = early.tick(agent.state, agent.rows, now, agent.clock_offset_ms, on)
+                if todo:
+                    await asyncio.to_thread(early_apply, todo, now)
+            except Exception:
+                log.exception("early loop failed")
+    app.state.early_apply, app.state.early_sync = early_apply, early_sync
 
     @app.get("/api/tool/paper", include_in_schema=False)
     async def tool_paper(request: Request, uid: int = 0) -> dict:
@@ -1908,6 +1976,23 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         except (PaperError, ValueError) as e:
             raise HTTPException(422, str(e)) from None
         return _paper_shown(request)
+
+    @app.get("/api/paper/early")
+    async def paper_early(request: Request, since_ms: int | None = None, limit: int = 50) -> dict:
+        """급등 초기 실시간 모의 진입의 규칙 · 성적(실제로 올린 건과 비교 계산). 대표 장부에만 있다."""
+        if _paper_mine(request) != 0:
+            raise HTTPException(404, "대표 관리자 장부에서만 씁니다")
+        start = since_ms if since_ms is not None else (await asyncio.to_thread(_paper_view, 0))["start_ms"]
+        return await asyncio.to_thread(early.view, start, max(1, min(limit, 2000)))
+
+    @app.put("/api/paper/early")
+    async def paper_early_set(body: PaperEarly, request: Request) -> dict:
+        """켬 · 끔. 끄면 새 진입만 멈추고 열린 건은 규칙대로 끝까지 본다."""
+        if _paper_mine(request) != 0:
+            raise HTTPException(404, "대표 관리자 장부에서만 씁니다")
+        await asyncio.to_thread(early.enable, body.enabled)
+        log.info("early: %s", "on" if body.enabled else "off")
+        return {"enabled": early.enabled, "ver": pcfg.early.ver}
 
     @app.post("/api/paper/start")
     async def paper_start(request: Request) -> dict:

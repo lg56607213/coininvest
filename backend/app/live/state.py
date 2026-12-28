@@ -114,7 +114,7 @@ class SymbolState:
             return None
         return best[1]
 
-    def add_5m(self, bar: Bar, keep: int = 36) -> None:
+    def add_5m(self, bar: Bar, keep: int = 60) -> None:
         self.confirmed_5[bar.start] = bar
         for k in sorted(self.confirmed_5)[:-keep]:
             del self.confirmed_5[k]

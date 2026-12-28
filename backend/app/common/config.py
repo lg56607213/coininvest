@@ -382,6 +382,44 @@ class PaperAutoCfg(BaseModel):
     signal_ttl_min: float = 10
 
 
+class EarlyCfg(BaseModel):
+    """급등 초기 실시간 모의 진입(app.live.early). 거래소 주문 없음. 규칙을 바꾸면 ver 도 바꿔 성적을 나눈다."""
+    ver: str = "r1"
+    check_sec: float = Field(default=1.0, gt=0)
+    warmup_sec: float = 300
+    leverage: float = 5
+    margin_pct: float = 3
+    min_rise_pct: float = 1.0
+    max_rise_pct: float = 3.0
+    max_run_pct: float = 8.0
+    run_bars: int = 6
+    min_vol_x: float = 5.0
+    usual_bars: int = 12
+    min_elapsed_sec: float = 60
+    high_bars: int = 48
+    min_buy_pct: float = 55
+    flow_min: int = 2
+    min_oi_pct: float = 0.5
+    oi_min: int = 15
+    min_turnover_usdt: float = 20_000
+    min_turnover_24h_usdt: float = 2_000_000
+    confirm_ms: int = 1000
+    cooldown_min: float = 30
+    slip_pct: float = 0.05
+    stop_pct: float = 3.0
+    even_after_pct: float = 3.0
+    min_hold_sec: float = 60
+    exit_flow_min: int = 3
+    exit_buy_pct: float = 42
+    exit_weak_pct: float = 48
+    exit_oi_drop_pct: float = 0.5
+    exit_confirm_sec: float = 5
+    max_hold_hours: float = 24
+    trail_stop_pct: float = 3.0
+    trail_pct: float = 3.0
+    far_tp_pct: float = 1000
+
+
 class PaperCfg(BaseModel):
     """모의 투자 장부(app.live.paper): 가짜 자산으로 진입·손절·익절을 규칙대로 처리해 조언을 실측한다. 거래소 주문 없음."""
     enabled: bool = True
@@ -404,6 +442,7 @@ class PaperCfg(BaseModel):
     rule_chars: int = 200
     members: bool = False
     auto: PaperAutoCfg = PaperAutoCfg()
+    early: EarlyCfg = EarlyCfg()
 
 
 class TradeCfg(BaseModel):

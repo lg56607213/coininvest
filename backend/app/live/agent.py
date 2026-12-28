@@ -49,7 +49,7 @@ ROW_ROUND = {"chg_5m": 2, "chg_1h": 2, "chg_24h": 2, "rvol_1h": 2, "rvol_5m": 2,
 
 def row_of(m: Metrics) -> dict:
     """화면 표 한 줄. 매 메시지마다 바뀌는 시각 값은 빼서 변경분 전송량을 줄인다."""
-    d = m.to_dict()
+    d = dict(vars(m))                       # 매초 전 종목에 부른다. asdict 의 깊은 복사는 필요 없다(Metrics 는 바로 버린다)
     d.pop("last_recv_ms", None)
     d.pop("last_exch_ts", None)
     for k, nd in ROW_ROUND.items():

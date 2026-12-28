@@ -109,12 +109,7 @@ class SymbolState:
         거슬러 올라가지 않으면(가동 직후) None = 준비 중. max_gap_ms 를 주면 그보다 오래된 표본은 쓰지 않는다.
         """
         target = now - ago_ms
-        best = None
-        for ts, v in hist:
-            if ts <= target:
-                best = (ts, v)
-            else:
-                break
+        best = next(((ts, v) for ts, v in reversed(hist) if ts <= target), None)     # 찾는 시점은 최신 쪽에 가깝다
         if best is None or (max_gap_ms is not None and target - best[0] > max_gap_ms):
             return None
         return best[1]

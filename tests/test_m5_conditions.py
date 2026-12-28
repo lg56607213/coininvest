@@ -247,3 +247,24 @@ def test_hold_condition_brief_and_alert_only_for_new_symbols(cfg):
     brief = uc.pick_brief(c, {"metrics": {"burst_age_min": 40.0, "burst_15m_pct": 6.0, "hold_turnover_pct": 120.0, "hold_rise_pct": 117.0}})
     assert brief == "첫 신호 뒤 40분, 15분 +6.0%, 거래대금 유지 120%, 상승분 유지 117%"
     assert set(uc.explain(c)["meaning"]) >= {f for f, _, _ in HOLD}
+
+
+def test_ta_is_computed_once_until_bars_change(cfg, monkeypatch):
+    """확정봉이 그대로면 지표를 다시 계산하지 않는다. 새 봉이 붙거나 저장본이 바뀌면 다시 계산하고, 오래되면 판단 불가로 돌린다."""
+    store = ParquetStore(cfg)
+    k = _bars()
+    store.upsert("kline_5m", SYM, k.head(N - 1))
+    calls, real, more, clock = [], m5.last_values, [], [T0 - M5 + 30_000]
+    monkeypatch.setattr(m5, "last_values", lambda d, t: calls.append(1) or real(d, t))
+    ta = uc.store_ta(cfg, now=lambda: clock[0], extra_bars_5m=lambda s: list(more))
+    first = ta(SYM, "5")
+    first["rsi"] = -1                                                 # 받은 쪽에서 고쳐도 기억한 값은 그대로다
+    assert ta(SYM, "5")["rsi"] != -1 and len(calls) == 1
+    store.upsert("kline_5m", SYM, k)                                  # 저장본이 바뀜
+    clock[0] = T0 + 30_000
+    assert ta(SYM, "5") == real(k, cfg.research.ta) and len(calls) == 2
+    more.append((T0, 100.0, 101.0, 99.0, 100.5, 9e4))                 # 저장 전인 새 봉이 붙음
+    clock[0] = T0 + M5 + 1000
+    assert ta(SYM, "5")["chg_5m"] == pytest.approx((100.5 / k["close"][-1] - 1) * 100, abs=1e-4) and len(calls) == 3
+    clock[0] = T0 + 10 * M5
+    assert ta(SYM, "5") is None and len(calls) == 3

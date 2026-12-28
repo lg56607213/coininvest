@@ -44,6 +44,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
@@ -461,6 +462,12 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         billing = Billing(bill_cfg, events_db, StoryPay(bill_cfg, events_db.parent / bill_cfg.key_file))
     if accounts is None:
         billing = None
+    if billing is not None:
+        def _auto_ok(u: int) -> bool:
+            """이용 기간이 끝난 회원의 조건 자동 확인은 멈춘다. 관리자와 아직 기한이 없는 회원은 그대로 둔다."""
+            acct = billing.peek(u) if u else None
+            return acct is None or acct["active"] or (accounts.get(u) or {}).get("role") == "admin"
+        agent.auto_ok_fn = _auto_ok
     auth.billing = billing
     auth.site = agent.live.server.site               # 홈페이지 주소와 이용 화면 주소 나누기
     adm_cfg = agent.live.server.admin
@@ -2491,18 +2498,30 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             raise HTTPException(404, f"추적 중이 아닌 종목: {symbol}")
         return {"removed": symbol.upper()}
 
+    def _to_json(data) -> str:
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=jsonable_encoder)
+
+    sent: dict[str, tuple[object, str]] = {}               # 소식 종류 → (마지막으로 바꾼 자료, 그 글자)
+
+    def _shared_json(event: str, data) -> str:
+        """같은 자료를 여러 화면에 보낼 때 글자로 바꾸는 일은 한 번만 한다(rows · status 는 모든 화면이 같은 것을 받는다)."""
+        hit = sent.get(event)
+        if hit is None or hit[0] is not data:
+            hit = sent[event] = (data, _to_json(data))
+        return hit[1]
+
     @app.get("/api/stream", response_class=EventSourceResponse)
     async def stream() -> AsyncIterable[ServerSentEvent]:
         q = agent.subscribe()
         try:
-            yield ServerSentEvent(data=snapshot(), event="snapshot", retry=3000)
+            yield ServerSentEvent(raw_data=_to_json(snapshot()), event="snapshot", retry=3000)
             while True:
                 try:
                     event, data = await asyncio.wait_for(q.get(), timeout=15)
                 except TimeoutError:
                     yield ServerSentEvent(comment="keepalive")
                     continue
-                yield ServerSentEvent(data=data, event=event)
+                yield ServerSentEvent(raw_data=_shared_json(event, data), event=event)
         finally:
             agent.unsubscribe(q)
 

@@ -808,7 +808,10 @@ def make_fetch(provider, c: UserCondition) -> Fetch:
 def store_ta(cfg: AppConfig, extra_bars: Callable[[str], list[tuple]] | None = None, now: Callable[[], int] = now_ms,
              extra_bars_5m: Callable[[str], list[tuple]] | None = None) -> Ta:
     """저장된 확정봉(+ extra_bars: 아직 저장 전인 WS 확정봉)으로 지표 항목을 계산하는 함수를 만든다.
-    ta(sym) = 1시간봉 지표, ta(sym, "5") = 5분봉 기준 항목. 봉이 없거나 마지막 확정봉이 오래됐으면 None(판단 불가)."""
+    ta(sym) = 1시간봉 지표, ta(sym, "5") = 5분봉 기준 항목. 봉이 없거나 마지막 확정봉이 오래됐으면 None(판단 불가).
+
+    확정봉만 읽으므로 새 봉이 붙거나 저장본이 바뀌기 전에는 값이 같다. 그동안은 지난 계산을 다시 쓴다
+    (조건마다·회원마다·1분마다 같은 계산을 되풀이하던 것이 서버 CPU를 가장 많이 썼다, 2026-12-28)."""
     import polars as pl
 
     from app.research import m5
@@ -824,16 +827,34 @@ def store_ta(cfg: AppConfig, extra_bars: Callable[[str], list[tuple]] | None = N
             df = add if df is None else pl.concat([df, add.cast(df.schema)]).unique("open_time", keep="first").sort("open_time")
         return df
 
+    def stamp(dataset: str, sym: str) -> tuple[int, int] | None:
+        """저장본이 바뀌었는지 보는 표시(고친 시각, 크기)."""
+        try:
+            f = store.path(dataset, sym).stat()
+        except FileNotFoundError:
+            return None
+        return f.st_mtime_ns, f.st_size
+
+    memo: dict[tuple[str, str], tuple[tuple, int | None, dict | None]] = {}   # (종목, 주기) → (표시, 마지막 봉 시작, 값)
+
     def ta(sym: str, interval: str = "60") -> dict | None:
         if interval == "5":
-            df = bars("kline_5m", sym, u.m5_bars, extra_bars_5m(sym) if extra_bars_5m else [])
-            if df is None or df.height == 0 or now() - df["open_time"][-1] > (u.m5_stale_bars + 1) * m5.M5:
+            dataset, n, extra, stale_ms = "kline_5m", u.m5_bars, extra_bars_5m, (u.m5_stale_bars + 1) * m5.M5
+        else:
+            dataset, n, extra, stale_ms = "kline", u.ta_bars, extra_bars, (u.ta_stale_hours + 1) * H1
+        more = extra(sym) if extra else []
+        sig = (stamp(dataset, sym), tuple(more))             # 저장본보다 먼저 읽는다: 읽는 사이 바뀌면 다음 번에 다시 계산한다
+        hit = memo.get((sym, dataset))
+        if hit is None or hit[0] != sig:
+            df = bars(dataset, sym, n, more)
+            last = None if df is None or df.height == 0 else int(df["open_time"][-1])
+            if last is None or now() - last > stale_ms:       # 어차피 판단 불가인 종목은 지표를 계산하지 않는다. 봉이 바뀔 때까지 다시 읽지도 않는다
+                memo[(sym, dataset)] = (sig, last, None)
                 return None
-            return m5.last_values(df.tail(u.m5_bars), cfg.research.ta)
-        df = bars("kline", sym, u.ta_bars, extra_bars(sym) if extra_bars else [])
-        if df is None or df.height == 0 or now() - df["open_time"][-1] > (u.ta_stale_hours + 1) * H1:
-            return None
-        return ta_values(df, cfg.research.ta, u.ta_flow_bars)
+            vals = m5.last_values(df.tail(n), cfg.research.ta) if interval == "5" else ta_values(df, cfg.research.ta, u.ta_flow_bars)
+            hit = memo[(sym, dataset)] = (sig, last, vals)
+        _, last, vals = hit
+        return None if last is None or vals is None or now() - last > stale_ms else dict(vals)
     return ta
 
 

@@ -109,12 +109,7 @@ class SymbolState:
         거슬러 올라가지 않으면(가동 직후) None = 준비 중. max_gap_ms 를 주면 그보다 오래된 표본은 쓰지 않는다.
         """
         target = now - ago_ms
-        best = None
-        for ts, v in hist:
-            if ts <= target:
-                best = (ts, v)
-            else:
-                break
+        best = next(((ts, v) for ts, v in reversed(hist) if ts <= target), None)     # 찾는 시점은 최신 쪽에 가깝다
         if best is None or (max_gap_ms is not None and target - best[0] > max_gap_ms):
             return None
         return best[1]
@@ -150,6 +145,8 @@ class SymbolState:
 
     def liq_sum(self, now: int, window_ms: int = M5) -> float:
         lo = now - window_ms
+        while self.liq and self.liq[0][0] < lo - H1:       # 창에서 한참 지난 청산은 버린다. 쌓아 두면 매초 전부 다시 더하게 된다
+            self.liq.popleft()
         return sum(n for ts, n, _ in self.liq if ts >= lo)
 
 

@@ -121,7 +121,7 @@ def subscribe_page() -> str:
 <section class="card" id="refundBox" hidden><h2>충전금 환불</h2><p id="refundAmt" class="big">…</p>
 <p class="dim" id="refundNote"></p><button id="refundBtn">충전금 환불 요청</button></section>
 <section class="card"><h2>최근 내역</h2><div id="ledger" class="dim">…</div></section>
-<p class="links"><a href="/" id="home">화면으로</a><a href="/logout">로그아웃</a></p>
+<p class="links"><a href="/" id="home">화면으로</a><a href="/intro">홈페이지</a><a href="/logout">로그아웃</a></p>
 <form id="pay" method="post" hidden></form>
 <script>
 const $ = (id) => document.getElementById(id), won = (n) => n.toLocaleString("ko-KR") + "원";

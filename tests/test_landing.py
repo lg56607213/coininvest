@@ -192,7 +192,7 @@ def test_search_engines_can_find_the_service_by_name(cfg, tmp_path):
     """네이버·구글이 읽는 것: 이름이 하나이고, robots·사이트맵이 로그인 없이 열리고, 사이트맵의 주소가 모두 실제로 열린다."""
     import re
     www, app_host = "https://www.coininvest.co.kr", "https://r.coininvest.co.kr"
-    cfg.live.server.site.naver_verify = "test-naver"
+    cfg.live.server.site.naver_verify, cfg.live.server.site.google_verify = "test-naver", ""
     app, _ = _app(cfg, tmp_path)
     c = TestClient(app, follow_redirects=False)
     home = c.get(f"{www}/").text

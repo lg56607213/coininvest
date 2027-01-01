@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -282,6 +283,27 @@ def test_refund_only_unused_paid_credit_goes_to_mail(cfg, tmp_path):
     page = TestClient(user.app).get("/refund").text
     assert "1영업일" in page and "jdgp@jdgp.co.kr" in page and "거래수수료 1,000원" in page and "9,000원 환불" in page
     assert "거래수수료 1,000원" in TestClient(user.app).get("/terms").text
+
+
+def test_refund_request_pushes_to_primary_admin(cfg, tmp_path, monkeypatch):
+    """접수된 환불 요청만 대표 관리자 휴대폰으로 바로 알린다. 회원 정보는 싣지 않는다."""
+    _, user, bill, pay, clock, _ = _setup(cfg, tmp_path)
+    push, got, ev = user.app.state.push, [], threading.Event()
+    monkeypatch.setattr(type(push), "ready", property(lambda self: True))
+    monkeypatch.setattr(push, "send", lambda payload, **kw: (got.append((payload, kw)), ev.set()))
+    no = user.post("/api/billing/order", json={"product": "credit5000", "method": "BANK"}).json()["orderNo"]
+    pay.paid.add(no)
+    user.post("/api/billing/check", json={"orderNo": no})
+    pay.mail_down = True
+    assert user.post("/api/billing/refund").status_code == 422 and not ev.wait(0.2) and got == []
+    pay.mail_down = False
+    d = user.post("/api/billing/refund").json()
+    assert ev.wait(3) and len(got) == 1
+    payload, kw = got[0]
+    assert kw == {"owner": 0} and payload["url"] == "/admin#req"
+    assert "4,000원" in payload["body"] and "1영업일" in payload["body"]
+    text = json.dumps(payload, ensure_ascii=False)
+    assert NEW["username"] not in text and NEW["name"] not in text and d["req_no"] not in text
 
 
 def a_fee_ok(admin) -> bool:

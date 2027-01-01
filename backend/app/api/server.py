@@ -845,13 +845,18 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.post("/api/billing/refund")
     async def billing_refund(request: Request) -> dict:
-        """쓰지 않은 유료 충전금 환불 요청 → 담당자 메일(결제 서버 경유)."""
+        """쓰지 않은 유료 충전금 환불 요청 → 담당자 메일(결제 서버 경유)과 대표 관리자 휴대폰 알림."""
         b, u = need_billing(request)
         try:
             r = await asyncio.to_thread(b.request_refund, u, u.get("name", ""))
         except BillingError as e:
             raise HTTPException(422, str(e)) from None
         log.info("billing: refund requested %s %s", r["req_no"], r["amount"])
+        if push.ready:                                     # 대표 관리자 휴대폰으로 바로 알린다(회원 이름·아이디·요청 번호는 싣지 않는다)
+            days = b.c.refund_business_days
+            threading.Thread(target=push.send, args=({"title": "충전금 환불 요청이 들어왔습니다",
+                                                       "body": f"돌려줄 금액 {r['net']:,}원. {days}영업일 안에 처리해 주세요", "url": "/admin#req", "tag": "refund-request"},),
+                             kwargs={"owner": 0}, daemon=True).start()
         return {**r, "billing": await asyncio.to_thread(b.view, u), "ledger": await asyncio.to_thread(b.ledger, u["id"])}
 
     @app.post("/api/billing/notify", include_in_schema=False)

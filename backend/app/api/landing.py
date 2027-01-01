@@ -19,7 +19,7 @@ import time
 from html import escape as e
 from pathlib import Path
 
-from app.common.config import BillingCfg, CompanyCfg
+from app.common.config import BillingCfg, CompanyCfg, SiteCfg
 from app.live.signals import RULE_LABELS
 from app.live.stories import STORIES
 
@@ -27,6 +27,8 @@ DAY_MS = 86_400_000
 MIN_BARS = 250            # 첫 화면 차트와 지난 1년 대조를 그리는 데 필요한 일봉 수
 log = logging.getLogger(__name__)
 SIDE = {"long": "롱", "short": "숏"}
+BRAND = "코인인베스트"
+SITE = SiteCfg()          # 대표 주소와 검색 소유확인 값(app.api.server 가 설정에서 채운다)
 
 
 def _kst(ms: int, fmt: str = "%m.%d %H:%M") -> str:
@@ -244,19 +246,45 @@ _BRIEF = {
 }
 
 
-def _head(title: str, desc: str, og: str, path: str, kind: str) -> str:
+def _ld(c: CompanyCfg) -> str:
+    """검색엔진이 읽는 운영 회사 정보(JSON-LD). 화면에 적힌 사업자 정보와 같은 값만 넣는다."""
+    home = SITE.home_url
+    org = {"@type": "Organization", "@id": f"{home}/#org", "name": BRAND, "alternateName": ["Coininvest", "coininvest.co.kr"], "legalName": c.name,
+           "url": f"{home}/", "logo": f"{home}/static/icons/icon-512.png", "email": c.email, "telephone": "+82-" + c.tel.removeprefix("0"),
+           "taxID": c.biz_no, "founder": {"@type": "Person", "name": c.ceo}, "address": {"@type": "PostalAddress", "streetAddress": c.addr, "addressCountry": "KR"}}
+    web = {"@type": "WebSite", "@id": f"{home}/#site", "name": BRAND, "alternateName": "Coininvest", "url": f"{home}/", "inLanguage": "ko", "publisher": {"@id": f"{home}/#org"}}
+    data = json.dumps({"@context": "https://schema.org", "@graph": [org, web]}, ensure_ascii=False).replace("<", "\\u003c")
+    return f'<script type="application/ld+json">{data}</script>'
+
+
+def robots_txt() -> str:
+    """검색로봇 안내. 공개 화면은 모두 열고 로그인 뒤 화면과 API 만 막는다. 이용 화면 주소에서도 같은 내용을 준다(대표 주소는 canonical 이 가리킨다)."""
+    return f"User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /admin\nDisallow: /auth/\n\nSitemap: {SITE.home_url}/sitemap.xml\n"
+
+
+def sitemap_xml(records: bool = False) -> str:
+    paths = ["/", "/learn", *(f"/learn/{s['id']}" for s in STORIES), *(["/records"] if records else []), "/about", "/terms", "/privacy", "/refund"]
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "".join(f"<url><loc>{e(SITE.home_url + p)}</loc></url>\n" for p in paths) + "</urlset>\n")
+
+
+def _head(title: str, desc: str, og: str, path: str, kind: str, extra: str = "") -> str:
+    own = (f'<meta name="naver-site-verification" content="{e(SITE.naver_verify)}">' if SITE.naver_verify else "") + (
+        f'<meta name="google-site-verification" content="{e(SITE.google_verify)}">' if SITE.google_verify else "")
+    url = e(SITE.home_url + path)
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{e(title)}</title><meta name="description" content="{e(desc)}">
-<meta property="og:title" content="{e(og)}"><meta property="og:type" content="{kind}"><meta property="og:url" content="https://www.coininvest.co.kr{path}">
-<link rel="canonical" href="https://www.coininvest.co.kr{path}"><meta name="theme-color" content="#ffffff"><link rel="icon" href="/favicon.ico"><link rel="manifest" href="/manifest.webmanifest">
+<title>{e(title)}</title><meta name="description" content="{e(desc)}">{own}
+<meta property="og:title" content="{e(og)}"><meta property="og:type" content="{kind}"><meta property="og:url" content="{url}">
+<meta property="og:site_name" content="{BRAND}"><meta property="og:description" content="{e(desc)}"><meta property="og:image" content="{e(SITE.home_url)}/static/icons/og.png"><meta property="og:locale" content="ko_KR">
+<link rel="canonical" href="{url}"><meta name="theme-color" content="#ffffff"><link rel="icon" type="image/png" href="/static/icons/icon-192.png"><link rel="manifest" href="/manifest.webmanifest">
 {_FONTS}
-<style>{_CSS}</style></head><body>"""
+{extra}<style>{_CSS}</style></head><body>"""
 
 
 def _foot(c: CompanyCfg, note: str) -> str:
     reg = f" | 통신판매업 신고 {e(c.mail_order_no)}" if c.mail_order_no else ""
-    return f"""<footer class="sheet-w"><div class="links"><a href="/learn">기법 이야기</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
-  <p>{e(c.name)} | 대표 {e(c.ceo)} | 사업자등록번호 {e(c.biz_no)}{reg}</p><p>{e(c.addr)} | {e(c.tel)} | {e(c.email)}</p>
+    return f"""<footer class="sheet-w"><div class="links"><a href="/about">운영 회사</a><a href="/learn">기법 이야기</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
+  <p>{BRAND}(coininvest.co.kr)는 {e(c.name)}가 만들고 운영합니다.</p><p>{e(c.name)} | 대표 {e(c.ceo)} | 사업자등록번호 {e(c.biz_no)}{reg}</p><p>{e(c.addr)} | {e(c.tel)} | {e(c.email)}</p>
   <p>{note}</p></footer>"""
 
 
@@ -300,10 +328,10 @@ def records_page(rows: list[dict], c: CompanyCfg, b: BillingCfg, max_days: int, 
     <p class="hd"><b>{e(r["symbol"].removesuffix("USDT"))}</b> {"롱" if r["side"] == "long" else "숏"}<span>{e(r["nick"])}, 지금까지 {t["done"]}건 가운데 이익 {t["win"]}건{f", 진행 중 {t['open']}건" if t["open"] else ""}</span>{rep}</p>
     <p class="num when">{_kst(r["entry_ms"])}에 {_px(r["entry"])}, {_kst(r["exit_ms"])}에 {_px(r["exit"])}{f". {max_days}일이 지나 그때 시세로 닫힘" if r["by_time"] else ""}</p>{why}</div></li>"""
     listing = f'<ol class="proof">{body}</ol>' if rows else '<p class="none">아직 끝난 기록이 없습니다.</p>'
-    return _head("회원 기록: 손실도 지울 수 없는 매매 기록 | 코인레이더",
+    return _head("회원 기록: 손실도 지울 수 없는 매매 기록 | 코인인베스트",
                  "캡처 사진이 아니라 서버가 그 순간의 시세와 시각을 적은 기록입니다. 이익도 손실도 그대로 남습니다.",
                  "회원 기록: 손실도 지울 수 없습니다", "/records", "website") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/learn">기법 이야기</a><a href="/records">회원 기록</a></nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/learn">기법 이야기</a><a href="/records">회원 기록</a></nav></header>
 <main class="sheet-w board"><div class="top2"><h1>손실도 지울 수 없는 기록</h1><div><p>회원이 들어갈 때와 나올 때 단추를 누르면, 서버가 그 순간의 바이비트 선물 시세와 시각을 적습니다. 고치거나 지우는 단추는 없습니다. {max_days}일 안에 끝내지 않으면 그때 시세로 닫힙니다.</p>
   <p class="fine">실제로 주문했는지까지 증명하지는 않습니다. 가격이 움직인 폭이며 배율, 수수료, 펀딩비는 넣지 않았습니다. 지난 기록이 앞으로의 결과를 뜻하지 않습니다.</p>{go}</div></div>
 {listing}</main>
@@ -311,29 +339,57 @@ def records_page(rows: list[dict], c: CompanyCfg, b: BillingCfg, max_days: int, 
 <script>{_JS}</script></body></html>"""
 
 
-def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", talk: dict | None = None, nav: bool = False) -> str:
-    """기법 이야기(/learn). 로그인 없이 누구나 읽는다. 내용은 투자기법 메뉴와 같은 app.live.stories 에서 온다. 책처럼 한 편씩 펼친다."""
+def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", talk: dict | None = None, nav: bool = False, only: str = "") -> str:
+    """기법 이야기(/learn). only 를 주면 그 한 편만 담은 화면(/learn/<이름>)이다. 검색에서 기법 이름으로 바로 찾아오게 한 편마다 주소를 둔다. 로그인 없이 누구나 읽는다. 내용은 투자기법 메뉴와 같은 app.live.stories 에서 온다. 책처럼 한 편씩 펼친다."""
     app = e(app)
     go = (f'<a class="go" href="{app}/#/ta">코인 차트에 대 보기</a>' if logged_in else
           f'<a class="go" href="{app}/signup">{b.trial_days:g}일 무료로 대 보기</a>')
-    toc = "".join(f'<a href="#{s["id"]}">{e(s["name"])}</a>' for s in STORIES)
+    cur = ' aria-current="page"'
+    toc = "".join(f'<a href="/learn/{s["id"]}"{cur if s["id"] == only else ""}>{e(s["name"])}</a>' for s in STORIES)
     body = ""
     for i, s in enumerate(STORIES):
+        if only and s["id"] != only:
+            continue
         nxt = STORIES[(i + 1) % len(STORIES)]
         body += f"""<article class="leaf" id="{s["id"]}">
   <h1>{e(s["name"])}</h1><p class="who">{e(s["who"])}</p><div class="pic">{s["svg"]}</div>
   <div class="cols"><div><p class="tagline">{e(s["tagline"])}</p><p>{e(s["story"])}</p>
     <p class="fine">참고: {e(s["src"])}. 그림은 설명하려고 그린 것이며 실제 시세가 아닙니다.</p></div>
   <div><h2>차트에서는 이렇게 봅니다</h2><ul>{"".join(f"<li>{e(x)}</li>" for x in s["how"])}</ul><h2>이럴 때 틀립니다</h2><p>{e(s["miss"])}</p></div></div>
-  <div class="turn"><a href="#{nxt["id"]}">다음 이야기, {e(nxt["name"])}</a>{go}</div>{_talk_box(s, talk, logged_in, app) if talk else ""}</article>"""
-    return _head("기법 이야기: 제시 리버모어부터 엘리어트 파동이론까지 | 코인레이더",
+  <div class="turn"><a href="/learn/{nxt["id"]}">다음 이야기, {e(nxt["name"])}</a>{go}</div>{_talk_box(s, talk, logged_in, app) if talk else ""}</article>"""
+    one = next((s for s in STORIES if s["id"] == only), None)
+    head = _head(f"{one['name']}: {one['tagline']} | {BRAND}", f"{one['name']}, {one['who']}. {one['story']}"[:150].rsplit(" ", 1)[0],
+                 f"{one['name']}: {one['tagline']}", f"/learn/{only}", "article") if one else _head("기법 이야기: 제시 리버모어부터 엘리어트 파동이론까지 | 코인인베스트",
                  f"제시 리버모어 방식, 터틀 트레이딩, 다우 이론, 엘리어트 파동이론, 일목균형표, 볼린저밴드, RSI. 누가 왜 만들었고 차트에서 어떻게 보며 언제 틀리는지 쉽게 읽는 {len(STORIES)}가지 이야기.",
-                 "기법 이야기: 차트 보는 법을 이야기로", "/learn", "article") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+                 "기법 이야기: 차트 보는 법을 이야기로", "/learn", "article")
+    return head + f"""
+<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}</nav></header>
 <main class="book sheet-w"><nav class="index" aria-label="기법 차례"><b>기법 이야기</b>{toc}</nav><div>
 {body}</div></main>
 {_foot(c, "공부를 위한 설명이며 투자 자문이나 매매 권유가 아닙니다. 소개한 인물과 단체는 이 서비스와 관계가 없습니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
 <script>{_JS}</script></body></html>"""
+
+
+def about_page(c: CompanyCfg, nav: bool = False) -> str:
+    """운영 회사 안내(/about). 사업자 정보는 설정에서 읽고, 방문자가 직접 확인할 수 있는 공공기관 주소를 함께 둔다."""
+    row = lambda k, v: f"<tr><td>{k}</td><td>{v}</td></tr>"      # noqa: E731
+    ftc = f"https://www.ftc.go.kr/bizCommPop.do?wrkr_no={e(c.biz_no.replace('-', ''))}"
+    info = "".join((row("서비스", f"{BRAND}(Coininvest)"), row("운영 회사", e(c.name)), row("대표", e(c.ceo)), row("사업자등록번호", e(c.biz_no)),
+                    row("통신판매업 신고", e(c.mail_order_no)) if c.mail_order_no else "", row("주소", e(c.addr)), row("전화", e(c.tel)), row("이메일", e(c.email))))
+    return _head(f"운영 회사: {c.name} | {BRAND}", f"{BRAND}(coininvest.co.kr)를 운영하는 {c.name}의 사업자 정보와 확인 방법, 그리고 {BRAND}가 하지 않는 일을 적었습니다.",
+                 f"{BRAND}는 누가 운영하나요", "/about", "website", _ld(c)) + f"""
+<header class="head sheet-w"><a class="name" href="/intro">{BRAND}</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+<main class="sheet-w who-runs"><h1>누가 운영하는지<br>먼저 확인하세요</h1>
+<div class="two"><section><h2>운영 회사</h2><table class="bill num">{info}</table>
+  <p class="fine">위 내용은 <a href="{ftc}" target="_blank" rel="noopener">공정거래위원회 통신판매사업자 조회</a>에서 직접 대조하실 수 있습니다.</p></section>
+<section><h2>{BRAND}가 하지 않는 일</h2><ul>
+  <li><b>돈이나 코인을 맡지 않습니다.</b> 회원의 거래소 계정에 접근하지 않고, 주문과 출금을 대신하지 않습니다.</li>
+  <li><b>오를 종목을 찍어 주지 않습니다.</b> 공개된 시세를 회원이 정한 기준대로 정리해 보여 드립니다.</li>
+  <li><b>수익을 약속하지 않습니다.</b> AI의 점수와 확률은 추정이며 틀릴 수 있습니다.</li>
+  <li><b>틀린 결과를 숨기지 않습니다.</b> 운영자가 받은 AI투자조언의 결과는 손절까지 세어 <a href="/intro#advice">첫 화면</a>에 적습니다.</li></ul>
+  <p class="fine">{BRAND}나 {e(c.name)}의 이름으로 다른 안내를 받으셨다면 {e(c.tel)} 또는 {e(c.email)}로 먼저 확인해 주세요.</p></section></div></main>
+{_foot(c, "투자 자문이나 매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
+</body></html>"""
 
 
 def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", ai_model: str = "", chart: dict | None = None, nav: bool = False) -> str:
@@ -365,15 +421,15 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
         first = f'<div class="plain">{_margin(False)}</div>'
         rule = year = side = data = ""
         lead = "RSI 35 이하, 거래대금은 평소의 두 배 이상, 볼린저밴드 아래 띠 밖. 이렇게 값을 정해 묶으면 그것이 내 조건이 됩니다."
-    return _head("코인레이더 | 내 기준에 맞춘 코인 기술적 분석",
-                 "모든 것은 차트에서 보입니다. RSI, 볼린저밴드, 이동평균, 거래대금으로 내 기준을 짜 두면 바이비트 선물 전 종목에서 그 자리를 찾아 알려 주는 기술적 분석 서비스.",
-                 "코인레이더: 모든 것은 차트에서 보입니다", "/", "website") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a>
+    return _head("코인인베스트(Coininvest) | 내 기준에 맞춘 코인 기술적 분석",
+                 "코인인베스트는 RSI, 볼린저밴드, 거래대금으로 내 기준을 정해 두면 코인 차트에서 그 자리를 찾아 알려 주는 기술적 분석 서비스입니다.",
+                 "코인인베스트: 모든 것은 차트에서 보입니다", "/", "website", _ld(c)) + f"""
+<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a>
   <nav><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}<a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">요금</a></nav>{login}</header>
 <main class="sheet-w">
 <section class="front" id="masters">
   <div class="say"><h1>모든 것은 차트에서 보입니다</h1>
-    <div><p>내가 믿는 모양을 정해 두면, 코인레이더가 바이비트 선물 전 종목의 차트에서 그 자리를 찾아 알려 줍니다.</p>
+    <div><p>내가 믿는 모양을 정해 두면, 코인인베스트가 바이비트 선물 전 종목의 차트에서 그 자리를 찾아 알려 줍니다.</p>
       <div class="act">{go}<span>카드 등록 없이 시작하고,<br>끝나도 저절로 결제되지 않습니다.</span></div></div></div>
   {first}
 </section>
@@ -411,6 +467,6 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
   <div class="last">{go}</div>
 </section></div>
 </main>
-{_foot(c, "인용문 번역은 코인레이더가 했으며, 소개한 인물과 책은 이 서비스와 관계가 없습니다. 코인레이더는 관측 정보와 AI 참고 의견을 제공하며 투자 자문이나 매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있고, 투자 판단과 결과의 책임은 이용자에게 있습니다.")}
+{_foot(c, "인용문 번역은 코인인베스트가 했으며, 소개한 인물과 책은 이 서비스와 관계가 없습니다. 코인인베스트는 관측 정보와 AI 참고 의견을 제공하며 투자 자문이나 매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있고, 투자 판단과 결과의 책임은 이용자에게 있습니다.")}
 {hop}{data}<script>{_JS}</script>
 </body></html>"""

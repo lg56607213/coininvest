@@ -80,3 +80,11 @@ def test_social_signup_keeps_source(cfg, tmp_path):
     assert (a.get(u["id"])["source"], a.get(u["id"])["campaign"]) == ("youtube", "reel02")
     again, _ = a.social_login("kakao", "s1", "가나", source=("instagram", ""))            # 다시 로그인해도 처음 경로 그대로
     assert again["source"] == "youtube"
+
+
+def test_story_and_about_pages_opened_from_search_are_counted(cfg, tmp_path):
+    app, _ = _app(cfg, tmp_path)
+    from app.live.stories import STORIES
+    for path in (f"/learn/{STORIES[0]['id']}", "/about"):
+        assert "set-cookie" in _client(app).get(WWW + path, headers={"referer": "https://search.naver.com/"}).headers
+    assert _visits(app)[("naver", "")] == 2

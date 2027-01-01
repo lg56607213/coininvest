@@ -30,7 +30,7 @@ function route() {
   for (const a of document.querySelectorAll("#tabs a")) a.classList.toggle("on", a.dataset.tab === (m ? lastTab.slice(2) : tab));
   current = tab;
   if (m) { if (ready) { home.remember(m[1].toUpperCase()); detail.show(m[1].toUpperCase(), lastTab); } }
-  else { lastTab = `#/${tab}`; document.title = "Coin Radar"; VIEWS[tab].show(); }
+  else { lastTab = `#/${tab}`; document.title = "코인인베스트"; VIEWS[tab].show(); }
 }
 
 function renderStatus(s) {

@@ -247,7 +247,32 @@
     });
   }
 
-  book(); talk();
+  /* 더 잘 이용하기: 예시 바꿔 보기와 내 질문 만들기. 스크립트가 없으면 예시가 모두 보이고 기본 질문이 그대로 남는다 */
+  function guide() {
+    var tabs = $$("[data-ask]"), f = $("#ask"); if (!f) return;
+    function pick(id) { tabs.forEach(function (t) { var on = t.dataset.ask === id; t.setAttribute("aria-pressed", on); $("#ask-" + t.dataset.ask).hidden = !on; }); }
+    tabs.forEach(function (t) { t.addEventListener("click", function () { pick(t.dataset.ask); }); });
+    pick(tabs[0].dataset.ask);
+    var out = $("#ask-out"), copy = $("#ask-copy"), msg = $("#ask-msg");
+    function write() {
+      var held = f.held.value === "1", side = f.side.value, why = f.why.value.trim();
+      var see = $$("#ask input[name=see]").filter(function (x) { return x.checked; }).map(function (x) { return x.value; });
+      var s = held ? "지금 " + side + "을 갖고 있어. " : "지금 " + side + "으로 들어갈지 고민 중이야. ";
+      if (why) s += "내 생각은 이래. " + why + (/[.?!]$/.test(why) ? " " : ". ") + "이 생각이 맞는지 하나씩 확인해 줘. ";
+      if (see.length) s += see.join(", ") + " 따져 보고, ";
+      s += held ? "계속 들고 가는 것이 나은지 줄이는 것이 나은지 답해 줘. " : "지금 " + side + "으로 들어가는 것이 유리한지 답해 줘. ";
+      out.textContent = s + "어느 가격이 " + (side === "롱" ? "깨지면" : "뚫리면") + " 이 생각이 틀린 것인지도 알려 줘."; msg.textContent = "";
+    }
+    f.addEventListener("input", write); f.addEventListener("change", write); f.addEventListener("submit", function (ev) { ev.preventDefault(); }); write();
+    copy.hidden = false;
+    copy.addEventListener("click", function () {
+      function pickText() { var r = document.createRange(); r.selectNodeContents(out); var g = getSelection(); g.removeAllRanges(); g.addRange(r); msg.textContent = "글을 골라 두었습니다. 길게 눌러 복사해 주세요."; }
+      if (!navigator.clipboard) return pickText();
+      navigator.clipboard.writeText(out.textContent).then(function () { msg.textContent = "복사했습니다."; }, pickText);
+    });
+  }
+
+  book(); talk(); guide();
   var raw = $("#bars"); if (!raw) return;
   var bars = JSON.parse(raw.textContent), again = [["#sheet", hero(bars)], ["#year", mine(bars)]];
   if (window.ResizeObserver) again.forEach(function (a) {      // 글꼴이 늦게 오거나 창 크기가 바뀌면 자리에 맞춰 다시 그린다

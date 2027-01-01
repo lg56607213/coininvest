@@ -33,6 +33,7 @@ ENV_TOOL = "COIN_RADAR_TOOL_TOKEN"            # 운영자 도구 주소(/api/too
 OPEN_PATHS = {"/login", "/signup", "/signup/code", "/signup/phone", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
               "/terms", "/privacy", "/refund",              # 약관·방침은 누구나 본다
               "/learn",                                    # 기법 이야기(공부 글, 누구나)
+              "/guide",                                    # 더 잘 이용하기(AI에게 묻는 법, 누구나)
               "/records",                                  # 회원 기록(끝난 것만, 별명으로)
               "/intro",                                    # 서비스 소개(로그인하지 않은 방문자가 / 에 오면 같은 화면을 본다)
               "/api/tool/paper", "/api/tool/paper/place", "/api/tool/paper/accounts", "/api/tool/paper/requests", "/api/tool/paper/share", "/api/tool/paper/signals",   # 운영자 도구(모의 투자 장부). 같은 비밀값을 확인한다
@@ -47,7 +48,7 @@ ADMIN_PREFIXES = ("/admin", "/api/admin/")
 OPEN_PREFIXES = ("/static/icons/", "/auth/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
 # 홈페이지 주소(site.home_hosts)에서도 그대로 여는 경로. 나머지 화면은 이용 화면 주소(site.app_url)로 보낸다.
 # /auth/ = 구글·카카오에 등록한 돌아오는 주소, /api/ = 결제 서버 통보와 관리자 화면이 쓰는 주소, /admin = 관리자 페이지
-HOME_PATHS = {"/", "/intro", "/learn", "/records", "/terms", "/privacy", "/refund", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/admin"}
+HOME_PATHS = {"/", "/intro", "/learn", "/guide", "/records", "/terms", "/privacy", "/refund", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/admin"}
 HOME_PREFIXES = ("/static/", "/api/", "/auth/")
 
 

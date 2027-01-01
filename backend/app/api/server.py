@@ -1186,6 +1186,13 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
                                                talk=talk, nav=_club_nav()), headers={"Cache-Control": "no-cache"})
 
+    @app.get("/guide", include_in_schema=False)
+    async def guide(request: Request) -> HTMLResponse:
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
+        return HTMLResponse(landing.guide_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
+                                               ai_model=agent.live.advice.model, note_chars=acfg.note_chars, nav=_club_nav()),
+                            headers={"Cache-Control": "no-cache"})
+
     # ---- 커뮤니티 1단계: 별명 · 기법 이야기 댓글 · 기록 인증 · 신고 (§9.40) -------------------
     story_ids = {s["id"] for s in STORIES}
 

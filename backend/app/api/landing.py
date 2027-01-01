@@ -255,7 +255,7 @@ def _head(title: str, desc: str, og: str, path: str, kind: str) -> str:
 
 def _foot(c: CompanyCfg, note: str) -> str:
     reg = f" | 통신판매업 신고 {e(c.mail_order_no)}" if c.mail_order_no else ""
-    return f"""<footer class="sheet-w"><div class="links"><a href="/learn">기법 이야기</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
+    return f"""<footer class="sheet-w"><div class="links"><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
   <p>{e(c.name)} | 대표 {e(c.ceo)} | 사업자등록번호 {e(c.biz_no)}{reg}</p><p>{e(c.addr)} | {e(c.tel)} | {e(c.email)}</p>
   <p>{note}</p></footer>"""
 
@@ -303,7 +303,7 @@ def records_page(rows: list[dict], c: CompanyCfg, b: BillingCfg, max_days: int, 
     return _head("회원 기록: 손실도 지울 수 없는 매매 기록 | 코인레이더",
                  "캡처 사진이 아니라 서버가 그 순간의 시세와 시각을 적은 기록입니다. 이익도 손실도 그대로 남습니다.",
                  "회원 기록: 손실도 지울 수 없습니다", "/records", "website") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/learn">기법 이야기</a><a href="/records">회원 기록</a></nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a><a href="/records">회원 기록</a></nav></header>
 <main class="sheet-w board"><div class="top2"><h1>손실도 지울 수 없는 기록</h1><div><p>회원이 들어갈 때와 나올 때 단추를 누르면, 서버가 그 순간의 바이비트 선물 시세와 시각을 적습니다. 고치거나 지우는 단추는 없습니다. {max_days}일 안에 끝내지 않으면 그때 시세로 닫힙니다.</p>
   <p class="fine">실제로 주문했는지까지 증명하지는 않습니다. 가격이 움직인 폭이며 배율, 수수료, 펀딩비는 넣지 않았습니다. 지난 기록이 앞으로의 결과를 뜻하지 않습니다.</p>{go}</div></div>
 {listing}</main>
@@ -329,10 +329,96 @@ def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str =
     return _head("기법 이야기: 제시 리버모어부터 엘리어트 파동이론까지 | 코인레이더",
                  f"제시 리버모어 방식, 터틀 트레이딩, 다우 이론, 엘리어트 파동이론, 일목균형표, 볼린저밴드, RSI. 누가 왜 만들었고 차트에서 어떻게 보며 언제 틀리는지 쉽게 읽는 {len(STORIES)}가지 이야기.",
                  "기법 이야기: 차트 보는 법을 이야기로", "/learn", "article") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
 <main class="book sheet-w"><nav class="index" aria-label="기법 차례"><b>기법 이야기</b>{toc}</nav><div>
 {body}</div></main>
 {_foot(c, "공부를 위한 설명이며 투자 자문이나 매매 권유가 아닙니다. 소개한 인물과 단체는 이 서비스와 관계가 없습니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
+<script>{_JS}</script></body></html>"""
+
+
+# 더 잘 이용하기(/guide)의 전과 후. 2027-01-01 지시: "어떻게 쓰냐에 따라서 체감이 엄청 달라져 … before, After 로 해서 예시로".
+# 모두 운영자(uid 0)가 AI투자조언에서 실제로 묻고 받은 기록이다. 물음은 띄어쓰기·맞춤법만 고쳤고, 답은 원문에서 줄여 옮겼다(숫자는 그대로).
+# 물음 속 {1}…{/} 는 답의 번호와 짝이 되는 대목이다. 회원의 기록은 쓰지 않는다.
+ASKS = [
+    {"id": "hold", "tab": "이미 갖고 있을 때", "coin": "INIT 롱, 보유 중",
+     "gap": "같은 포지션을 5분 사이에 두 번 물은 기록입니다.",
+     "before": {"when": "2026.12.22 01:48", "score": 3.2, "q": "손절해야 되는지 봐줘. 갑자기 너무 떨어지네.",
+                "a": "지금 가격에서 전량 손절은 늦었고, 반등 0.2068에서 절반을 줄인 뒤 0.1795가 깨지면 남김없이 정리하는 쪽이 낫습니다.",
+                "left": "무엇을 할지는 나왔습니다. 그런데 내가 왜 버티고 있었는지, 그 생각이 맞는지는 모르는 채로 남았습니다. 적지 않았으니까요."},
+     "after": {"when": "2026.12.22 01:53", "score": 3.8,
+               "q": "최저점 이후 {1}5분봉의 저점이 계속 올라가고 있어.{/} 펀딩비는 {2}숏 과열이라 숏 정리 물량도 있어야 해.{/} {3}0.25~0.28까지는 다시 오를 것 같은데,{/} 너도 {4}매수세를 분석해 봐.{/}",
+               "a": [("절반만 맞음", "저점이 높아진 것은 맞지만 2봉, 10분뿐입니다. 같은 동안 고점은 0.20814, 0.20684, 0.20244로 낮아졌습니다."),
+                     ("아직 아님", "숏이 과열된 것은 맞고 롱에 유리한 근거입니다. 다만 미결제약정이 30분 동안 0.23% 줄었을 뿐이라 숏 정리는 시작되지 않았습니다."),
+                     ("기대가 과함", "지금보다 26~41% 위입니다. 12시간 거래의 70%가 몰린 0.2306~0.3415가 길을 막고 있어 가능성이 낮습니다."),
+                     ("약함", "반등할 때의 거래대금이 직전의 0.68배로 줄었습니다. 사는 쪽이 아직 따라붙지 않았습니다.")]}},
+    {"id": "enter", "tab": "들어갈지 고민할 때", "coin": "FIGHT 롱, 진입 전",
+     "gap": "같은 코인을 12시간 사이에 두 번 물은 기록입니다. 그사이 시세도 달라졌습니다.",
+     "before": {"when": "2026.12.19 22:26", "score": 4.8, "q": "지금 다시 반등 구간인 것 같아.",
+                "a": "5분봉으로는 반등 구간이 맞지만 1시간봉 하락 추세 안의 반등이라, 지금 가격 추격보다 0.03470 지정가 대기가 낫습니다.",
+                "left": "반등인지 아닌지만 적었으니 답도 거기서 시작합니다. 얼마나 오를지, 새 돈이 들어오는지는 묻지 않은 셈입니다."},
+     "after": {"when": "2026.12.20 10:23", "score": 4.0,
+               "q": "가격 변동이 괜찮은데 {1}진입해도 될까?{/} {2}크게 상승할 것 같은데{/} {3}매수세,{/} {4}미결제약정{/} 등을 검토해.",
+               "a": [("지금은 보류", "지금 가격에서는 1차 저항까지 0.73%, 손절까지 1.75%라 손익비가 맞지 않습니다. 들어간다면 0.03573입니다."),
+                     ("근거 약함", "크게 오르려면 0.03697~0.03704를 넘어야 합니다. 이전 고점과 매도가 몰린 가격대가 겹친 자리입니다."),
+                     ("파는 쪽이 셈", "최근 120분은 내린 봉의 거래가 오른 봉의 1.41배입니다. 약 11만 USDT가 들어왔는데도 0.036192에서 막혔습니다."),
+                     ("새 돈 없음", "미결제약정은 1시간 동안 0.05% 줄어 그대로이고, 1시간 거래대금은 평소의 0.6배입니다.")]}},
+]
+# 질문 만들기의 항목. 모두 AI투자조언이 실제로 받는 자료(app.live.edge · leading · advisor.build_context)에 있는 것만 둔다.
+_CHECKS = [("매물대", "위아래 매물대가 어느 가격에 있는지"), ("매수세와 매도세", "매수세와 매도세 중 어느 쪽이 센지"),
+           ("미결제약정과 펀딩비", "미결제약정과 펀딩비로 보아 롱과 숏 중 어디로 쏠렸는지"), ("되밀림", "오를 때마다 되밀리는 가격이 있는지"),
+           ("비트코인", "비트코인과 견줘 강한지 약한지")]
+
+
+def _marked(q: str) -> str:
+    """물음에서 답과 짝이 되는 대목에 빨간 줄과 번호를 단다."""
+    out = e(q).replace("{/}", "</mark>")
+    for n in range(1, 10):
+        out = out.replace(f"{{{n}}}", f'<sup>{n}</sup><mark>')
+    return out
+
+
+def guide_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", ai_model: str = "", note_chars: int = 500, nav: bool = False) -> str:
+    """더 잘 이용하기(/guide). 같은 기능을 막연하게 물었을 때와 자세히 물었을 때를 실제 기록으로 견주고, 내 질문을 만들어 가져가게 한다."""
+    app = e(app)
+    go = (f'<a class="go" href="{app}/#/advice">AI투자조언 열기</a>' if logged_in else f'<a class="go" href="{app}/signup">{b.trial_days:g}일 무료로 시작하기</a>')
+    who = f"{_model_name(ai_model)} 모델" if _model_name(ai_model) else "AI"
+    tabs = "".join(f'<button type="button" data-ask="{x["id"]}" aria-pressed="{"false" if i else "true"}">{e(x["tab"])}</button>' for i, x in enumerate(ASKS))
+    pairs = ""
+    for x in ASKS:
+        bf, af = x["before"], x["after"]
+        ans = "".join(f"<li><b>{e(h)}</b><span>{e(t)}</span></li>" for h, t in af["a"])
+        pairs += f"""<section class="pair" id="ask-{x["id"]}"><p class="gap"><b>{e(x["coin"])}</b> {e(x["gap"])}</p>
+  <div class="bf"><h2>전 <small>Before</small></h2><p class="q">{e(bf["q"])}</p><h3>AI의 답</h3><p class="a">{e(bf["a"])}</p>
+    <p class="left">{e(bf["left"])}</p><p class="fine num">{bf["when"]}, 점수 {bf["score"]:.1f} / 10</p></div>
+  <div class="af"><h2>후 <small>After</small></h2><p class="q">{_marked(af["q"])}</p><h3>AI의 답을 적은 생각별로 모으면</h3><ol>{ans}</ol>
+    <p class="fine num">{af["when"]}, 점수 {af["score"]:.1f} / 10</p></div></section>"""
+    checks = "".join(f'<label><input type="checkbox" name="see" value="{e(v)}"{" checked" if i < 3 else ""}>{e(k)}</label>' for i, (k, v) in enumerate(_CHECKS))
+    return _head("코인인베스트 더 잘 이용하기: AI에게 묻는 법, 전과 후 | 코인레이더",
+                 "그냥 분석해 달라고 할 때와 매물대, 매수세와 매도세, 미결제약정을 짚어 물을 때 답이 어떻게 달라지는지 실제 기록으로 보여 드립니다. 내 질문도 바로 만들어 보세요.",
+                 "코인인베스트 더 잘 이용하기", "/guide", "article") + f"""
+<header class="head sheet-w"><a class="name" href="/intro">코인레이더</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/guide" aria-current="page">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+<main class="sheet-w guide">
+<div class="top2"><div><p class="kick">코인인베스트 더 잘 이용하기</p><h1>내 생각을 적으면,<br>그 생각을 따져 줍니다</h1></div>
+  <p>“이 코인 분석해 줘”라고만 하면 AI는 무엇이 궁금한지 모릅니다. 내가 본 것과 기다리는 가격을 적으면, 그 말이 맞는지부터 숫자로 답합니다.</p></div>
+<div class="pick" role="group" aria-label="예시 고르기">{tabs}<span>운영자가 AI투자조언에서 실제로 묻고 받은 기록</span></div>
+{pairs}
+<p class="fine src">물음은 띄어쓰기와 맞춤법만 고쳤고, 답은 원문에서 줄여 옮겼습니다. 답은 AI의 추정이며 실측이 아닙니다. 자세히 물어도 AI가 받는 시세 자료는 같고, 점수나 맞을 가능성이 올라가지도 않습니다. 달라지는 것은 내 생각의 어디가 맞고 틀린지 알게 된다는 점입니다. 지난 기록이 앞으로의 결과를 뜻하지 않습니다.</p>
+
+<section class="make" id="make"><div><h2>내 질문 만들기</h2>
+  <form id="ask" data-max="{note_chars}"><p>나는 <select name="held" aria-label="상황"><option value="0">들어갈지 고민 중</option><option value="1">이미 보유 중</option></select>이고,
+    방향은 <select name="side" aria-label="방향"><option>롱</option><option>숏</option></select>입니다.</p>
+    <fieldset><legend>따져 볼 것</legend>{checks}</fieldset>
+    <label class="my">내가 본 것, 기다리는 가격 <input name="why" maxlength="200" autocomplete="off" placeholder="예: 저점이 세 번 높아졌고 0.25까지는 갈 것 같아"></label></form></div>
+  <div class="sheetq"><p class="q" id="ask-out" aria-live="polite">지금 롱으로 들어갈지 고민 중이야. 위아래 매물대가 어느 가격에 있는지, 매수세와 매도세 중 어느 쪽이 센지, 미결제약정과 펀딩비로 보아 롱과 숏 중 어디로 쏠렸는지 따져 보고, 지금 롱으로 들어가는 것이 유리한지 답해 줘. 어느 가격이 깨지면 이 생각이 틀린 것인지도 알려 줘.</p>
+    <div class="act"><button type="button" class="go" id="ask-copy" hidden>질문 복사하기</button>{go.replace('class="go"', 'class="plainlink"')}</div><p class="fine" role="status" id="ask-msg"></p>
+    <p class="fine">AI투자조언에서 코인, 방향, 진입가를 고른 뒤 [내 생각] 칸에 붙여 넣으세요.</p></div></section>
+
+<section class="where"><h2>어디에 물을까요</h2><dl>
+  <div><dt>AI투자조언</dt><dd>지금 들어가도 되는지, 계속 들고 갈지 물을 때. {who}이 점수와 손절가, 익절가까지 숫자로 답합니다. 실제 시장가 체결까지 받아 보므로 매수세와 매도세는 여기서 물으세요. 1회 {b.ai_price_won.get("advice", 0):,}원</dd></div>
+  <div><dt>논의 창</dt><dd>지금 상황을 정리하거나 내가 놓친 점을 찾을 때. 매물대, 펀딩비, 미결제약정을 함께 봅니다. 롱이냐 숏이냐는 정해 주지 않습니다. 1회 {b.ai_price_won.get("ask", 0):,}원</dd></div>
+  <div><dt>AI가 모르는 것</dt><dd>뉴스, 상장과 상장폐지, 하드포크, 물량 해제 일정은 AI가 모릅니다. 아는 소식이 있으면 “오늘 4시에 하드포크가 있어”처럼 직접 적어 주세요.</dd></div></dl></section>
+</main>
+{_foot(c, "이용 방법을 알리는 글이며 투자 자문이나 매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
 <script>{_JS}</script></body></html>"""
 
 
@@ -369,7 +455,7 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
                  "모든 것은 차트에서 보입니다. RSI, 볼린저밴드, 이동평균, 거래대금으로 내 기준을 짜 두면 바이비트 선물 전 종목에서 그 자리를 찾아 알려 주는 기술적 분석 서비스.",
                  "코인레이더: 모든 것은 차트에서 보입니다", "/", "website") + f"""
 <header class="head sheet-w"><a class="name" href="/intro">코인레이더</a>
-  <nav><a href="/learn">기법 이야기</a>{_NAV_RECORDS if nav else ""}<a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">요금</a></nav>{login}</header>
+  <nav><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}<a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">요금</a></nav>{login}</header>
 <main class="sheet-w">
 <section class="front" id="masters">
   <div class="say"><h1>모든 것은 차트에서 보입니다</h1>

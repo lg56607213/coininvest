@@ -186,3 +186,19 @@ def test_stories_are_public_and_match_sections(cfg, tmp_path):
     r = TestClient(app).get("/learn", follow_redirects=False)
     assert r.status_code == 200 and "제시 리버모어 방식" in r.text and "엘리어트 파동이론" in r.text and "이럴 때 틀립니다" in r.text
     assert TestClient(app).get("/api/ta/stories").status_code == 401
+
+
+def test_guide_before_after(cfg, tmp_path):
+    """더 잘 이용하기: 로그인 없이 읽고, 물음의 번호와 답의 수가 맞으며, 수익을 약속하지 않는다."""
+    import re
+    from app.api.landing import _CHECKS, ASKS
+    app, _ = _app(cfg, tmp_path)
+    r = TestClient(app).get("/guide", follow_redirects=False)
+    assert r.status_code == 200 and "코인인베스트 더 잘 이용하기" in r.text and "AI의 추정이며 실측이 아닙니다" in r.text
+    assert "{1}" not in r.text and "{/}" not in r.text
+    for x in ASKS:
+        assert re.findall(r"\{(\d)\}", x["after"]["q"]) == [str(i + 1) for i in range(len(x["after"]["a"]))]
+    assert not re.search("수익을 보장|승률|매수하세요|매도하세요", r.text)
+    longest = sum(len(v) + 2 for _, v in _CHECKS) + 200 + 160                        # 항목 전부 + 내 생각 200자 + 앞뒤 문장
+    assert longest <= cfg.live.advice.note_chars
+    assert 'href="/guide"' in TestClient(app).get("/intro").text

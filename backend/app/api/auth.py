@@ -32,6 +32,8 @@ ENV_TOOL = "COIN_RADAR_TOOL_TOKEN"            # 운영자 도구 주소(/api/too
 # 로그인 없이 열리는 경로: 로그인·가입·찾기 화면과, 홈 화면 아이콘 설치에 필요한 파일(비밀 정보 없음)
 OPEN_PATHS = {"/login", "/signup", "/signup/code", "/signup/phone", "/find", "/logout", "/favicon.ico", "/manifest.webmanifest", "/sw.js",
               "/terms", "/privacy", "/refund",              # 약관·방침은 누구나 본다
+              "/robots.txt", "/sitemap.xml",                # 검색로봇이 읽는 파일
+              "/about",                                    # 운영 회사 안내
               "/learn",                                    # 기법 이야기(공부 글, 누구나)
               "/guide",                                    # 더 잘 이용하기(AI에게 묻는 법, 누구나)
               "/records",                                  # 회원 기록(끝난 것만, 별명으로)
@@ -45,11 +47,11 @@ FREE_PREFIXES = ("/api/billing", "/api/club/", "/static/")
 FOOTER = ""
 AGREE_SOCIAL = '<p class="dim" style="margin-top:10px">{names}로 시작하면 <a href="/terms">이용약관</a>과 <a href="/privacy">개인정보처리방침</a>에 동의한 것으로 봅니다.</p>'                                                 # 서버 화면 아래 사업자 정보(app.api.pages.footer 가 채운다)
 ADMIN_PREFIXES = ("/admin", "/api/admin/")
-OPEN_PREFIXES = ("/static/icons/", "/auth/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
+OPEN_PREFIXES = ("/static/icons/", "/auth/", "/learn/")           # /auth/ = 간편 로그인 시작·돌아오는 주소
 # 홈페이지 주소(site.home_hosts)에서도 그대로 여는 경로. 나머지 화면은 이용 화면 주소(site.app_url)로 보낸다.
 # /auth/ = 구글·카카오에 등록한 돌아오는 주소, /api/ = 결제 서버 통보와 관리자 화면이 쓰는 주소, /admin = 관리자 페이지
-HOME_PATHS = {"/", "/intro", "/learn", "/guide", "/records", "/terms", "/privacy", "/refund", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/admin"}
-HOME_PREFIXES = ("/static/", "/api/", "/auth/")
+HOME_PATHS = {"/", "/intro", "/about", "/robots.txt", "/sitemap.xml", "/learn", "/guide", "/records", "/terms", "/privacy", "/refund", "/favicon.ico", "/manifest.webmanifest", "/sw.js", "/admin"}
+HOME_PREFIXES = ("/static/", "/api/", "/auth/", "/learn/")
 
 
 def host_of(headers) -> str:
@@ -296,13 +298,15 @@ button.ghost{background:#171a20;border:1px solid #2c313a;color:#aab2c0}
 """
 
 
-def _page(title: str, body: str, wide: bool = False) -> str:
+def _page(title: str, body: str, wide: bool = False, canonical: str = "") -> str:
+    """canonical 이 있는 화면(약관 등)만 검색에 나오게 한다. 로그인 · 가입 · 결제 화면은 검색에서 뺀다."""
+    seo = f'<link rel="canonical" href="{html.escape(canonical)}">' if canonical else '<meta name="robots" content="noindex">'
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Coin Radar · {html.escape(title)}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)} | 코인인베스트</title>{seo}
 <meta name="theme-color" content="#151a21"><link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" href="/static/icons/icon-192.png">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
-<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Coin Radar">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="코인인베스트">
 <style>{_CSS}</style></head><body><main{' class="wide"' if wide else ''}>{body}{FOOTER}</main></body></html>"""
 
 
@@ -330,10 +334,10 @@ def _agree_social(social) -> str:
 def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: dict | None = None, social=(), next: str = "") -> str:
     nxt = f'<input type="hidden" name="next" value="{html.escape(safe_next(next), quote=True)}">' if next and safe_next(next) != "/" else ""
     if not accounts:                                       # 계정 없이 비밀번호 하나로 잠그는 옛 방식
-        return _page("로그인", f"""<form method="post" action="/login"><h1>Coin Radar</h1>{_msg(msg)}
+        return _page("로그인", f"""<form method="post" action="/login"><h1>코인인베스트</h1>{_msg(msg)}
 <input name="password" type="password" autocomplete="current-password" placeholder="비밀번호" autofocus required>
 <button type="submit">들어가기</button></form>""")
-    return _page("로그인", f"""<h1>Coin Radar</h1>{_msg(msg, ok)}<form method="post" action="/login">
+    return _page("로그인", f"""<h1>코인인베스트</h1>{_msg(msg, ok)}<form method="post" action="/login">
 {nxt}<label>아이디<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" autofocus required></label>
 <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">로그인</button></form>{_social(social, "로그인")}

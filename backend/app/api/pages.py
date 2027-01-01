@@ -19,17 +19,17 @@ def footer(c: CompanyCfg) -> str:
             "<p>이 서비스는 관측 정보와 AI 참고 의견을 제공하며 투자 자문·매매 권유가 아닙니다. 투자 판단과 결과의 책임은 이용자에게 있습니다.</p></footer>")
 
 
-def _doc(title: str, c: CompanyCfg, sections: list[tuple[str, str]]) -> str:
+def _doc(title: str, c: CompanyCfg, sections: list[tuple[str, str]], url: str = "") -> str:
     body = "".join(f"<h2>{e(h)}</h2>{t}" for h, t in sections)
     return auth._page(title, f'<article class="doc"><h1>{e(c.service)} {e(title)}</h1><p class="dim">시행일 {e(c.effective)}</p>{body}'
-                             f'<p class="links"><a href="/login">처음 화면으로</a></p></article>', wide=True)
+                             f'<p class="links"><a href="/login">처음 화면으로</a></p></article>', wide=True, canonical=url)
 
 
 def _won(n: int) -> str:
     return f"{n:,}원"
 
 
-def terms_page(c: CompanyCfg, b: BillingCfg) -> str:
+def terms_page(c: CompanyCfg, b: BillingCfg, home: str = "") -> str:
     return _doc("이용약관", c, [
         ("제1조 (목적)", f"<p>이 약관은 {e(c.name)}(이하 '회사')가 제공하는 {e(c.service)}(이하 '서비스')의 이용 조건과 회사·회원의 권리와 의무를 정합니다.</p>"),
         ("제2조 (서비스의 내용)", "<ul><li>가상자산 선물 시장의 공개 시세·거래량·미결제약정·펀딩비 등 <b>관측 정보</b>와 조건 검색, 알림</li>"
@@ -58,10 +58,10 @@ def terms_page(c: CompanyCfg, b: BillingCfg) -> str:
                                       "회사의 사정으로 유료 서비스를 끝낼 때는 30일 전에 알리고, 남은 이용 기간과 충전금을 환불합니다.</p>"),
         ("제9조 (분쟁의 해결)", "<p>이 약관은 대한민국 법에 따릅니다. 분쟁이 생기면 먼저 아래 연락처로 협의하고, 소송은 민사소송법이 정한 관할 법원에 제기합니다.</p>"),
         ("문의", f"<p>{e(c.name)} · {e(c.tel)} · {e(c.email)}</p>"),
-    ])
+    ], url=home and home + "/terms")
 
 
-def privacy_page(c: CompanyCfg) -> str:
+def privacy_page(c: CompanyCfg, home: str = "") -> str:
     return _doc("개인정보처리방침", c, [
         ("1. 수집하는 항목과 목적", "<table><tr><th>구분</th><th>항목</th><th>목적</th></tr>"
                                     "<tr><td>아이디 가입</td><td>아이디, 이름, 비밀번호(복원할 수 없게 변환한 값), 휴대폰 번호(대조용 변환값과 끝 4자리만 — 번호 전체는 저장하지 않음)</td><td>로그인, 아이디·비밀번호 찾기 때 본인 확인</td></tr>"
@@ -83,10 +83,10 @@ def privacy_page(c: CompanyCfg) -> str:
         ("6. 쿠키", "<p>로그인 상태를 유지하는 쿠키 1개와 간편 로그인 진행 중에만 쓰는 임시 쿠키를 씁니다. 광고·추적용 쿠키는 쓰지 않습니다.</p>"),
         ("7. 개인정보 보호책임자", f"<p>{e(c.ceo)} ({e(c.name)} 대표) · {e(c.tel)} · {e(c.email)}</p>"
                                    "<p>침해 신고·상담: 개인정보침해신고센터(privacy.kisa.or.kr, 118), 개인정보분쟁조정위원회(kopico.go.kr, 1833-6972)</p>"),
-    ])
+    ], url=home and home + "/privacy")
 
 
-def refund_page(c: CompanyCfg, b: BillingCfg) -> str:
+def refund_page(c: CompanyCfg, b: BillingCfg, home: str = "") -> str:
     return _doc("환불정책", c, [
         ("1. 환불 대상", "<ul><li><b>결제해서 충전한 AI 충전금(예치금) 중 쓰지 않은 금액</b>만 환불합니다.</li>"
                         "<li>AI 이용으로 이미 차감된 금액은 환불하지 않습니다. 답을 받지 못한 호출은 자동으로 충전금에 되돌려집니다.</li>"
@@ -102,7 +102,7 @@ def refund_page(c: CompanyCfg, b: BillingCfg) -> str:
                              f"<li>환불은 요청 후 <b>{b.refund_business_days}영업일</b> 소요됩니다. 결제한 수단으로 취소해 드리며, 카드사 사정에 따라 취소가 반영되기까지 며칠 더 걸릴 수 있습니다.</li>"
                              f"<li>화면에서 요청할 수 없으면 {e(b.refund_mail)} 또는 {e(c.tel)} 로 아이디와 결제한 날짜를 알려 주세요.</li></ul>"),
         ("4. 그 밖의 경우", "<p>약관을 어겨 정지된 계정도 남은 유료 충전금은 환불합니다. 회사가 유료 서비스를 끝낼 때는 남은 충전금을 모두 환불합니다.</p>"),
-    ])
+    ], url=home and home + "/refund")
 
 
 def subscribe_page() -> str:

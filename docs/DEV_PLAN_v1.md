@@ -833,3 +833,12 @@ CREATE TABLE trade_edits (
 - 전과 후는 운영자(uid 0)가 실제로 묻고 받은 조언에서 옮겼다(`ASKS`). 물음은 맞춤법만 고치고 답은 줄였으며 숫자는 그대로다. 회원 기록은 쓰지 않는다.
 - 자세히 물어도 AI가 받는 자료는 같고 점수·맞을 가능성이 오르지 않는다는 것을 글에 적는다. 수익을 약속하는 말은 쓰지 않는다.
 - 질문 만들기의 항목(`_CHECKS`)은 AI투자조언이 실제로 받는 자료에 있는 것만 둔다. 만든 글은 메모 칸 글자 수(`live.advice.note_chars`)를 넘지 않는다.
+
+### 9.50 이름 하나로 맞추기 · 검색에 나오게 하기 (2027-01-01 지시: "코인인베스트 네이버에 치면 나오게는 해야돼. 코인사업의 경우 신뢰도가 가장 중요해")
+- 까닭: 운영 첫 화면에 "코인인베스트"라는 말이 한 번도 없고 "코인레이더"만 있었다. robots.txt 와 sitemap.xml 은 로그인 화면으로 넘어갔고, 검색 결과에 붙는 그림(favicon)은 비어 있었다.
+- 화면 · 알림 · 약관 · 문자에 보이는 이름은 **코인인베스트**(영문 Coininvest) 하나만 쓴다. 저장소 · 서비스(systemd) · 요청 머리글 같은 내부 이름(coin-radar)은 그대로 둔다.
+- `/robots.txt` · `/sitemap.xml` · `/favicon.ico` 를 로그인 없이 준다. 사이트맵에는 공개 화면만 싣고, 새 공개 화면을 만들면 `landing.sitemap_xml` 에 더한다. 로그인 · 가입 · 결제 화면은 noindex.
+- 기법 이야기는 한 편마다 주소(`/learn/<이름>`)와 제목을 둔다. `/learn` 과 `/learn#이름` 은 전과 같다.
+- `/about` 은 운영 회사 안내다. 사업자 정보는 설정(company)에서만 읽고, 같은 값을 첫 화면의 구조화 데이터(Organization · WebSite)에도 넣는다.
+- 대표 주소는 `live.server.site.home_url`, 소유확인 값은 `naver_verify` · `google_verify`. 등록한 뒤에도 지우지 않는다(지우면 소유확인이 풀린다).
+- 테스트: `tests/test_landing.py::test_search_engines_can_find_the_service_by_name`.

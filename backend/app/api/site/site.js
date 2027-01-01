@@ -206,7 +206,7 @@
 
   /* 기법 이야기: 책처럼 한 편씩 펼친다. 스크립트가 없으면 열두 편이 모두 보인다 */
   function book() {
-    var all = $$(".leaf"); if (!all.length) return;
+    var all = $$(".leaf"); if (all.length < 2) return;       // 한 편만 담은 화면(/learn/이름)은 그대로 둔다
     document.documentElement.classList.add("paged");
     function open(jump) {
       var id = location.hash.slice(1), k = 0;

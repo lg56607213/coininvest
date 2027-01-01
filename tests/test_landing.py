@@ -202,3 +202,32 @@ def test_guide_before_after(cfg, tmp_path):
     longest = sum(len(v) + 2 for _, v in _CHECKS) + 200 + 160                        # 항목 전부 + 내 생각 200자 + 앞뒤 문장
     assert longest <= cfg.live.advice.note_chars
     assert 'href="/guide"' in TestClient(app).get("/intro").text
+
+
+def test_search_engines_can_find_the_service_by_name(cfg, tmp_path):
+    """네이버·구글이 읽는 것: 이름이 하나이고, robots·사이트맵이 로그인 없이 열리고, 사이트맵의 주소가 모두 실제로 열린다."""
+    import re
+    www, app_host = "https://www.coininvest.co.kr", "https://r.coininvest.co.kr"
+    cfg.live.server.site.naver_verify, cfg.live.server.site.google_verify = "test-naver", ""
+    app, _ = _app(cfg, tmp_path)
+    c = TestClient(app, follow_redirects=False)
+    home = c.get(f"{www}/").text
+    assert re.search("<title>코인인베스트", home) and "코인레이더" not in home and "Coin Radar" not in home
+    assert '<meta name="naver-site-verification" content="test-naver">' in home and "google-site-verification" not in home
+    ld = json.loads(re.search(r'application/ld\+json">(.*?)</script>', home).group(1))
+    assert ld["@graph"][0]["legalName"] == cfg.live.server.company.name
+    for host in (www, app_host):
+        r = c.get(f"{host}/robots.txt")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain") and f"Sitemap: {www}/sitemap.xml" in r.text
+    locs = re.findall("<loc>(.*?)</loc>", c.get(f"{www}/sitemap.xml").text)
+    assert len(locs) == len(set(locs)) >= 18
+    titles = set()
+    for u in locs:
+        r = c.get(u)
+        assert r.status_code == 200 and f'<link rel="canonical" href="{u}">' in r.text and "noindex" not in r.text, u
+        titles.add(re.search("<title>(.*?)</title>", r.text).group(1))
+    assert len(titles) == len(locs)                                                  # 화면마다 제목이 다르다
+    assert "noindex" in c.get(f"{app_host}/login").text and c.get(f"{www}/learn/none").headers["location"] == "/learn"
+    assert c.get(f"{www}/favicon.ico").headers["content-type"] == "image/png"
+    about = c.get(f"{www}/about").text
+    assert cfg.live.server.company.biz_no in about and "ftc.go.kr" in about

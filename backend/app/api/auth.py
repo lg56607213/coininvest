@@ -341,7 +341,7 @@ def login_page(msg: str = "", accounts: bool = False, ok: bool = False, form: di
 {nxt}<label>아이디<input name="username" autocomplete="username" autocapitalize="none" value="{_val(form, 'username')}" autofocus required></label>
 <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
 <button type="submit">로그인</button></form>{_social(social, "로그인")}
-<p class="links"><a href="/signup">회원가입</a><a href="/find">아이디·비밀번호 찾기</a></p>""")
+<p class="links"><a href="/signup">회원가입</a><a href="/find">아이디·비밀번호 찾기</a><a href="/intro">홈페이지</a></p>""")
 
 
 def _phone_fields(form: dict | None, verify: bool) -> str:

@@ -851,3 +851,8 @@ CREATE TABLE trade_edits (
 - 홍보 주소: `https://coininvest.co.kr/?utm_source=instagram&utm_campaign=reel01`. 아는 경로는 `live.server.source.known`.
 - 개인정보처리방침의 수집 항목과 쿠키 설명을 함께 고쳤다(`app.api.pages`).
 - 테스트: `tests/test_source.py`.
+
+### 9.52 이용 화면에서 홈페이지로 나가기 (2027-01-01 지시: "홈페이지로 다시 나오기가 힘들어, 홈페이지로 전환을 하나 만들어서")
+- 이용 화면 머리줄 맨 앞(휴대폰 포함), 로그인 화면, 이용권 화면에 [홈페이지]를 둔다. 로그인은 그대로이고, 홈페이지의 [내 화면으로]로 돌아온다.
+- 주소는 같은 주소 안의 `/intro` 다. 홈페이지 주소(www)의 첫 화면은 설치한 앱으로 열면 이용 화면으로 되돌리므로(§9.27), www 로 보내면 앱에서는 나갈 수 없다.
+- 테스트: `tests/test_site_admin.py::test_login_returns_to_wanted_page_and_cookie_is_shared`.

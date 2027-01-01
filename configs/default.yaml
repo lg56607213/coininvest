@@ -213,7 +213,7 @@ live:
       app_url: "https://r.coininvest.co.kr"
       home_hosts: ["coininvest.co.kr", "www.coininvest.co.kr"]
       home_url: "https://www.coininvest.co.kr"   # 검색에 나올 대표 주소(canonical · 사이트맵 · robots.txt)
-      naver_verify: ""            # 네이버 서치어드바이저 소유확인 값(HTML 태그의 content). 공개 값이며, 지우면 소유확인이 풀린다
+      naver_verify: "d698ac140661f3fc345c6d498082375e71c4a691"            # 네이버 서치어드바이저 소유확인 값(HTML 태그의 content). 공개 값이며, 지우면 소유확인이 풀린다
       google_verify: "CgIN_ub6vLcBlmydk9lSuUngNfCyNoL97XQSInWMZPA"           # 구글 서치콘솔 소유확인 값(HTML 태그의 content)
       cookie_domain: ".coininvest.co.kr"   # 로그인 쿠키를 세 주소가 함께 쓴다
     company:                    # 약관·화면 아래 사업자 정보(전자상거래법 표시)

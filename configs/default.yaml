@@ -191,6 +191,24 @@ live:
       max_feels: 30             # 매매 하나에 덧붙이는 느낌 수
       list_limit: 200           # 화면에 보내는 끝난 매매 수(새것부터). 모아 보기 숫자는 전부로 센다
       few: 10                   # 건수가 이보다 적으면 화면에 '아직 적음'이라고 표시
+    source:                     # 가입 경로 기록(2027-01-01 지시). app.api.source
+      enabled: true
+      cookie_days: 30           # 처음 들어온 곳을 기억하는 기간
+      report_days: 30           # 관리자 화면에서 묶어 보는 기간
+      max_chars: 40             # 경로·홍보 이름 글자 수 상한
+      max_rows_per_day: 200     # 하루에 새로 생길 수 있는 경로 수(넘으면 '그 밖'으로 모은다)
+      bots: ["bot", "spider", "crawl", "slurp", "yeti", "facebookexternalhit", "preview", "curl", "python", "monitor"]   # 세지 않는 접속
+      known:                    # 위에서부터 맞춰 본다(좁은 주소를 먼저)
+        instagram: {name: "인스타그램", hosts: ["instagram.com"], alias: ["ig", "insta"]}
+        youtube: {name: "유튜브", hosts: ["youtube.com", "youtu.be"], alias: ["yt", "shorts"]}
+        naver_clip: {name: "네이버 클립", hosts: ["clip.naver.com"], alias: ["clip"]}
+        naver_blog: {name: "네이버 블로그", hosts: ["blog.naver.com"], alias: ["blog"]}
+        naver: {name: "네이버 검색·기타", hosts: ["naver.com"]}
+        newswire: {name: "뉴스와이어 보도자료", hosts: ["newswire.co.kr"]}
+        google: {name: "구글 검색", hosts: ["google.com", "google.co.kr"]}
+        daum: {name: "다음", hosts: ["daum.net"]}
+        kakao: {name: "카카오톡", hosts: ["kakao.com"], alias: ["kakaotalk"]}
+        x: {name: "X", hosts: ["x.com", "twitter.com", "t.co"], alias: ["twitter"]}
     site:
       app_url: "https://r.coininvest.co.kr"
       home_hosts: ["coininvest.co.kr", "www.coininvest.co.kr"]

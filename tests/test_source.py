@@ -85,6 +85,6 @@ def test_social_signup_keeps_source(cfg, tmp_path):
 def test_story_and_about_pages_opened_from_search_are_counted(cfg, tmp_path):
     app, _ = _app(cfg, tmp_path)
     from app.live.stories import STORIES
-    for path in (f"/learn/{STORIES[0]['id']}", "/about"):
+    for path in (f"/learn/{STORIES[0]['id']}", "/about", "/guide"):
         assert "set-cookie" in _client(app).get(WWW + path, headers={"referer": "https://search.naver.com/"}).headers
-    assert _visits(app)[("naver", "")] == 2
+    assert _visits(app)[("naver", "")] == 3

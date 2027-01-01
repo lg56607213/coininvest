@@ -5,6 +5,9 @@ import { S, emit } from "./state.js";
 export const P = { supported: false, reg: null, sub: null, server: null, installEvt: null, msg: "" };
 const ua = navigator.userAgent;
 const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isMobile = isIOS || /Android/.test(ua);
+const inApp = /KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|Line\//i.test(ua);   // 메신저 · 포털 앱 안에서 열린 화면. 여기서는 아이콘을 만들 수 없다
+const INSTALL_SEEN = "install_seen";
 const standalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
 function keyBytes(b64) {
@@ -68,13 +71,28 @@ function installHtml() {
   if (standalone()) return "";
   if (P.installEvt) return `<div class="pushrow"><b>홈 화면 아이콘</b><span class="dim">주소를 치지 않고 아이콘으로 바로 엽니다.</span>
     <button data-push="install" class="primary">홈 화면에 아이콘 만들기</button></div>`;
+  return `<div class="pushrow"><b>홈 화면 아이콘</b><span class="dim">${installHow()}</span></div>`;
+}
+
+function installHow() {
+  if (inApp) return `지금은 다른 앱 안에서 열려 있어 아이콘을 만들 수 없습니다. 화면 메뉴에서 <b>다른 브라우저로 열기</b>를 누른 뒤 ${isIOS ? "Safari" : "크롬"}에서 다시 해 주세요.`;
   const how = isIOS ? "Safari 아래쪽 <b>공유 버튼(네모에 화살표)</b> → <b>홈 화면에 추가</b>"
     : /Android/.test(ua) ? "브라우저 오른쪽 위 <b>⋮ 메뉴</b> → <b>홈 화면에 추가</b>(또는 앱 설치)"
     : "주소창 오른쪽의 <b>설치 아이콘</b>(또는 브라우저 메뉴 → 앱 설치)";
-  return `<div class="pushrow"><b>홈 화면 아이콘</b><span class="dim">${how}를 누르면 Coin Radar 아이콘이 생깁니다.${isIOS ? " 아이폰은 이렇게 만든 아이콘으로 열어야 알림도 켤 수 있습니다." : ""}</span></div>`;
+  return `${how}를 누르면 Coin Radar 아이콘이 생깁니다.${isIOS ? " 아이폰은 이렇게 만든 아이콘으로 열어야 알림도 켤 수 있습니다." : ""}`;
+}
+
+// 첫 화면 안내: 휴대폰 브라우저로 들어온 사람에게만. 아이콘으로 열었거나 [닫기]를 누른 기기에는 다시 보이지 않는다.
+function renderHomeCard() {
+  const box = $("homeInstall"); if (!box) return;
+  box.hidden = !isMobile || standalone() || Boolean(localStorage.getItem(INSTALL_SEEN));
+  if (box.hidden) return;
+  box.innerHTML = `<div class="pushrow"><b>앱처럼 쓰기</b><span class="dim">${P.installEvt ? "홈 화면에 아이콘을 만들면 주소를 치지 않고 바로 열립니다." : installHow()}</span>
+    ${P.installEvt ? `<button data-push="install" class="primary">홈 화면에 아이콘 만들기</button>` : ""}<button data-push="install-close">닫기</button></div>`;
 }
 
 function render() {
+  renderHomeCard();
   const on = S.pushOn, sv = P.server;
   const btn = $("notifyBtn"); if (btn) { btn.textContent = on ? "이 기기 알림 켜짐 (끄기)" : "휴대폰·PC 알림 켜기"; btn.classList.toggle("on", on); }
   const ib = $("installBtn"); if (ib) ib.hidden = !P.installEvt;
@@ -95,10 +113,11 @@ function render() {
 export async function init() {
   P.supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); P.installEvt = e; render(); });
-  window.addEventListener("appinstalled", () => { P.installEvt = null; render(); });
+  window.addEventListener("appinstalled", () => { P.installEvt = null; localStorage.setItem(INSTALL_SEEN, "1"); render(); });
   document.addEventListener("click", (e) => {
     const a = e.target.dataset?.push;
     if (a === "on") enable(); else if (a === "off") disable(); else if (a === "test") test(); else if (a === "install") install();
+    else if (a === "install-close") { localStorage.setItem(INSTALL_SEEN, "1"); render(); }
   });
   document.addEventListener("change", (e) => { if (e.target.dataset?.push === "radar") setRadar(e.target.checked); });
   $("notifyBtn")?.addEventListener("click", () => (S.pushOn ? disable() : enable()));

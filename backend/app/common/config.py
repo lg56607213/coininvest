@@ -170,6 +170,9 @@ class SiteCfg(BaseModel):
     요청의 Host 가 home_hosts 에 없으면(로컬 PC·시험) 아무것도 바꾸지 않는다."""
     app_url: str = ""                     # 이용 화면 주소(끝에 / 없이). 비면 나누지 않는다
     home_hosts: list[str] = []            # 홈페이지로 쓰는 Host 들
+    home_url: str = ""                    # 검색에 나올 대표 주소(끝에 / 없이)
+    naver_verify: str = ""                # 네이버 서치어드바이저 소유확인 값. 비면 태그를 넣지 않는다
+    google_verify: str = ""               # 구글 서치콘솔 소유확인 값
     cookie_domain: str = ""               # 로그인 쿠키를 함께 쓸 도메인(예: .coininvest.co.kr). Host 가 여기에 속할 때만 붙인다
 
 

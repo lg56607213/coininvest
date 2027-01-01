@@ -839,3 +839,12 @@ CREATE TABLE trade_edits (
 - 기준값은 `live.paper.early`. 바꾸면 `ver` 도 바꿔 성적을 나눈다. 켬 · 끔 `PUT /api/paper/early {enabled}`, 성적 `GET /api/paper/early`. **처음에는 꺼져 있다.**
 - 과거 확인(바이낸스 선물 약 680종목 1분봉, 2026-11-01~12-27, 비용 왕복 0.21%, 미결제약정 조건은 빼고): 한 건 평균 11월 -0.13%, 12월 -0.26%. 봉 마감 뒤 진입은 11월 -0.20%, 12월 -0.32%. 고정 손절 3% · 되밀림 3%는 11월 -0.32%, 12월 -0.24%. 이익이 확인된 규칙이 아니라 실제로 재 보려는 규칙이다.
 - 부담: 500종목에서 한 번에 0.9ms(모두 1% 넘게 오른 가장 나쁜 경우 15ms). 테스트: `tests/test_early.py`.
+
+### 9.50 이름 하나로 맞추기 · 검색에 나오게 하기 (2027-01-01 지시: "코인인베스트 네이버에 치면 나오게는 해야돼. 코인사업의 경우 신뢰도가 가장 중요해")
+- 까닭: 운영 첫 화면에 "코인인베스트"라는 말이 한 번도 없고 "코인레이더"만 있었다. robots.txt 와 sitemap.xml 은 로그인 화면으로 넘어갔고, 검색 결과에 붙는 그림(favicon)은 비어 있었다.
+- 화면 · 알림 · 약관 · 문자에 보이는 이름은 **코인인베스트**(영문 Coininvest) 하나만 쓴다. 저장소 · 서비스(systemd) · 요청 머리글 같은 내부 이름(coin-radar)은 그대로 둔다.
+- `/robots.txt` · `/sitemap.xml` · `/favicon.ico` 를 로그인 없이 준다. 사이트맵에는 공개 화면만 싣고, 새 공개 화면을 만들면 `landing.sitemap_xml` 에 더한다. 로그인 · 가입 · 결제 화면은 noindex.
+- 기법 이야기는 한 편마다 주소(`/learn/<이름>`)와 제목을 둔다. `/learn` 과 `/learn#이름` 은 전과 같다.
+- `/about` 은 운영 회사 안내다. 사업자 정보는 설정(company)에서만 읽고, 같은 값을 첫 화면의 구조화 데이터(Organization · WebSite)에도 넣는다.
+- 대표 주소는 `live.server.site.home_url`, 소유확인 값은 `naver_verify` · `google_verify`. 등록한 뒤에도 지우지 않는다(지우면 소유확인이 풀린다).
+- 테스트: `tests/test_landing.py::test_search_engines_can_find_the_service_by_name`.

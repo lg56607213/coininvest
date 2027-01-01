@@ -129,7 +129,7 @@ live:
         pending_min: 30           # 간편 로그인 첫 가입: 구글·카카오 확인 뒤 휴대폰 인증을 마칠 때까지 주는 시간(분)
         timeout_sec: 10           # 문자 업체 응답을 기다리는 시간
         api_url: https://api.solapi.com/messages/v4/send-many/fast     # SOLAPI 문자 발송 주소
-        text: "[코인레이더] 인증번호 {code} ({min}분 안에 입력해 주세요)"
+        text: "[코인인베스트] 인증번호 {code} ({min}분 안에 입력해 주세요)"
     # 이용권·AI 충전(2026-12-17 지시). 회원 계정이 켜진 서버에서만 동작한다. 금액은 부가세 포함 결제 금액(원)
     billing:
       enabled: true
@@ -168,7 +168,7 @@ live:
       nick_min: 2
       nick_max: 12
       nick_change_days: 30      # 별명을 바꾼 뒤 이 날수가 지나야 다시 바꿀 수 있다
-      reserved_nicks: ["운영", "관리자", "코인레이더", "제이디엔드", "admin", "coinradar", "coininvest"]
+      reserved_nicks: ["운영", "관리자", "코인인베스트", "코인레이더", "제이디엔드", "admin", "coinradar", "coininvest"]
       comment_chars: 500
       comments_per_day: 20
       comment_gap_sec: 10       # 댓글을 이어 쓸 때 사이 간격(초)
@@ -194,9 +194,12 @@ live:
     site:
       app_url: "https://r.coininvest.co.kr"
       home_hosts: ["coininvest.co.kr", "www.coininvest.co.kr"]
+      home_url: "https://www.coininvest.co.kr"   # 검색에 나올 대표 주소(canonical · 사이트맵 · robots.txt)
+      naver_verify: ""            # 네이버 서치어드바이저 소유확인 값(HTML 태그의 content). 공개 값이며, 지우면 소유확인이 풀린다
+      google_verify: "CgIN_ub6vLcBlmydk9lSuUngNfCyNoL97XQSInWMZPA"           # 구글 서치콘솔 소유확인 값(HTML 태그의 content)
       cookie_domain: ".coininvest.co.kr"   # 로그인 쿠키를 세 주소가 함께 쓴다
     company:                    # 약관·화면 아래 사업자 정보(전자상거래법 표시)
-      service: "코인레이더(Coin Radar)"
+      service: "코인인베스트(Coininvest)"   # 2027-01-01 이름을 하나로 맞춤(옛 이름: 코인레이더, Coin Radar)
       name: "주식회사 제이디엔드"
       ceo: "박동천"
       biz_no: "766-86-02631"

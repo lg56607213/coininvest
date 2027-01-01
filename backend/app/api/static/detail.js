@@ -103,7 +103,7 @@ function head(r) {
   if (!r) return;
   const up = (r.chg_24h ?? 0) >= 0;
   $("dPx").textContent = fmtPrice(r.price); $("dPx").className = "dpx " + (up ? "up" : "down");
-  document.title = `${fmtPrice(r.price)} ${base(r.symbol)} · Coin Radar`;
+  document.title = `${fmtPrice(r.price)} ${base(r.symbol)} · 코인인베스트`;
   const left = r.next_funding_ms ? Math.max(0, r.next_funding_ms - Date.now()) : null;
   const cd = left == null ? "-" : `${String(Math.floor(left / 3.6e6)).padStart(2, "0")}:${String(Math.floor(left % 3.6e6 / 6e4)).padStart(2, "0")}:${String(Math.floor(left % 6e4 / 1e3)).padStart(2, "0")}`;
   $("dStats").innerHTML =

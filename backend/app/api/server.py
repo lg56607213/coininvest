@@ -487,6 +487,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     app.state.diary = diary
     advisor.meter = Meter(billing) if billing is not None else None
     auth_mod.FOOTER = pages.footer(company)
+    landing.SITE = agent.live.server.site             # 대표 주소와 검색 소유확인 값
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
     agent.news_fn = coin_info.news
 
@@ -773,15 +774,15 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.get("/terms", include_in_schema=False)
     async def terms() -> Response:
-        return HTMLResponse(pages.terms_page(company, bill_cfg), headers=DOC_CACHE)
+        return HTMLResponse(pages.terms_page(company, bill_cfg, landing.SITE.home_url), headers=DOC_CACHE)
 
     @app.get("/privacy", include_in_schema=False)
     async def privacy() -> Response:
-        return HTMLResponse(pages.privacy_page(company), headers=DOC_CACHE)
+        return HTMLResponse(pages.privacy_page(company, landing.SITE.home_url), headers=DOC_CACHE)
 
     @app.get("/refund", include_in_schema=False)
     async def refund_policy() -> Response:
-        return HTMLResponse(pages.refund_page(company, bill_cfg), headers=DOC_CACHE)
+        return HTMLResponse(pages.refund_page(company, bill_cfg, landing.SITE.home_url), headers=DOC_CACHE)
 
     def need_billing(request: Request) -> tuple[Billing, dict]:
         u = me(request)
@@ -899,7 +900,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 continue
             h = max(1, a["left_ms"] // 3_600_000)
             left = f"{h // 24}일 {h % 24}시간" if h >= 24 else f"{h}시간"
-            r = push.send({"title": "코인레이더 · 이용 기간이 곧 끝납니다", "url": "/subscribe", "tag": "billing:expiry",
+            r = push.send({"title": "코인인베스트 · 이용 기간이 곧 끝납니다", "url": "/subscribe", "tag": "billing:expiry",
                            "body": f"이용 기간이 약 {left} 남았습니다. 이어서 쓰려면 [이용권·충전]에서 이용권을 결제해 주세요."}, owner=a["user_id"])
             billing.mark_notified(a["user_id"], a["until_ms"])
             out["targets"] += 1
@@ -1006,7 +1007,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             raise HTTPException(422, str(e)) from None
         pushed = None
         if body.push and push.ready:                       # 휴대폰 알림을 켠 모든 회원 기기로도 보낸다
-            pushed = await asyncio.to_thread(push.send, {"title": f"코인레이더 공지 · {n['title']}", "body": n["body"] or n["title"], "url": "/",
+            pushed = await asyncio.to_thread(push.send, {"title": f"코인인베스트 공지 · {n['title']}", "body": n["body"] or n["title"], "url": "/",
                                                          "tag": f"notice:{n['id']}"}, False, None, None, True)
         log.info("admin: notice %s pushed %s", n["id"], pushed)
         return {"pushed": pushed} | await asyncio.to_thread(admin_view)
@@ -1185,6 +1186,27 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         talk = await asyncio.to_thread(_talk, user) if club is not None else None
         return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
                                                talk=talk, nav=_club_nav()), headers={"Cache-Control": "no-cache"})
+
+    @app.get("/learn/{sid}", include_in_schema=False)
+    async def learn_one(sid: str, request: Request) -> Response:
+        if sid not in story_ids:
+            return RedirectResponse("/learn", status_code=303)
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
+        talk = await asyncio.to_thread(_talk, user) if club is not None else None
+        return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
+                                               talk=talk, nav=_club_nav(), only=sid), headers={"Cache-Control": "no-cache"})
+
+    @app.get("/about", include_in_schema=False)
+    async def about() -> Response:
+        return HTMLResponse(landing.about_page(company, nav=_club_nav()), headers=DOC_CACHE)
+
+    @app.get("/robots.txt", include_in_schema=False)
+    async def robots() -> Response:
+        return Response(landing.robots_txt(), media_type="text/plain; charset=utf-8", headers=DOC_CACHE)
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    async def sitemap() -> Response:
+        return Response(landing.sitemap_xml(records=_club_nav()), media_type="application/xml; charset=utf-8", headers=DOC_CACHE)
 
     # ---- 커뮤니티 1단계: 별명 · 기법 이야기 댓글 · 기록 인증 · 신고 (§9.40) -------------------
     story_ids = {s["id"] for s in STORIES}
@@ -2434,11 +2456,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if not push.ready:
             raise HTTPException(503, push.error or "푸시 알림이 꺼져 있습니다")
         return await asyncio.to_thread(push.send, {
-            "title": "Coin Radar 알림 시험", "body": "이 알림이 보이면 휴대폰 푸시가 켜진 것입니다.", "url": "/#/trades", "tag": "test"})
+            "title": "코인인베스트 알림 시험", "body": "이 알림이 보이면 휴대폰 푸시가 켜진 것입니다.", "url": "/#/trades", "tag": "test"})
 
     @app.get("/favicon.ico", include_in_schema=False)
-    async def favicon() -> Response:
-        return Response(status_code=204)
+    async def favicon() -> FileResponse:            # 네이버 · 구글 검색 결과에서 주소 옆에 붙는 그림
+        return FileResponse(STATIC / "icons" / "icon-192.png", media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/api/snapshot")
     async def api_snapshot() -> dict:

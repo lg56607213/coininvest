@@ -842,3 +842,12 @@ CREATE TABLE trade_edits (
 - `/about` 은 운영 회사 안내다. 사업자 정보는 설정(company)에서만 읽고, 같은 값을 첫 화면의 구조화 데이터(Organization · WebSite)에도 넣는다.
 - 대표 주소는 `live.server.site.home_url`, 소유확인 값은 `naver_verify` · `google_verify`. 등록한 뒤에도 지우지 않는다(지우면 소유확인이 풀린다).
 - 테스트: `tests/test_landing.py::test_search_engines_can_find_the_service_by_name`.
+
+### 9.51 가입 경로 기록 (2027-01-01 지시: "가입경로 및 들어오는건 등록하고")
+- 소개 화면 · 기법 이야기(한 편씩 주소 포함) · 더 잘 이용하기 · 회사 안내 · 회원 기록 · 로그인 · 가입 화면에 처음 온 브라우저가 어디에서 왔는지 쿠키 하나(30일)에 적고, 가입할 때 회원 기록(`users.source`, `users.campaign`)에 옮긴다. 아이디 가입과 간편 로그인 가입이 모두 해당한다.
+- 링크의 `utm_source` · `utm_campaign` 이 먼저이고, 없으면 앞 사이트의 호스트로 짐작한다. 둘 다 없으면 "직접"이다. 처음 경로를 지키되 "직접"은 나중에 온 다른 경로로 바꾼다.
+- 방문은 날짜 · 경로별 숫자(`source_visits`)만 센다. IP · 기기 정보는 적지 않고 검색 로봇은 세지 않는다.
+- 관리자 화면 [접속] 탭에 경로별 방문 · 가입 · 결제한 회원 · 순매출(최근 30일), 회원 표에 가입 경로를 보인다. 기록 전 회원은 비어 있다.
+- 홍보 주소: `https://coininvest.co.kr/?utm_source=instagram&utm_campaign=reel01`. 아는 경로는 `live.server.source.known`.
+- 개인정보처리방침의 수집 항목과 쿠키 설명을 함께 고쳤다(`app.api.pages`).
+- 테스트: `tests/test_source.py`.

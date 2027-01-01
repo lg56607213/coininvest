@@ -24,7 +24,7 @@ STATUS = {"pending": "승인 대기", "active": "사용 중", "rejected": "거�
 ACTIONS = {"approve": (("pending", "rejected"), "active"), "reject": (("pending",), "rejected"),
            "suspend": (("active",), "suspended"), "restore": (("suspended",), "active")}
 HOUR_MS = 3_600_000
-COLS = ("id", "username", "name", "phone_tail", "role", "status", "created_ms", "decided_ms", "last_login_ms", "sver", "last_seen_ms")
+COLS = ("id", "username", "name", "phone_tail", "role", "status", "created_ms", "decided_ms", "last_login_ms", "sver", "last_seen_ms", "source", "campaign")
 LOGIN_KINDS = {"login": "아이디 로그인", "signup": "가입", "google": "구글 로그인", "kakao": "카카오 로그인"}
 
 
@@ -60,6 +60,9 @@ class Accounts:
         """)
         if "last_seen_ms" not in {r[1] for r in self.db.execute("PRAGMA table_info(users)")}:
             self.db.execute("ALTER TABLE users ADD COLUMN last_seen_ms INTEGER")      # 마지막으로 화면을 쓴 시각(로그인 유지 중에도 갱신)
+        for col in ("source", "campaign"):                  # 가입 경로(app.api.source). 기록을 시작하기 전 회원은 비어 있다
+            if col not in {r[1] for r in self.db.execute("PRAGMA table_info(users)")}:
+                self.db.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
         self._seen: dict[int, int] = {}                    # 회원 → 마지막 접속을 적은 시각(자주 쓰지 않게)
         # 승인제를 없앴다(2026-12-17): 승인을 기다리던 신청은 바로 쓸 수 있게 한다. 거절·정지는 그대로 둔다
         self.db.execute("UPDATE users SET status = 'active', decided_ms = ? WHERE status = 'pending'", (clock(),))
@@ -160,7 +163,8 @@ class Accounts:
         with self._lock:
             return self.db.execute("SELECT 1 FROM users WHERE phone_mac = ? LIMIT 1", (self._mac(self._phone(phone)),)).fetchone() is not None
 
-    def signup(self, username: str, password: str, name: str, phone: str, unique_phone: bool = False) -> dict:
+    def signup(self, username: str, password: str, name: str, phone: str, unique_phone: bool = False,
+               source: tuple[str, str] | None = None) -> dict:
         """unique_phone = 휴대폰 인증이 켜져 있을 때: 이미 가입된 번호면 받지 않는다."""
         username, name, phone = self._username(username), self._name(name), self._phone(phone)
         pw_hash = self._hash(self._password(password))
@@ -169,8 +173,8 @@ class Accounts:
         self._room()
         now = self._clock()
         try:
-            cur = self._exec("INSERT INTO users (username, name, pw_hash, phone_mac, phone_tail, status, created_ms, decided_ms) "
-                             "VALUES (?,?,?,?,?,?,?,?)", (username, name, pw_hash, self._mac(phone), phone[-4:], "active", now, now))
+            cur = self._exec("INSERT INTO users (username, name, pw_hash, phone_mac, phone_tail, status, created_ms, decided_ms, source, campaign) "
+                             "VALUES (?,?,?,?,?,?,?,?,?,?)", (username, name, pw_hash, self._mac(phone), phone[-4:], "active", now, now, *(source or (None, None))))
         except sqlite3.IntegrityError:
             raise AccountError("이미 쓰고 있는 아이디입니다") from None
         self._logged(cur.lastrowid, "signup")
@@ -188,7 +192,8 @@ class Accounts:
         with self._lock:
             return self.db.execute("SELECT 1 FROM oauth_ids WHERE provider = ? AND sub = ?", (provider, str(sub or ""))).fetchone() is not None
 
-    def social_login(self, provider: str, sub: str, name: str = "", phone: str | None = None, unique_phone: bool = False) -> tuple[dict | None, str]:
+    def social_login(self, provider: str, sub: str, name: str = "", phone: str | None = None, unique_phone: bool = False,
+                     source: tuple[str, str] | None = None) -> tuple[dict | None, str]:
         """(회원, 안내). 구글·카카오가 확인해 준 고유 번호(sub)로 회원을 찾고, 처음이면 바로 가입시킨다.
         phone = 처음 가입할 때 문자 인증을 마친 번호(휴대폰 인증이 켜져 있을 때만 넘어온다)."""
         sub = str(sub or "")
@@ -218,8 +223,8 @@ class Accounts:
                     username = f"{provider[:5]}_{secrets.token_hex(4)}"
                     if not self.db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
                         break
-                cur = self.db.execute("INSERT INTO users (username, name, pw_hash, phone_mac, phone_tail, status, created_ms, decided_ms) "
-                                      "VALUES (?,?,?,?,?,?,?,?)", (username, name, "", mac, tail, "active", now, now))
+                cur = self.db.execute("INSERT INTO users (username, name, pw_hash, phone_mac, phone_tail, status, created_ms, decided_ms, source, campaign) "
+                                      "VALUES (?,?,?,?,?,?,?,?,?,?)", (username, name, "", mac, tail, "active", now, now, *(source or (None, None))))
                 self.db.execute("INSERT INTO oauth_ids (provider, sub, user_id, created_ms) VALUES (?,?,?,?)",
                                 (provider, sub, cur.lastrowid, now))
                 self.db.execute("UPDATE users SET last_login_ms = ?, last_seen_ms = ? WHERE id = ?", (now, now, cur.lastrowid))

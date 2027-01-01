@@ -218,6 +218,23 @@ class DiaryCfg(BaseModel):
     few: int = 10
 
 
+class SourceSite(BaseModel):
+    name: str                             # 관리자 화면에 보이는 이름
+    hosts: list[str] = []                 # 이 호스트(또는 그 아래)에서 넘어오면 이 경로로 본다
+    alias: list[str] = []                 # utm_source 에 이렇게 적어도 같은 경로로 본다
+
+
+class SourceCfg(BaseModel):
+    """가입 경로 기록(app.api.source). known 의 순서대로 호스트를 맞춰 본다."""
+    enabled: bool = True
+    cookie_days: int = 30
+    report_days: int = 30
+    max_chars: int = 40
+    max_rows_per_day: int = 200
+    bots: list[str] = []
+    known: dict[str, SourceSite] = {}
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
@@ -229,6 +246,7 @@ class ServerCfg(BaseModel):
     admin: AdminCfg = AdminCfg()
     club: ClubCfg = ClubCfg()
     diary: DiaryCfg = DiaryCfg()
+    source: SourceCfg = SourceCfg()
 
 
 class BaselineCfg(BaseModel):

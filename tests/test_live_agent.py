@@ -362,7 +362,7 @@ def test_api_endpoints(cfg):
     assert snap["rows"][0]["symbol"] == SYM and "labels" in snap and snap["status"]["symbols"] == 1
     assert client.get(f"/api/symbol/{SYM}").json()["symbol"] == SYM
     assert client.get("/api/symbol/NOPEUSDT").status_code == 404
-    assert "Coin Radar" in client.get("/").text
+    assert "코인인베스트" in client.get("/").text
 
 
 def test_agent_refuses_non_local_host(cfg, monkeypatch):

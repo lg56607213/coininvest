@@ -7,7 +7,7 @@ self.addEventListener("fetch", () => {});   // 설치 조건용. 요청은 그�
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data ? e.data.text() : "" }; }
-  e.waitUntil(self.registration.showNotification(d.title || "Coin Radar", {
+  e.waitUntil(self.registration.showNotification(d.title || "코인인베스트", {
     body: d.body || "", tag: d.tag || undefined, renotify: Boolean(d.tag),
     icon: "/static/icons/icon-192.png", badge: "/static/icons/badge-96.png", data: { url: d.url || "/" },
   }));

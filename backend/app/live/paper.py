@@ -37,11 +37,12 @@ from app.common.timeutil import now_ms
 SIDES = ("long", "short")
 LIVE = ("pending", "open")
 REASONS = {"reset": "초기화로 닫힘", "stop": "1차 손절", "stop2": "2차 손절(진입가)", "tp1": "1차 익절", "tp2": "2차 익절", "time": "보유 기한", "manual": "직접 정리",
+           "trail": "따라 올린 손절선", "idle": "움직이지 않아 정리",      # app.live.livermore
            "expired": "진입가에 닿지 않아 취소", "canceled": "직접 취소"}
 COLS = ("id", "batch", "symbol", "side", "status", "score", "prob", "action", "note", "created_ms", "expire_ms", "deadline_ms", "price_at",
         "entry", "stop0", "stop", "tp1", "tp2", "qty", "qty_open", "risk_usdt", "equity_at", "filled_ms", "fill_price", "tp1_ms",
         "closed_ms", "exit_reason", "realized_usdt", "fee_usdt", "legs", "rule", "leverage", "margin_usdt", "uid", "epoch",
-        "fund_next_ms", "funding_usdt")
+        "fund_next_ms", "funding_usdt", "slip_pct")
 
 
 class PaperError(Exception):
@@ -85,7 +86,7 @@ class PaperBook:
         have = {r[1] for r in self.db.execute("PRAGMA table_info(paper_trades)")}
         for col, typ in (("rule", "TEXT NOT NULL DEFAULT ''"), ("leverage", "REAL"), ("margin_usdt", "REAL"),
                          ("uid", "INTEGER NOT NULL DEFAULT 0"), ("epoch", "INTEGER NOT NULL DEFAULT 0"),
-                         ("fund_next_ms", "INTEGER"), ("funding_usdt", "REAL NOT NULL DEFAULT 0")):
+                         ("fund_next_ms", "INTEGER"), ("funding_usdt", "REAL NOT NULL DEFAULT 0"), ("slip_pct", "REAL")):
             if col not in have:
                 self.db.execute(f"ALTER TABLE paper_trades ADD COLUMN {col} {typ}")
         if "mode" not in {r[1] for r in self.db.execute("PRAGMA table_info(paper_auto)")}:
@@ -292,6 +293,13 @@ class PaperBook:
                 out.append(a | {"equity_usdt": round(eq, 2), "return_pct": round((eq / self.c.start_equity_usdt - 1) * 100, 2), "live": n[0], "closed": n[1]})
             return out
 
+    def batch(self, batch: str, uid: int = 0, live: bool = False) -> list[dict]:
+        """이번 회차에서 한 프로그램(batch)이 올린 건. live=True 면 아직 끝나지 않은 건만."""
+        with self._lock:
+            epoch = self._account(uid)["epoch"]
+            self.db.commit()                                 # 장부가 처음 만들어졌을 수 있다. 열어 둔 채 두면 다른 연결이 쓰지 못한다
+            return self._rows("WHERE uid = ? AND batch = ? AND epoch = ?" + (" AND status IN ('pending','open')" if live else ""), (uid, batch, epoch))
+
     def symbols(self) -> set[str]:
         with self._lock:
             return {r[0] for r in self.db.execute("SELECT DISTINCT symbol FROM paper_trades WHERE status IN ('pending','open')")}
@@ -361,10 +369,50 @@ class PaperBook:
                  now, now + int(self.c.pending_ttl_min * 60_000), price, entry, stop, stop, tp1, tp2, qty, qty, qty * abs(entry - stop), eq,
                  str(rule or acct["rule"] or "")[:self.c.rule_chars], lev, margin, uid, acct["epoch"]))
             t = self._rows("WHERE id = ?", (cur.lastrowid,))[0]
+            t["slip_pct"] = float(o["slip_pct"]) if o.get("slip_pct") else None      # 시장가로 정리할 때 더 불리하게 잡는 비율(진입가에는 부르는 쪽이 이미 넣었다)
             if (price - entry) * d <= 0:                     # 지금 가격이 진입가와 같거나 더 유리하다 → 지금 가격으로 체결
                 self._fill(t, price, now)
+                if o.get("hold_hours"):
+                    t["deadline_ms"] = now + int(o["hold_hours"] * 3_600_000)
                 self._save(t)
             self.db.commit()
+        return t
+
+    def _open_row(self, tid: int) -> dict:
+        rows = self._rows("WHERE id = ? AND status = 'open'", (tid,))
+        if not rows:
+            raise PaperError("열려 있는 모의 포지션이 아닙니다")
+        return rows[0]
+
+    def add(self, tid: int, qty: float, price: float) -> dict:
+        """들고 있는 건에 수량을 더한다(평균 단가가 바뀐다). 이익일 때만 받는다: 물타기는 하지 않는다."""
+        now = self._clock()
+        with self._lock:
+            t = self._open_row(tid)
+            d = 1 if t["side"] == "long" else -1
+            if qty <= 0 or not price or (price - t["fill_price"]) * d <= 0:
+                raise PaperError("이익이 난 건에만 더할 수 있습니다")
+            margin = qty * price / t["leverage"]
+            used = self.db.execute("SELECT COALESCE(SUM(margin_usdt), 0) FROM paper_trades WHERE uid = ? AND status IN ('pending','open')", (t["uid"],)).fetchone()[0] or 0
+            if used + margin > self._equity(t["uid"], t["epoch"]):
+                raise PaperError("증거금이 모자랍니다")
+            t["fill_price"] = (t["fill_price"] * t["qty_open"] + price * qty) / (t["qty_open"] + qty)
+            t["qty"] += qty
+            t["qty_open"] += qty
+            t["margin_usdt"] += margin
+            t["legs"].append({"ms": now, "price": price, "qty": qty, "reason": "add", "pnl_usdt": 0.0})
+            self._save(t)
+            self.db.commit()
+        return t
+
+    def set_stop(self, tid: int, stop: float) -> dict:
+        """손절선을 유리한 쪽으로만 옮긴다."""
+        with self._lock:
+            t = self._open_row(tid)
+            if (stop - t["stop"]) * (1 if t["side"] == "long" else -1) > 0:
+                t["stop"] = stop
+                self._save(t)
+                self.db.commit()
         return t
 
     def _fill(self, t: dict, price: float, now: int) -> None:
@@ -372,6 +420,8 @@ class PaperBook:
 
     def _exit(self, t: dict, qty: float, price: float, reason: str, now: int) -> None:
         d = 1 if t["side"] == "long" else -1
+        if t["slip_pct"] and reason not in ("tp1", "tp2"):
+            price *= 1 - d * t["slip_pct"] / 100
         fee = qty * (t["fill_price"] + price) * self.c.fee_pct / 100          # 이 수량의 진입·청산 수수료
         pnl = qty * (price - t["fill_price"]) * d - fee
         t["legs"].append({"ms": now, "price": price, "qty": qty, "reason": reason, "pnl_usdt": round(pnl, 4)})
@@ -427,7 +477,7 @@ class PaperBook:
                         what.append("expired")
                 elif p:
                     if (p - t["stop"]) * d <= 0:
-                        r = "stop2" if t["tp1_ms"] else "stop"
+                        r = "stop2" if t["tp1_ms"] else "stop" if t["stop"] == t["stop0"] else "trail"
                         self._exit(t, t["qty_open"], p, r, now)
                         what.append(r)
                     else:
@@ -450,7 +500,7 @@ class PaperBook:
                 self.db.commit()
         return out
 
-    def close(self, tid: int, price: float | None, uid: int | None = None) -> dict:
+    def close(self, tid: int, price: float | None, uid: int | None = None, reason: str = "manual") -> dict:
         """직접 닫는다: 진입 대기는 취소, 보유 중은 지금 가격으로 정리. uid 를 주면 그 회원의 건만 닫는다."""
         now = self._clock()
         with self._lock:
@@ -463,14 +513,14 @@ class PaperBook:
             elif not price or price <= 0:
                 raise PaperError("지금 가격을 알 수 없어 정리하지 못했습니다")
             else:
-                self._exit(t, t["qty_open"], price, "manual", now)
+                self._exit(t, t["qty_open"], price, reason, now)
             self._save(t)
             self.db.commit()
         return t
 
     # ---- 성적 ------------------------------------------------------------------------
     @staticmethod
-    def _stats(ts: list[dict]) -> dict:
+    def stats(ts: list[dict]) -> dict:
         """끝난 거래 묶음의 실측. r = 손익 ÷ 처음 건 위험액. tp1_first = 손절보다 1차 익절가에 먼저 닿은 건(조언의 AI 추정 확률과 견줄 값)."""
         n, wins = len(ts), [t for t in ts if t["realized_usdt"] > 0]
         loss = [t for t in ts if t["realized_usdt"] <= 0]
@@ -505,10 +555,10 @@ class PaperBook:
                     t["unrealized_usdt"] = round(t["qty_open"] * (p - t["fill_price"]) * (1 if t["side"] == "long" else -1), 2)
                     unreal += t["unrealized_usdt"]
         bucket = lambda t: "점수 없음" if t["score"] is None else f"{int(t['score'])}점대"
-        by_score = {k: self._stats([t for t in done if bucket(t) == k]) for k in sorted({bucket(t) for t in done}, reverse=True)}
-        by_side = {s: self._stats([t for t in done if t["side"] == s]) for s in SIDES}
+        by_score = {k: self.stats([t for t in done if bucket(t) == k]) for k in sorted({bucket(t) for t in done}, reverse=True)}
+        by_side = {s: self.stats([t for t in done if t["side"] == s]) for s in SIDES}
         rules = list(dict.fromkeys(t["rule"] or "조건 없음" for t in rows[::-1]))               # 최근에 쓴 조건부터
-        by_rule = {k: self._stats([t for t in done if (t["rule"] or "조건 없음") == k]) | {"live": sum(1 for t in rows if t["status"] in LIVE and (t["rule"] or "조건 없음") == k)}
+        by_rule = {k: self.stats([t for t in done if (t["rule"] or "조건 없음") == k]) | {"live": sum(1 for t in rows if t["status"] in LIVE and (t["rule"] or "조건 없음") == k)}
                    for k in rules}
         margin = sum(t["margin_usdt"] or 0 for t in rows if t["status"] in LIVE)
         start = self.c.start_equity_usdt
@@ -519,7 +569,7 @@ class PaperBook:
                           "stop_to_entry": self.c.stop_to_entry, "pending_ttl_min": self.c.pending_ttl_min, "max_hold_hours": self.c.max_hold_hours,
                           "max_open": self.c.max_open, "check_sec": self.c.check_sec,
                           "default_leverage": self.c.default_leverage, "max_leverage": self.c.max_leverage},
-                "margin_used_usdt": round(margin, 2), "total": self._stats(done), "by_score": by_score, "by_side": by_side, "by_rule": by_rule,
+                "margin_used_usdt": round(margin, 2), "total": self.stats(done), "by_score": by_score, "by_side": by_side, "by_rule": by_rule,
                 "unfilled": sum(1 for t in rows if t["status"] in ("expired", "canceled")),
                 "fee_usdt": round(sum(t["fee_usdt"] or 0 for t in rows), 2), "funding_usdt": round(sum(t["funding_usdt"] or 0 for t in rows), 2),
                 "live": [t for t in rows if t["status"] in LIVE], "closed": [t for t in rows if t["status"] not in LIVE][::-1][:limit]}

@@ -449,6 +449,17 @@ live:
       ws_retry_max_sec: 30      # 끊겼을 때 다시 붙는 간격 상한
       ws_auth_ttl_ms: 10000     # 개인 통로 인증 서명의 유효 시간
       ws_account_fallback_sec: 5   # 소식이 없어도 이 간격마다 계좌를 다시 읽는다(시장가·미실현 손익 갱신, 통로가 조용히 죽었을 때 대비)
+    guard:                      # 손실 지킴이(app.live.guard, §9.54). 알리기만 하고 주문은 내지 않는다
+      enabled: false            # 서버에서 쓸지. 켜는 것은 사용자 승인 뒤. 켜도 [주문] 화면에서 사람이 따로 켜야 지켜본다
+      category: "linear"
+      settle_coin: "USDT"
+      check_sec: 30             # 계좌를 읽는 간격(조회 3건)
+      day_loss_pct: 3           # 하루 손실 한도 처음 값(자산 대비 %). 화면에서 바꾼다
+      stop_pct: 8               # 손절 폭 처음 값(진입가 대비 %). 손절 자리와 그때 손실을 셈하는 데만 쓴다
+      warn_frac: 0.7            # 한도의 이 비율에 닿으면 미리 한 번 알린다
+      max_pct: 50               # 화면에서 넣을 수 있는 % 상한
+      fail_alert: 5             # 계좌를 이 횟수만큼 이어서 못 읽으면 알린다
+      show_max: 4               # 알림 한 건에 적는 항목 수
   paper:                        # 모의 투자 장부(2026-12-20 지시: "모의금액으로 투자", "1차·2차 손절·익절이 오면 그대로 진행"). 거래소에 주문을 보내지 않는다
     enabled: true
     start_equity_usdt: 10000    # 처음 모의 자산(USDT)
@@ -477,6 +488,30 @@ live:
       interval_min: 1           # 자동 진입을 켤 때 조건 확인 간격의 처음 값(분). 실시간 항목만 쓰는 조건
       signal_ttl_min: 10        # 진입 방식이 'AI 판단'인 조건: 포착한 뒤 이 시간(분) 안에 분석하지 못하면 그 포착은 버린다(늦은 진입 방지)
       interval_ta_min: 5        # 지표(봉 자료)를 읽는 조건의 처음 값(분). 너무 짧으면 거래소 호출 제한에 걸린다
+    livermore:                  # 리버모어식 모의투자(app.live.livermore, §9.55, 2027-01-02 지시). 거래소 주문 없음. 켜고 끄는 것은 [모의투자] 화면
+      enabled: true             # 기능을 둘지. 화면의 스위치는 처음에 꺼져 있다
+      ver: "v1"                 # 아래 값을 바꾸면 이 이름도 바꾼다(성적을 나눠 센다)
+      check_sec: 2.0            # 더하기 · 손절선 확인 간격(초)
+      wait_sec: 15              # 정각 뒤 이만큼 기다려 확정 1시간봉이 들어온 다음 본다
+      fresh_min: 5              # 정각에서 이만큼(분) 지나면 그 시간의 진입은 건너뛴다
+      top: 20                   # 주도주: 7일 평균 거래대금 상위 몇 종목
+      scan_top: 80              # 순위를 셈할 후보(지금 24시간 거래대금 상위)
+      min_turnover_usdt: 20000000
+      market_symbol: "BTCUSDT"
+      market_hours: 480         # 시장 방향: 이 시간(20일) 평균보다 위면 롱만, 아래면 숏만
+      pivot_hours: 480          # 전환점: 앞 20일 최고가 · 최저가
+      vol_x: 1.5                # 24시간 거래대금 ÷ 7일 하루 평균
+      leverage: 5
+      full_pct: 30              # 다 실었을 때의 포지션 금액 = 자산의 30%(5배에서 증거금 6%)
+      parts: [0.2, 0.2, 0.2, 0.4]
+      step_pct: 5               # 첫 진입가보다 이만큼(%) 유리하게 갈 때마다 더한다
+      stop_pct: 10              # 마지막에 산 값에서 이만큼 반대로 가면 모두 정리
+      trail_pct: 15             # 한 번이라도 더한 뒤: 가장 좋았던 가격에서 이만큼 되돌리면 정리
+      idle_hours: 48            # 이 시간이 지나도 더하지 못했고 이익도 아니면 정리
+      cooldown_hours: 24        # 정리한 종목은 이 시간 안에 다시 들어가지 않는다
+      max_open: 8
+      max_hold_hours: 2160
+      slip_pct: 0.05            # 시장가 체결을 이만큼 불리하게 잡는다
     members: false              # false = [모의투자] 메뉴와 /api/paper 는 관리자만(2026-12-20 지시: "내 장부로만 먼저"). true 로 바꾸면 모든 회원에게 연다
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"

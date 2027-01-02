@@ -4,7 +4,7 @@ import { $, api, esc, postJSON } from "./util.js";
 
 const TZ = "Asia/Seoul", EVERY_SEC = 10;
 const SIDE = { long: "롱", short: "숏" };
-const LEG = { stop: "1차 손절", stop2: "2차 손절", tp1: "1차 익절", tp2: "2차 익절", time: "기한 정리", manual: "직접 정리", funding: "펀딩비" };
+const LEG = { stop: "1차 손절", stop2: "2차 손절", tp1: "1차 익절", tp2: "2차 익절", time: "기한 정리", manual: "직접 정리", funding: "펀딩비", add: "더함", trail: "따라 올린 손절선", idle: "움직이지 않아 정리" };
 let V = null;
 const when = (ms) => (ms ? new Date(ms).toLocaleString("ko-KR", { timeZone: TZ, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "-");
 const usd = (n) => (n == null ? "-" : `${n < 0 ? "−" : ""}${Math.abs(n).toLocaleString("ko-KR", { maximumFractionDigits: 2 })}`);
@@ -20,13 +20,14 @@ let tab = "pos";
 const dl = (rows) => `<dl>${rows.filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`;
 function detail(x, span) {
   const e = x.fill_price ?? x.entry, d = x.side === "long" ? 1 : -1, gap = (to) => (to == null || !e ? "" : ` <small class="dim">(${pct((to - e) / e * 100 * d)})</small>`);
-  const rr = x.stop0 != null && e !== x.stop0 ? Math.abs(x.tp1 - e) / Math.abs(e - x.stop0) : null;
+  const far = x.batch === "livermore";                // 목표가를 두지 않는 방식(장부 칸에는 닿지 않을 값이 들어 있다)
+  const rr = !far && x.stop0 != null && e !== x.stop0 ? Math.abs(x.tp1 - e) / Math.abs(e - x.stop0) : null;
   const legs = (x.legs || []).map((l) => `<li>${when(l.ms)} · ${LEG[l.reason] || l.reason}${l.reason === "funding" ? ` ${l.rate_pct}%` : ` ${px(l.price)}`} · <span class="${cls(l.pnl_usdt)}">${usd(l.pnl_usdt)} USDT</span></li>`).join("");
   const head = [x.score != null ? `AI 점수(추정) ${x.score}` : "", x.prob != null ? `1차 익절 먼저 닿을 추정 ${x.prob}%` : "", x.action ? esc(x.action) : ""].filter(Boolean).join(" · ");
   return `<tr class="ppDetail"${opened.has(x.id) ? "" : " hidden"} data-ppfor="${x.id}"><td colspan="${span}"><div class="ppD">
     <div><h5>왜 들어갔나</h5>${head ? `<p><b>${head}</b></p>` : ""}<p>${x.note ? esc(x.note) : '<span class="dim">적어 둔 근거가 없습니다.</span>'}</p>${x.rule ? `<p class="dim" style="margin-top:6px">기준: ${esc(x.rule)}</p>` : ""}</div>
     <div><h5>계획</h5>${dl([["올린 시각", when(x.created_ms)], ["그때 가격", px(x.price_at)], ["진입가", px(x.entry)], ["손절가(처음)", px(x.stop0) + gap(x.stop0)],
-      ["1차 익절가", px(x.tp1) + gap(x.tp1)], x.tp2 != null && ["2차 익절가", px(x.tp2) + gap(x.tp2)], rr != null && ["손익비(1차)", `1 : ${rr.toFixed(2)}`],
+      ["1차 익절가", far ? "없음(추세가 꺾일 때까지)" : px(x.tp1) + gap(x.tp1)], x.tp2 != null && ["2차 익절가", px(x.tp2) + gap(x.tp2)], rr != null && ["손익비(1차)", `1 : ${rr.toFixed(2)}`],
       ["손절 시 손실", `${usd(-Math.abs(x.risk_usdt))} USDT`], x.status === "pending" && ["진입 기한", when(x.expire_ms)], x.status === "open" && ["보유 기한", when(x.deadline_ms)]])}</div>
     <div><h5>비용·실현</h5>${dl([["체결 시각", when(x.filled_ms)], ["낸 수수료", `${usd(x.fee_usdt)} USDT${x.status === "open" ? ' <small class="dim">(정리할 때 빠짐)</small>' : ""}`], ["펀딩비", `<span class="${cls(x.funding_usdt)}">${usd(x.funding_usdt || 0)} USDT</span>`],
       x.status === "open" && ["다음 펀딩 정산", when(x.fund_next_ms)], ["실현 손익", `<span class="${cls(x.realized_usdt)}">${usd(x.realized_usdt)} USDT</span>`]])}</div>
@@ -34,7 +35,7 @@ function detail(x, span) {
 }
 const row = (x, cells) => `<tr class="ppPos ${x.side}${opened.has(x.id) ? " open" : ""}" data-ppid="${x.id}">${cells.map((c) => `<td>${c}</td>`).join("")}</tr>${detail(x, cells.length)}`;
 const name = (x) => `<b class="big">${esc(x.symbol)}</b><span class="ppTag ${x.side}">${SIDE[x.side]}</span><span class="ppTag">${x.leverage || "-"}x</span>`;
-const tpsl = (x) => `<span class="up">${px(x.tp1)}${x.tp2 != null ? ` / ${px(x.tp2)}` : ""}</span><small class="down">${px(x.stop)}${x.tp1_ms ? " (진입가로 옮김)" : ""}</small>`;
+const tpsl = (x) => `<span class="up">${x.batch === "livermore" ? "목표가 없음" : px(x.tp1)}${x.tp2 != null ? ` / ${px(x.tp2)}` : ""}</span><small class="down">${px(x.stop)}${x.tp1_ms ? " (진입가로 옮김)" : ""}</small>`;
 
 function renderBook(v, ro) {
   const pos = v.live.filter((x) => x.status === "open"), ord = v.live.filter((x) => x.status === "pending");
@@ -79,6 +80,17 @@ function renderAuto(v) {
       <td><button data-ppauto="${esc(a.cond)}">저장</button></td></tr>`), "조건이 없습니다. [조건] 메뉴에서 먼저 조건을 만들어 주세요.");
 }
 
+// 리버모어식 모의투자(app.live.livermore): 켬 · 끔, 마지막 확인에서 본 것
+async function loadLv() {
+  let s;
+  try { s = await api("/api/paper/livermore"); } catch { $("ppLvCard").hidden = true; return; }      // 대표 장부가 아니면 보이지 않는다
+  const l = s.last, d = s.done;
+  $("ppLvCard").hidden = false;
+  $("ppLvBtn").textContent = s.enabled ? "새 진입 멈추기" : "시작하기"; $("ppLvBtn").className = s.enabled ? "" : "primary"; $("ppLvBtn").dataset.on = s.enabled ? "1" : "";
+  $("ppLvState").textContent = `${s.enabled ? "켜짐" : "꺼짐"} · 끝난 건 ${d.n}건${d.n ? `, 이익 ${d.wins}건, 손익 ${usd(d.pnl_usdt)} USDT` : ""}`;
+  $("ppLvLast").textContent = !l.ms ? "매시 정각 직후에 확인합니다." : `마지막 확인 ${when(l.ms)} · ${l.direction ? `시장 방향 ${SIDE[l.direction]} · ` : ""}${l.note || l.picks.map((p) => `${p.symbol.replace(/USDT$/, "")} ${p.entered ? "들어감" : `건너뜀(${p.why})`}`).join(", ")}`;
+}
+
 function render(v) {
   V = v;
   renderAuto(v);
@@ -119,7 +131,7 @@ async function load() {
   catch (e) { failed = true; say(`모의투자 장부를 잠시 불러오지 못했습니다(${e.message}). ${EVERY_SEC}초마다 다시 시도합니다.`); }
 }
 
-export function show() { load(); }
+export function show() { load(); loadLv(); }
 
 export function init() {
   $("ppReload").addEventListener("click", () => { say(""); load(); });
@@ -131,6 +143,12 @@ export function init() {
     if ($("ppRule").value.trim() !== (V?.rule || "")) { say("기준을 고쳤으면 먼저 [기준 저장]을 눌러 주세요."); return; }
     try { render(await postJSON("/api/paper/start", {})); say("요청을 접수했습니다. 채점이 끝나면 포지션이 들어옵니다.", true); }
     catch (e) { say(e.message); }
+  });
+  $("ppLvBtn").addEventListener("click", async (e) => {
+    const on = !e.target.dataset.on;
+    try { await api("/api/paper/livermore", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: on }) }); await loadLv();
+      say(on ? "켰습니다. 매시 정각 직후에 확인해 조건에 맞으면 모의 장부에 넣습니다." : "새 진입을 멈췄습니다. 열린 건은 규칙대로 끝까지 봅니다.", true); }
+    catch (err) { say(err.message); }
   });
   $("ppAuto").addEventListener("input", () => { autoDirty = true; });
   $("ppAuto").addEventListener("click", async (e) => {
@@ -165,5 +183,5 @@ export function init() {
     try { render(await postJSON(`/api/paper/${b.dataset.ppclose}/close`, {})); say("닫았습니다.", true); }
     catch (err) { say(err.message); }
   });
-  setInterval(() => { if ($("view-paper").classList.contains("on")) load(); }, EVERY_SEC * 1000);
+  setInterval(() => { if ($("view-paper").classList.contains("on")) { load(); loadLv(); } }, EVERY_SEC * 1000);
 }

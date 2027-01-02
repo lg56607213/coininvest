@@ -21,7 +21,9 @@ GET /api/snapshot         전 종목 현재 행 + 상태 + 최근 신호
 GET /api/stream           SSE: snapshot 1회 → rows(변경분) / signals(새 신호) / status (1초마다) / advisor(자동 의견 도착)
 GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, 기준선, 신호)
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
+GET|PUT /api/guard · POST /api/guard/rebase   손실 지킴이: 알리기만 한다 (app.live.guard)
 GET|PUT /api/price-alerts · DELETE /api/price-alerts/{id}   가격 도달 알림 (app.live.levels)
+GET|PUT /api/paper/livermore  리버모어식 모의투자의 상태 · 켬/끔 (app.live.livermore)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
 GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입(바로 로그인) · POST /signup/code 휴대폰 인증번호 문자 · GET|POST /signup/phone 간편 로그인 첫 가입의 휴대폰 인증(app.api.sms, 문자 키가 있을 때만) · GET /auth/{google|kakao}[/callback] 간편 로그인 · /find 아이디·비밀번호 찾기 · /logout
@@ -71,12 +73,14 @@ from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
 from app.live.edge import baseline as edge_baseline, extra_facts
 from app.live.leading import lead_facts
+from app.live.livermore import H1 as HOUR, Livermore
 from app.live.paper import PaperBook, PaperError
 from app.live.journal import Journal, JournalError
 from app.live.trade import OrderBook, Trader
 from app.live.feed import TradeFeed
 from app.live.advisor import AdvisorService, AutoAdvisor, build_context
 from app.live.analysis import analyze, frame
+from app.live.guard import Guard
 from app.live.levels import LevelError, PriceAlertBook, payload as level_payload
 from app.live.state import H1
 from app.live.calendar import KINDS as CAL_KINDS, CalendarError, CoinCalendar
@@ -357,6 +361,12 @@ class TradeOrder(BaseModel):
     stop_loss: float | None = Field(default=None, gt=0)
 
 
+class GuardSet(BaseModel):
+    on: bool
+    day_loss_pct: float
+    stop_pct: float
+
+
 class TradeToken(BaseModel):
     token: str = Field(max_length=80)
 
@@ -377,6 +387,10 @@ class TradeStops(BaseModel):
     side: str
     take_profit: float | None = Field(default=None, ge=0)
     stop_loss: float | None = Field(default=None, ge=0)
+
+
+class PaperSwitch(BaseModel):
+    enabled: bool
 
 
 class PaperAuto(BaseModel):
@@ -421,18 +435,24 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
         expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
         papers = asyncio.create_task(paper_loop(), name="paper") if start_agent and paper is not None else None
+        livers = asyncio.create_task(livermore_loop(), name="livermore") if start_agent and liver is not None else None
         cal = asyncio.create_task(calendar_loop(), name="calendar") if start_agent else None
         lvl = asyncio.create_task(level_loop(), name="price_alerts") if start_agent and levels is not None else None
         journals = asyncio.create_task(journal_loop(), name="journal") if start_agent and journal is not None else None
+        guards = asyncio.create_task(guard_loop(), name="guard") if start_agent and guard is not None else None
         try:
             yield
         finally:
+            if guards:
+                guards.cancel()
             if watcher:
                 watcher.cancel()
             if expiry:
                 expiry.cancel()
             if papers:
                 papers.cancel()
+            if livers:
+                livers.cancel()
             if journals:
                 journals.cancel()
             if cal:
@@ -1762,6 +1782,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     pcfg = agent.live.paper
     paper = PaperBook(events_db, pcfg) if pcfg.enabled else None
     app.state.paper = paper
+    liver = Livermore(events_db, pcfg.livermore, paper) if paper is not None and pcfg.livermore.enabled else None      # 대표 장부에만. 거래소 주문 없음
+    app.state.livermore = liver
 
     def _paper_prices(syms) -> dict:
         """실시간 값이 살아 있는 종목의 지금 가격. 오래된 값으로는 체결·정리하지 않는다."""
@@ -1866,6 +1888,58 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                     log.info("paper: #%s %s %s %s realized %.2f", t["id"], t["symbol"], t["side"], ev["what"], t["realized_usdt"])
             except Exception:
                 log.exception("paper loop failed")
+
+    def _hour_bars(sym: str, hour: int, n: int) -> list[tuple]:
+        """hour 직전까지 이어진 확정 1시간봉 n 개(시작, 고가, 저가, 종가, 거래대금). 저장본이 먼저이고 아직 저장 전인 봉은 실시간 확정봉. 빠진 봉이 있으면 빈 목록."""
+        import polars as pl
+        want = [hour - HOUR * i for i in range(n, 0, -1)]
+        df = agent.store.read("kline", sym)
+        have = {} if df is None else {r[0]: r for r in df.filter(pl.col("open_time") >= want[0]).select("open_time", "high", "low", "close", "turnover").rows()}
+        st = agent.state.symbols.get(sym)
+        for b in list(st.confirmed_60.values()) if st else []:
+            have.setdefault(b.start, (b.start, b.high, b.low, b.close, b.turnover))
+        return [have[t] for t in want] if all(t in have for t in want) else []
+
+    def livermore_plan(hour: int) -> list[dict]:
+        c = pcfg.livermore
+        live = sorted((r for r in list(agent.rows.values()) if r.get("turnover_24h") and not r.get("stale")), key=lambda r: -r["turnover_24h"])
+        syms = list(dict.fromkeys([c.market_symbol] + [r["symbol"] for r in live[:c.scan_top]]))
+        n = max(c.pivot_hours, c.market_hours) + 1
+        return liver.plan(hour, {s: _hour_bars(s, hour, n) for s in syms}, _paper_prices(syms))
+
+    def livermore_tick(now: int) -> None:
+        for ev in liver.step(_paper_prices(paper.symbols())):
+            log.info("livermore: #%s %s %s @ %s", ev["trade"]["id"], ev["trade"]["symbol"], ev["what"], ev["price"])
+        hour = liver.due(now - agent.clock_offset_ms) if liver.enabled else None
+        if hour is not None:
+            for t in livermore_plan(hour):
+                log.info("livermore: #%s %s %s @ %s", t["id"], t["symbol"], t["side"], t["fill_price"])
+    app.state.livermore_tick = livermore_tick
+
+    async def livermore_loop() -> None:
+        while True:
+            await asyncio.sleep(pcfg.livermore.check_sec)
+            try:
+                await asyncio.to_thread(livermore_tick, user_conditions.now_ms())
+            except Exception:
+                log.exception("livermore loop failed")
+
+    def _liver_view(request: Request) -> dict:
+        if liver is None or _paper_mine(request) != 0:
+            raise HTTPException(404, "대표 관리자 장부에서만 씁니다")
+        return liver.view()
+
+    @app.get("/api/paper/livermore")
+    async def paper_livermore(request: Request) -> dict:
+        return await asyncio.to_thread(_liver_view, request)
+
+    @app.put("/api/paper/livermore")
+    async def paper_livermore_set(body: PaperSwitch, request: Request) -> dict:
+        """켬 · 끔. 끄면 새 진입만 멈추고 열린 건은 규칙대로 끝까지 본다."""
+        _liver_view(request)
+        await asyncio.to_thread(liver.enable, body.enabled)
+        log.info("livermore: %s", "on" if body.enabled else "off")
+        return await asyncio.to_thread(liver.view)
 
     @app.get("/api/tool/paper", include_in_schema=False)
     async def tool_paper(request: Request, uid: int = 0) -> dict:
@@ -2030,7 +2104,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     journal = Journal(events_db, jcfg, auth.secret or None) if jcfg.enabled else None
     trader = Trader(events_db, jcfg.trading, journal) if journal is not None and jcfg.trading.enabled else None
     order_book = OrderBook(jcfg.trading, jcfg.base_url, jcfg.timeout_sec) if trader is not None else None
-    app.state.journal, app.state.trader = journal, trader
+    guard = Guard(events_db, jcfg.guard, journal) if journal is not None and jcfg.guard.enabled else None      # 조회와 알림만. 주문 모듈과 이어지지 않는다
+    app.state.journal, app.state.trader, app.state.guard = journal, trader, guard
 
     def _is_admin(request: Request) -> bool:
         u = me(request)
@@ -2109,6 +2184,46 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         u = _journal_mine(request)
         await _jrun(journal.set_note, u, body.order_id, body.note, body.tags)
         return {"ok": True}
+
+    def guard_check() -> int:
+        """지킴이를 켠 회원의 계좌를 한 번씩 보고 알림을 보낸다. 보낸 알림 건수를 돌려준다."""
+        n = 0
+        for u in guard.uids():
+            try:
+                for p in guard.check(u):
+                    r = push.send(p, owner=u)
+                    log.info("guard: uid %s %s %s", u, p["tag"], r)
+                    n += 1
+            except Exception:
+                log.exception("guard: uid %s check failed", u)      # 한 사람의 실패가 다른 사람의 확인을 막지 않게
+        return n
+    app.state.guard_check = guard_check
+
+    async def guard_loop() -> None:
+        while True:
+            await asyncio.sleep(jcfg.guard.check_sec)
+            await asyncio.to_thread(guard_check)
+
+    def _guard_mine(request: Request) -> int:
+        u = _trade_mine(request)                                  # 관리자 화면에서 온 요청만
+        if guard is None:
+            raise HTTPException(404, "손실 지킴이가 꺼져 있습니다")
+        return u
+
+    @app.get("/api/guard")
+    async def guard_get(request: Request) -> dict:
+        u = _guard_mine(request)
+        return await _jrun(guard.view, u)
+
+    @app.put("/api/guard")
+    async def guard_set(body: GuardSet, request: Request) -> dict:
+        u = _guard_mine(request)
+        return await _jrun(guard.set, u, body.on, body.day_loss_pct, body.stop_pct)
+
+    @app.post("/api/guard/rebase")
+    async def guard_rebase(request: Request) -> dict:
+        u = _guard_mine(request)
+        return await _jrun(guard.rebase, u)
 
     @app.get("/api/trade/account")
     async def trade_account(request: Request) -> dict:

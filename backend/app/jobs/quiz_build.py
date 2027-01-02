@@ -1,4 +1,4 @@
-"""차트 퀴즈(/quiz) 문제 만들기 (2027-01-02 지시, DEV_PLAN_v1 §9.54).
+"""차트 퀴즈(/quiz) 문제 만들기 (2027-01-02 지시, DEV_PLAN_v1 §9.56).
 
 쓰는 법(backend 폴더에서): python -m app.jobs.quiz_build --cache <봉을 받아 둘 폴더>
 - 봉: 바이낸스가 공개한 USDT 무기한 선물 일봉(data.binance.vision 월별 파일). 요금도 키도 없다.

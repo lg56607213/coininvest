@@ -419,6 +419,33 @@ class PaperAutoCfg(BaseModel):
     signal_ttl_min: float = 10
 
 
+class LivermoreCfg(BaseModel):
+    """리버모어식 모의투자(app.live.livermore). 거래소 주문 없음. 규칙을 바꾸면 ver 도 바꿔 성적을 나눈다."""
+    enabled: bool = True
+    ver: str = "v1"
+    check_sec: float = Field(default=2.0, gt=0)
+    wait_sec: float = 15
+    fresh_min: float = 5
+    top: int = 20
+    scan_top: int = 80
+    min_turnover_usdt: float = 20_000_000
+    market_symbol: str = "BTCUSDT"
+    market_hours: int = 480
+    pivot_hours: int = Field(default=480, ge=168)
+    vol_x: float = 1.5
+    leverage: float = 5
+    full_pct: float = 30
+    parts: list[float] = [0.2, 0.2, 0.2, 0.4]
+    step_pct: float = 5
+    stop_pct: float = 10
+    trail_pct: float = 15
+    idle_hours: float = 48
+    cooldown_hours: float = 24
+    max_open: int = 8
+    max_hold_hours: float = 2160
+    slip_pct: float = 0.05
+
+
 class PaperCfg(BaseModel):
     """모의 투자 장부(app.live.paper): 가짜 자산으로 진입·손절·익절을 규칙대로 처리해 조언을 실측한다. 거래소 주문 없음."""
     enabled: bool = True
@@ -441,6 +468,7 @@ class PaperCfg(BaseModel):
     rule_chars: int = 200
     members: bool = False
     auto: PaperAutoCfg = PaperAutoCfg()
+    livermore: LivermoreCfg = LivermoreCfg()
 
 
 class TradeCfg(BaseModel):
@@ -463,6 +491,20 @@ class TradeCfg(BaseModel):
     ws_retry_max_sec: float = 30
     ws_auth_ttl_ms: int = 10_000
     ws_account_fallback_sec: float = 5
+
+
+class GuardCfg(BaseModel):
+    """손실 지킴이(app.live.guard): 하루 손실 한도와 손절 없는 포지션·예약 주문을 알린다. 주문은 내지 않는다."""
+    enabled: bool = False
+    category: str = "linear"
+    settle_coin: str = "USDT"
+    check_sec: float = Field(default=30, gt=0)
+    day_loss_pct: float = Field(default=3, gt=0)
+    stop_pct: float = Field(default=8, gt=0)
+    warn_frac: float = Field(default=0.7, gt=0, le=1)
+    max_pct: float = Field(default=50, gt=0, lt=100)
+    fail_alert: int = Field(default=5, ge=1)
+    show_max: int = Field(default=4, ge=1)
 
 
 class JournalCfg(BaseModel):
@@ -488,6 +530,7 @@ class JournalCfg(BaseModel):
     allow_wallet_key: bool = False
     trade_key_require_ip: bool = True
     trading: TradeCfg = TradeCfg()
+    guard: GuardCfg = GuardCfg()
 
 
 class AdviceCfg(BaseModel):

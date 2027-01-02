@@ -138,6 +138,10 @@
       <div class="ppRow" id="ppBtns"><button id="ppSave">기준 저장</button><button id="ppStart" class="primary">모의투자 시작</button><span class="dim" id="ppRuleAt"></span></div>
       <p id="ppReq" style="margin:8px 0 0"></p>
       <p class="dim" style="margin:8px 0 0">기준을 바꿔도 이미 들어간 건은 그때의 기준 그대로 남습니다. 기준을 바꾼 결과만 따로 보려면 [초기화]로 새 회차를 시작하세요. <span id="ppMsg"></span></p></div>
+    <div class="card" id="ppLvCard" hidden><h4>리버모어식 모의투자 (AI 없이 규칙대로)</h4>
+      <p class="dim" style="margin:0 0 8px">시장 방향을 먼저 보고, 거래가 가장 많은 종목이 20일 최고가나 최저가를 넘을 때 작게 들어갑니다. 이익이 날 때만 네 번에 나눠 더하고, 손해일 때는 더하지 않습니다. 목표가는 두지 않습니다. 실제 주문은 나가지 않습니다.</p>
+      <div class="ppRow"><button id="ppLvBtn"></button><span id="ppLvState"></span></div>
+      <p class="dim" id="ppLvLast" style="margin:8px 0 0"></p></div>
     <div class="card" id="ppAutoCard"><h4>조건에 걸리면 자동 진입 (AI 없이 실시간)</h4>
       <p class="dim" style="margin:0 0 8px">[조건] 메뉴에서 만든 조건이 전 종목을 계속 살피다가 종목이 새로 걸리면 포착합니다(확인 간격마다, 가장 짧게 1분).
         <b>AI 판단</b>: 포착된 그 종목만 AI가 분석해 롱·숏, 배율, 비중, 손절가·익절가를 정해 넣습니다(방향·배율·폭 칸은 쓰지 않습니다. 분석이 10분 안에 돌지 못하면 그 포착은 버립니다).
@@ -192,6 +196,7 @@
         <div class="odWallet" id="odWallet"></div>
       </div>
     </div>
+    <div class="card" id="odGuard" hidden></div>
     <div class="card"><div class="ppTabs" id="odTabs"></div><div id="odPos"></div><div id="odOrd" hidden></div><div id="odHist" hidden></div></div>
     <p class="dim" style="margin:0">주문은 사람이 이 화면에서 누를 때만 나갑니다(누르면 확인 창이 한 번 더 뜹니다). AI 조언·모의 투자·조건 포착은 주문을 내지 않습니다. 끝난 거래는 [투자일지]에 자동으로 쌓입니다.</p>
     <div class="odModal" id="odModal" hidden><div class="odModalBox" id="odModalBox"></div></div>

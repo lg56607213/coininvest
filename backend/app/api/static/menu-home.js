@@ -5,7 +5,7 @@ import { matches, recent, remember } from "./picker.js";
 import { P, canPush, installHow } from "./push.js";
 export { remember };
 
-// 처음 온 회원 안내(2027-01-02 지시, §9.54): 코인 고르기 · 조건 하나 켜기 · 알림 받기. 셋을 다 하거나 [닫기]를 누르면 다시 보이지 않는다.
+// 처음 온 회원 안내(2027-01-02 지시, §9.56): 코인 고르기 · 조건 하나 켜기 · 알림 받기. 셋을 다 하거나 [닫기]를 누르면 다시 보이지 않는다.
 const START_SEEN = "start_seen";
 let conds = null, startMsg = "", startHtml = "", hadSteps = false;
 async function loadConds() {

@@ -48,7 +48,7 @@
   /* ---- 그리기 ---- */
   function board(el, bars, from, opt) {
     var W = el.clientWidth, Hh = el.clientHeight, n = bars.length - from, small = W < 620;
-    var pr = small ? 50 : 66, pb = 26, pt = opt.top || 26, volH = opt.vol ? Math.round(Hh * .13) : 0;
+    var pr = opt.plain ? 8 : small ? 50 : 66, pb = 26, pt = opt.top || 26, volH = opt.vol ? Math.round(Hh * .13) : 0;
     var hi = -Infinity, lo = Infinity, vm = 0;
     for (var i = from; i < bars.length; i++) { hi = Math.max(hi, bars[i][H]); lo = Math.min(lo, bars[i][L]); vm = Math.max(vm, bars[i][V]); }
     var pad = (hi - lo) * .06; hi += pad; lo -= pad;
@@ -57,10 +57,10 @@
       x: function (i) { return (i - from + .5) * step; }, y: function (p) { return pt + (hi - p) / (hi - lo) * (bot - pt); } };
     var s = g.s, raw = (hi - lo) / 5, mag = Math.pow(10, Math.floor(Math.log10(raw))), tick = [1, 2, 2.5, 5, 10].map(function (m) { return m * mag; }).filter(function (t) { return t >= raw; })[0];
     for (var p = Math.ceil(lo / tick) * tick; p < hi; p += tick) {
-      var y = g.y(p); s.push('<path class="grid" d="M0 ' + y + 'H' + g.right + '"/><text class="ax" x="' + (g.right + 8) + '" y="' + (y + 4) + '">' + comma(p) + "</text>");
+      var y = g.y(p); s.push('<path class="grid" d="M0 ' + y + 'H' + g.right + '"/>'); if (!opt.plain) s.push('<text class="ax" x="' + (g.right + 8) + '" y="' + (y + 4) + '">' + comma(p) + "</text>");
     }
     var seen = -1, lastX = -99;
-    for (i = from; i < bars.length; i++) {
+    if (!opt.plain || opt.months) for (i = from; i < bars.length; i++) {
       var d = new Date(bars[i][0]), mo = d.getUTCMonth();
       if (mo !== seen) { var mx = g.x(i) - step / 2; if (seen !== -1 && mx - lastX > 44 && mx < g.right - 24) { s.push('<path class="grid" d="M' + mx + " " + pt + "V" + (Hh - pb) + '"/><text class="ax" x="' + (mx + 5) + '" y="' + (Hh - 8) + '">' + (mo ? (mo + 1) + "월" : d.getUTCFullYear() + "년") + "</text>"); lastX = mx; } seen = mo; }
     }
@@ -153,7 +153,7 @@
     bollinger: function (g, b) {
       var bb = bands(b.map(function (x) { return x[C]; }), 20, 2), n = b.length - 1, q = -1, lows = [], i;
       var u = bb.map(function (x) { return x && x.u; }), l = bb.map(function (x) { return x && x.l; });
-      var area = ""; for (i = g.from; i <= n; i++) if (u[i]) area += (area ? "L" : "M") + g.x(i).toFixed(1) + " " + g.y(u[i]).toFixed(1); for (i = n; i >= g.from; i--) if (l[i]) area += "L" + g.x(i).toFixed(1) + " " + g.y(l[i]).toFixed(1);
+      var area = ""; for (i = g.from; i <= n; i++) if (u[i]) area += (area ? "L" : "M") + g.x(i).toFixed(1) + " " + g.y(u[i]).toFixed(1); for (i = n; i >= g.from; i--) if (l[i]) area += "L" + g.x(i).toFixed(1) + " " + Math.min(g.bot + 6, g.y(l[i])).toFixed(1);
       g.s.unshift('<path class="wash" d="' + area + 'Z"/>');
       g.s.push(line(g, u, "pen"), line(g, l, "pen"), line(g, bb.map(function (x) { return x && x.m; }), "pen thin dash"));
       for (i = g.from; i <= n; i++) { if (q < 0 || bb[i].w < bb[q].w) q = i; if (b[i][C] < l[i]) lows.push(i); }
@@ -272,7 +272,62 @@
     });
   }
 
-  book(); talk(); guide();
+  /* 차트 퀴즈(/quiz): 문제 날까지의 봉만 그리고, 답하면 뒤의 봉과 기법이 본 자리를 그린다. 점수는 이 기기에서 처음 푼 것만 센다 */
+  DRAW.rsi = function (g, b) {
+    var r = rsi(b.map(function (x) { return x[C]; }), 14), i = g.mark;
+    g.s.push(ring(g, i, b[i][C])); say(g, i, b[i][C], "RSI " + r[i].toFixed(0), false, true);
+  };
+  function quiz() {
+    var raw = $("#quiz"); if (!raw) return;
+    var Q = JSON.parse(raw.textContent), el = $("#qsheet"), ask = $("#qask"), ans = $("#qans"), end = $("#qend"), n = Q.items.length, at = 0, got = [], told = false;
+    var calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    function draw(fresh) {
+      var q = Q.items[at], last = q.bars.length - 1 - Q.horizon, bars = told ? q.bars : q.bars.slice(0, last + 1), from = el.clientWidth < 620 ? last - 44 : Q.warm;
+      var g = board(el, bars, from, { vol: true, plain: true, months: told });
+      g.mark = last;
+      if (told) { var X = g.x(last) + g.step / 2; g.s.push('<path class="cut" d="M' + X + " " + (g.top - 18) + "V" + (g.H - 26) + '"/>'); DRAW[q.id](g, bars); }
+      paint(el, g); el.classList.toggle("fresh", !!fresh);
+      if (fresh && told && !calm) [".wick", ".up,.dn", ".vol"].forEach(function (s) { $$(s, el).slice(-Q.horizon).forEach(function (b, k) { b.style.animation = "ink .01s " + (k * .12) + "s both"; }); });
+      el.setAttribute("aria-label", told ? q.coin + " 일봉과 " + Q.names[q.id] + "이 본 자리" : (at + 1) + "번 문제. 이름을 가린 코인의 일봉 차트");
+    }
+    function marks() { $("#qmarks").innerHTML = Q.items.map(function (_, i) { return '<li class="' + (i < got.length ? (got[i] ? "o" : "x") : i === at ? "now" : "") + '"><span>' + (i < got.length ? (got[i] ? "맞음" : "틀림") : i + 1) + "</span></li>"; }).join(""); }
+    function show() { told = false; ask.hidden = false; ans.hidden = true; marks(); draw(true); }
+    function answer(up) {
+      if (told) return;
+      var q = Q.items[at], right = (q.move > 0) === up, d = new Date(q.day), s = Q.stats[q.id];
+      told = true; got.push(right); ask.hidden = true; ans.hidden = false; marks(); draw(true);
+      $("#qv").textContent = right ? "맞았습니다" : "틀렸습니다"; ans.className = right ? "right" : "wrong";
+      $("#qwhat").textContent = q.name + ", " + d.getUTCFullYear() + "년 " + day(q.day) + ". 일주일 뒤 " + Math.abs(q.move).toFixed(1) + "% " + (q.move > 0 ? "올랐습니다." : "내렸습니다.");
+      $("#qname").textContent = Q.names[q.id]; $("#qrule").textContent = Q.rules[q.id];
+      $("#qstat").textContent = "지난 3년 동안 코인 " + Q.coins + "개에서 같은 신호가 " + s.n + "번 나왔고, 일주일 뒤 오른 것은 " + s.up + "번(" + Math.round(s.up / s.n * 100) + "%)입니다.";
+      var nx = $("#qnext"); nx.textContent = at + 1 < n ? "다음 문제" : "내 점수 보기"; nx.focus({ preventScroll: true });
+    }
+    function finish() {
+      var score = got.filter(Boolean).length, seen = {}, miss = [];
+      $("#qplay").hidden = true; end.hidden = false; window.scrollTo(0, 0);
+      $("#qscore").textContent = score;
+      Q.items.forEach(function (q, i) { if (!got[i] && !seen[q.id]) { seen[q.id] = 1; miss.push('<a href="/learn/' + q.id + '">' + Q.names[q.id] + "</a>"); } });
+      $("#qmiss").innerHTML = miss.length ? "틀린 문제에 나온 방법: " + miss.join(", ") : "열 문제를 모두 맞혔습니다.";
+      var first = true; try { first = !localStorage.getItem("ci.quiz"); localStorage.setItem("ci.quiz", String(score)); } catch (x) { first = false; }
+      fetch("/api/quiz", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ score: score, count: first }) }).then(function (r) { return r.ok ? r.json() : {}; }).then(function (d) {
+        if (d.below_pct !== undefined && d.below_pct !== null) { $("#qrank").textContent = "지금까지 푼 " + comma(d.n) + "번 가운데 " + d.below_pct + "%가 이보다 낮은 점수였습니다."; $("#qrank").hidden = false; }
+      }).catch(function () {});
+      $("#qshare").onclick = function () {
+        var text = "코인 차트 퀴즈 10문제 가운데 " + score + "문제를 맞혔습니다. 일주일 뒤 올랐을까요, 내렸을까요?", url = Q.url, msg = $("#qmsg");
+        if (navigator.share) { navigator.share({ title: "코인투자 차트 퀴즈", text: text, url: url }).catch(function () {}); return; }
+        if (!navigator.clipboard) { msg.textContent = url; return; }
+        navigator.clipboard.writeText(text + " " + url).then(function () { msg.textContent = "점수와 주소를 복사했습니다."; }, function () { msg.textContent = url; });
+      };
+    }
+    $("#qup").addEventListener("click", function () { answer(true); }); $("#qdn").addEventListener("click", function () { answer(false); });
+    $("#qnext").addEventListener("click", function () { at++; if (at < n) { show(); window.scrollTo(0, 0); } else finish(); });
+    $("#qagain").addEventListener("click", function () { at = 0; got = []; end.hidden = true; $("#qplay").hidden = false; show(); window.scrollTo(0, 0); });
+    $("#qplay").hidden = false; show();
+    var w = el.clientWidth, h = el.clientHeight, t;
+    if (window.ResizeObserver) new ResizeObserver(function () { if (!el.clientWidth || (el.clientWidth === w && Math.abs(el.clientHeight - h) < 2)) return; w = el.clientWidth; h = el.clientHeight; clearTimeout(t); t = setTimeout(function () { draw(false); }, 80); }).observe(el);
+  }
+
+  book(); talk(); guide(); quiz();
   var raw = $("#bars"); if (!raw) return;
   var bars = JSON.parse(raw.textContent), again = [["#sheet", hero(bars)], ["#year", mine(bars)]];
   if (window.ResizeObserver) again.forEach(function (a) {      // 글꼴이 늦게 오거나 창 크기가 바뀌면 자리에 맞춰 다시 그린다

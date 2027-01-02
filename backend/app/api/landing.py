@@ -263,7 +263,7 @@ def robots_txt() -> str:
 
 
 def sitemap_xml(records: bool = False) -> str:
-    paths = ["/", "/guide", "/learn", *(f"/learn/{s['id']}" for s in STORIES), *(["/records"] if records else []), "/about", "/terms", "/privacy", "/refund"]
+    paths = ["/", "/guide", "/learn", "/quiz", *(f"/learn/{s['id']}" for s in STORIES), *(["/records"] if records else []), "/about", "/terms", "/privacy", "/refund"]
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
             + "".join(f"<url><loc>{e(SITE.home_url + p)}</loc></url>\n" for p in paths) + "</urlset>\n")
 
@@ -283,7 +283,7 @@ def _head(title: str, desc: str, og: str, path: str, kind: str, extra: str = "")
 
 def _foot(c: CompanyCfg, note: str) -> str:
     reg = f" | 통신판매업 신고 {e(c.mail_order_no)}" if c.mail_order_no else ""
-    return f"""<footer class="sheet-w"><div class="links"><a href="/about">운영 회사</a><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
+    return f"""<footer class="sheet-w"><div class="links"><a href="/about">운영 회사</a><a href="/learn">기법 이야기</a><a href="/quiz">차트 퀴즈</a><a href="/guide">더 잘 이용하기</a><a href="/terms">이용약관</a><a href="/privacy"><b>개인정보처리방침</b></a><a href="/refund">환불정책</a></div>
   <p>{BRAND}(coininvest.co.kr)는 {e(c.name)}가 만들고 운영합니다.</p><p>{e(c.name)} | 대표 {e(c.ceo)} | 사업자등록번호 {e(c.biz_no)}{reg}</p><p>{e(c.addr)} | {e(c.tel)} | {e(c.email)}</p>
   <p>{note}</p></footer>"""
 
@@ -331,7 +331,7 @@ def records_page(rows: list[dict], c: CompanyCfg, b: BillingCfg, max_days: int, 
     return _head("회원 기록: 손실도 지울 수 없는 매매 기록 | 코인인베스트",
                  "캡처 사진이 아니라 서버가 그 순간의 시세와 시각을 적은 기록입니다. 이익도 손실도 그대로 남습니다.",
                  "회원 기록: 손실도 지울 수 없습니다", "/records", "website") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a><a href="/records">회원 기록</a></nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/learn">기법 이야기</a><a href="/quiz">차트 퀴즈</a><a href="/guide">더 잘 이용하기</a><a href="/records">회원 기록</a></nav></header>
 <main class="sheet-w board"><div class="top2"><h1>손실도 지울 수 없는 기록</h1><div><p>회원이 들어갈 때와 나올 때 단추를 누르면, 서버가 그 순간의 바이비트 선물 시세와 시각을 적습니다. 고치거나 지우는 단추는 없습니다. {max_days}일 안에 끝내지 않으면 그때 시세로 닫힙니다.</p>
   <p class="fine">실제로 주문했는지까지 증명하지는 않습니다. 가격이 움직인 폭이며 배율, 수수료, 펀딩비는 넣지 않았습니다. 지난 기록이 앞으로의 결과를 뜻하지 않습니다.</p>{go}</div></div>
 {listing}</main>
@@ -363,11 +363,70 @@ def learn_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str =
                  f"제시 리버모어 방식, 터틀 트레이딩, 다우 이론, 엘리어트 파동이론, 일목균형표, 볼린저밴드, RSI. 누가 왜 만들었고 차트에서 어떻게 보며 언제 틀리는지 쉽게 읽는 {len(STORIES)}가지 이야기.",
                  "기법 이야기: 차트 보는 법을 이야기로", "/learn", "article")
     return head + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/quiz">차트 퀴즈</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
 <main class="book sheet-w"><nav class="index" aria-label="기법 차례"><b>기법 이야기</b>{toc}</nav><div>
 {body}</div></main>
 {_foot(c, "공부를 위한 설명이며 투자 자문이나 매매 권유가 아닙니다. 소개한 인물과 단체는 이 서비스와 관계가 없습니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
 <script>{_JS}</script></body></html>"""
+
+
+# 차트 퀴즈(/quiz). 2027-01-02 지시. 문제와 비율은 app.jobs.quiz_build 가 실제 봉에서 만든 quiz.json 을 그대로 읽는다.
+_QUIZ_FILE = Path(__file__).parent / "site" / "quiz.json"
+_COINS = {"BTC": "비트코인", "ETH": "이더리움", "SOL": "솔라나", "XRP": "리플", "DOGE": "도지코인", "ADA": "에이다", "BNB": "비앤비", "LINK": "체인링크",
+          "AVAX": "아발란체", "LTC": "라이트코인", "DOT": "폴카닷", "TRX": "트론", "SUI": "수이", "BCH": "비트코인캐시", "ETC": "이더리움클래식", "NEAR": "니어"}
+_QUIZ_RULES = {       # 신호가 난 날의 규칙과, 그 방법이 기대하는 쪽
+    "livermore": "앞서 막혔던 고점을 종가로 처음 넘은 날입니다. 리버모어는 이런 자리에서 오르는 쪽에 작게 들어갔습니다.",
+    "turtle": "지난 20일의 최고가를 종가로 넘은 날입니다. 터틀은 이 선을 넘으면 오르는 쪽으로 들어갔습니다.",
+    "dow": "고점도 낮아지고 저점도 낮아진 것이 확인된 날입니다. 다우 이론은 내림 추세가 이어진다고 봅니다.",
+    "bollinger": "볼린저밴드 아래 띠 밖에서 끝난 날입니다. 흔히 띠 안으로 되돌아온다고 기대하지만, 볼린저 본인은 띠를 벗어난 것만으로는 신호가 아니라고 했습니다.",
+    "rsi": "RSI가 30 아래로 내려간 날입니다. 많이 내려 숨이 찬 상태라 흔히 반등을 기대하는 자리입니다.",
+}
+
+
+def quiz_data() -> dict:
+    return json.loads(_QUIZ_FILE.read_text(encoding="utf-8"))
+
+
+def quiz_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str = "", nav: bool = False) -> str:
+    """차트 퀴즈(/quiz). 이름을 가린 실제 일봉 열 장을 보고 일주일 뒤를 맞혀 본다. 끝나면 기법마다 과거에 몇 번 맞았는지 센 표를 보인다."""
+    app, d, names = e(app), quiz_data(), {s["id"]: s["name"] for s in STORIES}
+    go = (f'<a class="go" href="{app}/#/conditions">내 조건 세어 보기</a>' if logged_in else f'<a class="go" href="{app}/signup">{b.trial_days:g}일 무료로 내 조건 세어 보기</a>')
+    rows, low = "", 0
+    for k, s in d["stats"].items():
+        ok = s["up"] if d["lean"][k] == "up" else s["n"] - s["up"]
+        low += ok * 2 < s["n"]
+        rows += f'<tr><th scope="row"><a href="/learn/{k}">{e(names[k])}</a></th><td>{"오른다" if d["lean"][k] == "up" else "내린다"}</td><td class="num">{s["n"]}번</td><td class="num"><b>{ok / s["n"] * 100:.0f}%</b></td></tr>'
+    told = "다섯 가지 모두 절반을 넘지 못했습니다." if low == len(d["stats"]) else f"다섯 가지 가운데 {low}가지가 절반을 넘지 못했습니다."
+    span = f'{_kst(d["span"][0], "%Y년 %-m월")}부터 {_kst(d["span"][1], "%Y년 %-m월")}까지'
+    data = json.dumps({"horizon": d["horizon"], "warm": d["warm"], "coins": d["coins"], "stats": d["stats"], "names": {k: names[k] for k in d["stats"]}, "rules": _QUIZ_RULES,
+                       "url": f"{SITE.home_url}/quiz?utm_source=quiz&utm_campaign=share", "items": [{**q, "name": _COINS[q["coin"]]} for q in d["items"]]},
+                      ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    return _head("코인투자 차트 퀴즈: 일주일 뒤 올랐을까, 내렸을까 | 코인인베스트",
+                 "이름을 가린 실제 코인 차트 열 장을 보고 일주일 뒤를 맞혀 보세요. 답과 함께 리버모어, 터틀, 볼린저밴드가 그 자리를 어떻게 봤는지 알려 드립니다.",
+                 "코인 차트 퀴즈: 일주일 뒤 올랐을까, 내렸을까", "/quiz", "website") + f"""
+<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/quiz" aria-current="page">차트 퀴즈</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+<main class="sheet-w quiz">
+<noscript><p>퀴즈는 자바스크립트가 켜진 브라우저에서 풀 수 있습니다. <a href="/learn">기법 이야기</a>는 그대로 읽으실 수 있습니다.</p></noscript>
+<section id="qplay" hidden>
+  <div class="qtop"><h1>일주일 뒤, 올랐을까요?</h1><ol id="qmarks" aria-label="지금까지의 답"></ol></div>
+  <div id="qsheet" role="img"></div>
+  <div class="qfoot"><div id="qask"><p>이름을 가린 실제 코인의 일봉입니다. 마지막 봉에서 일주일 뒤 가격을 맞혀 보세요. 흰 봉은 오른 날, 검은 봉은 내린 날입니다.</p>
+    <div class="two"><button type="button" id="qup">올랐다</button><button type="button" id="qdn">내렸다</button></div></div>
+  <div id="qans" hidden><div aria-live="polite"><p id="qv"></p><p id="qwhat"></p></div>
+    <div class="qwhy"><h2 id="qname"></h2><p id="qrule"></p><p id="qstat"></p></div><button type="button" class="go" id="qnext">다음 문제</button></div></div>
+</section>
+<section id="qend" hidden>
+  <div class="qres"><div><h1><span id="qscore">0</span>문제 맞혔습니다</h1><p id="qrank" hidden></p><p id="qmiss"></p>
+    <div class="act"><button type="button" class="go" id="qshare">점수 보내기</button><button type="button" class="plainb" id="qagain">다시 풀기</button><span id="qmsg" role="status"></span></div></div>
+  <div><h2>방법만 믿고 따라갔다면</h2>
+    <table class="qt"><thead><tr><th scope="col">방법</th><th scope="col">기대한 쪽</th><th scope="col">나온 횟수</th><th scope="col">맞은 비율</th></tr></thead><tbody>{rows}</tbody></table>
+    <p>{span} 코인 {d["coins"]}개의 일봉을 세었습니다. {told} 그래서 신호 하나로 들어가기보다, 내가 쓰려는 조건이 과거에 몇 번 맞았는지 먼저 세어 보는 편이 낫습니다. 코인인베스트는 조건을 만들면 그 횟수부터 보여 드립니다.</p>
+    {go}</div></div>
+</section>
+<p class="fine">바이낸스가 공개한 USDT 무기한 선물 일봉이며, 퀴즈에서는 코인을 알아보지 못하게 가격 숫자를 가렸습니다. 문제는 신호가 난 날 가운데 일주일 뒤 오른 날과 내린 날을 같은 수로 섞어 뽑았습니다. 지난 결과가 앞으로의 결과를 뜻하지 않습니다.</p>
+</main>
+{_foot(c, "공부용 퀴즈이며 투자 자문이나 매매 권유가 아닙니다. 가상자산 거래는 원금 손실이 날 수 있습니다.")}
+<script type="application/json" id="quiz">{data}</script><script>{_JS}</script></body></html>"""
 
 
 # 더 잘 이용하기(/guide)의 전과 후. 2027-01-01 지시: "어떻게 쓰냐에 따라서 체감이 엄청 달라져 … before, After 로 해서 예시로".
@@ -430,7 +489,7 @@ def guide_page(c: CompanyCfg, b: BillingCfg, logged_in: bool = False, app: str =
     return _head("코인인베스트 더 잘 이용하기: AI에게 묻는 법, 전과 후 | 코인인베스트",
                  "그냥 분석해 달라고 할 때와 매물대, 매수세와 매도세, 미결제약정을 짚어 물을 때 답이 어떻게 달라지는지 실제 기록으로 보여 드립니다. 내 질문도 바로 만들어 보세요.",
                  "코인인베스트 더 잘 이용하기", "/guide", "article") + f"""
-<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/guide" aria-current="page">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/quiz">차트 퀴즈</a><a href="/guide" aria-current="page">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
 <main class="sheet-w guide">
 <div class="top2"><div><p class="kick">코인인베스트 더 잘 이용하기</p><h1>내 생각을 적으면,<br>그 생각을 따져 줍니다</h1></div>
   <p>“이 코인 분석해 줘”라고만 하면 AI는 무엇이 궁금한지 모릅니다. 내가 본 것과 기다리는 가격을 적으면, 그 말이 맞는지부터 숫자로 답합니다.</p></div>
@@ -464,7 +523,7 @@ def about_page(c: CompanyCfg, nav: bool = False) -> str:
                     row("통신판매업 신고", e(c.mail_order_no)) if c.mail_order_no else "", row("주소", e(c.addr)), row("전화", e(c.tel)), row("이메일", e(c.email))))
     return _head(f"운영 회사: {c.name} | {BRAND}", f"{BRAND}(coininvest.co.kr)를 운영하는 {c.name}의 사업자 정보와 확인 방법, 그리고 {BRAND}가 하지 않는 일을 적었습니다.",
                  f"{BRAND}는 누가 운영하나요", "/about", "website", _ld(c)) + f"""
-<header class="head sheet-w"><a class="name" href="/intro">{BRAND}</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
+<header class="head sheet-w"><a class="name" href="/intro">{BRAND}</a><nav><a href="/intro">첫 화면</a><a href="/learn">기법 이야기</a><a href="/quiz">차트 퀴즈</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}</nav></header>
 <main class="sheet-w who-runs"><h1>누가 운영하는지<br>먼저 확인하세요</h1>
 <div class="two"><section><h2>운영 회사</h2><table class="bill num">{info}</table>
   <p class="fine">위 내용은 <a href="{ftc}" target="_blank" rel="noopener">공정거래위원회 통신판매사업자 조회</a>에서 직접 대조하실 수 있습니다.</p></section>
@@ -511,7 +570,7 @@ def landing_page(d: dict, c: CompanyCfg, b: BillingCfg, logged_in: bool = False,
                  "코인인베스트는 RSI, 볼린저밴드, 거래대금으로 내 기준을 정해 두면 코인 차트에서 그 자리를 찾아 알려 주는 기술적 분석 서비스입니다.",
                  "코인인베스트: 모든 것은 차트에서 보입니다", "/", "website", _ld(c)) + f"""
 <header class="head sheet-w"><a class="name" href="/intro">코인인베스트</a>
-  <nav><a href="/learn">기법 이야기</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}<a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">요금</a></nav>{login}</header>
+  <nav><a href="/learn">기법 이야기</a><a href="/quiz">차트 퀴즈</a><a href="/guide">더 잘 이용하기</a>{_NAV_RECORDS if nav else ""}<a href="#radar">레이더</a><a href="#advice">AI투자조언</a><a href="#price">요금</a></nav>{login}</header>
 <main class="sheet-w">
 <section class="front" id="masters">
   <div class="say"><h1>모든 것은 차트에서 보입니다</h1>

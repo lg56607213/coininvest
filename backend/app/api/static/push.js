@@ -2,6 +2,7 @@
 import { $, api, esc, postJSON } from "./util.js";
 import { S, emit } from "./state.js";
 
+export const canPush = () => P.supported;      // 이 브라우저가 알림을 받을 수 있는가(아이폰은 홈 화면 아이콘으로 열었을 때만)
 export const P = { supported: false, reg: null, sub: null, server: null, installEvt: null, msg: "" };
 const ua = navigator.userAgent;
 const isIOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
@@ -74,7 +75,7 @@ function installHtml() {
   return `<div class="pushrow"><b>홈 화면 아이콘</b><span class="dim">${installHow()}</span></div>`;
 }
 
-function installHow() {
+export function installHow() {
   if (inApp) return `지금은 다른 앱 안에서 열려 있어 아이콘을 만들 수 없습니다. 화면 메뉴에서 <b>다른 브라우저로 열기</b>를 누른 뒤 ${isIOS ? "Safari" : "크롬"}에서 다시 해 주세요.`;
   const how = isIOS ? "Safari 아래쪽 <b>공유 버튼(네모에 화살표)</b> → <b>홈 화면에 추가</b>"
     : /Android/.test(ua) ? "브라우저 오른쪽 위 <b>⋮ 메뉴</b> → <b>홈 화면에 추가</b>(또는 앱 설치)"

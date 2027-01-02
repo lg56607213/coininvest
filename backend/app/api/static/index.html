@@ -9,15 +9,16 @@
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Coin Radar">
+<meta name="apple-mobile-web-app-title" content="코인인베스트">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Coin Radar</title>
+<title>코인인베스트</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="noticeBar" hidden></div>
 <header>
-  <h1>Coin Radar</h1>
+  <h1>코인인베스트</h1>
+  <a id="toHome" class="btnlink" href="/intro" title="코인인베스트 홈페이지로 가기 (로그인은 그대로)">홈페이지</a>
   <nav id="tabs">
     <a href="#/home" data-tab="home">코인 검색</a>
     <a href="#/radar" data-tab="radar">실시간 레이더</a>
@@ -67,6 +68,7 @@
       <div id="hSuggest"></div>
       <div id="hRecent"></div>
       <div id="hHold"></div>
+      <div class="card" id="homeInstall" hidden></div>
       <p class="dim">코인을 고르면 캔들 차트, 이 코인이 하는 일, 유통량·거래소 공지 같은 주요 일정, 실시간 상태를 한 화면에서 봅니다.
         알림 형태로 흘러가는 신호는 <a href="#/radar">실시간 레이더</a>에 모았습니다.</p>
     </div>
@@ -135,6 +137,10 @@
       <div class="ppRow" id="ppBtns"><button id="ppSave">기준 저장</button><button id="ppStart" class="primary">모의투자 시작</button><span class="dim" id="ppRuleAt"></span></div>
       <p id="ppReq" style="margin:8px 0 0"></p>
       <p class="dim" style="margin:8px 0 0">기준을 바꿔도 이미 들어간 건은 그때의 기준 그대로 남습니다. 기준을 바꾼 결과만 따로 보려면 [초기화]로 새 회차를 시작하세요. <span id="ppMsg"></span></p></div>
+    <div class="card" id="ppLvCard" hidden><h4>리버모어식 모의투자 (AI 없이 규칙대로)</h4>
+      <p class="dim" style="margin:0 0 8px">시장 방향을 먼저 보고, 거래가 가장 많은 종목이 20일 최고가나 최저가를 넘을 때 작게 들어갑니다. 이익이 날 때만 네 번에 나눠 더하고, 손해일 때는 더하지 않습니다. 목표가는 두지 않습니다. 실제 주문은 나가지 않습니다.</p>
+      <div class="ppRow"><button id="ppLvBtn"></button><span id="ppLvState"></span></div>
+      <p class="dim" id="ppLvLast" style="margin:8px 0 0"></p></div>
     <div class="card" id="ppAutoCard"><h4>조건에 걸리면 자동 진입 (AI 없이 실시간)</h4>
       <p class="dim" style="margin:0 0 8px">[조건] 메뉴에서 만든 조건이 전 종목을 계속 살피다가 종목이 새로 걸리면 포착합니다(확인 간격마다, 가장 짧게 1분).
         <b>AI 판단</b>: 포착된 그 종목만 AI가 분석해 롱·숏, 배율, 비중, 손절가·익절가를 정해 넣습니다(방향·배율·폭 칸은 쓰지 않습니다. 분석이 10분 안에 돌지 못하면 그 포착은 버립니다).
@@ -299,6 +305,7 @@
       </div>
       <div class="aRow"><textarea id="aNote" rows="2" placeholder="내 생각·진입 근거 (선택) — 예: 고점 뒤 되밀리는데 거래량이 안 늘어서 더 갈 것 같다" aria-label="내 생각"></textarea>
         <button class="primary" id="aGo">분석 받기</button></div>
+      <p class="dim">본 것과 기다리는 가격을 함께 적으면 그 생각이 맞는지부터 답합니다. <a href="/guide" target="_blank" rel="noopener">더 잘 묻는 법 보기</a></p>
       <p id="aMsg" class="dim" hidden></p>
     </form>
     <div class="card" id="aRecord"></div>

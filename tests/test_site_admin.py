@@ -46,6 +46,11 @@ def test_login_returns_to_wanted_page_and_cookie_is_shared(cfg, tmp_path):
     home = c.get(f"{WWW}/").text                                                        # 홈페이지 주소 = 로그인해도 소개 화면
     assert "/static/app.js" not in home and "내 화면으로" in home and f'href="{APP}/"' in home
     assert c.get(f"{WWW}/api/admin/users").status_code == 200                           # 관리자 화면이 쓰는 주소는 홈페이지 주소에서도 열린다
+    # 이용 화면 → [홈페이지] → 소개 화면 → [내 화면으로] → 이용 화면. 로그인은 그대로이고, 설치한 앱에서도 이용 화면으로 되돌려지지 않는다
+    assert 'id="toHome"' in c.get(f"{APP}/").text and 'href="/intro"' in c.get(f"{APP}/").text
+    intro = c.get(f"{APP}/intro")
+    assert intro.status_code == 200 and 'class="go" href="/"' in intro.text and "내 화면으로" in intro.text and "location.replace(" not in intro.text
+    assert 'href="/intro"' in c.get(f"{APP}/login").text and 'href="/intro"' in c.get(f"{APP}/subscribe").text
     out = c.post(f"{APP}/logout")
     assert out.headers["set-cookie"].lower().count("max-age=0") == 2                    # 예전 쿠키와 함께 쓰는 쿠키를 둘 다 지운다
     c.cookies.clear()

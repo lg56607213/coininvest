@@ -19,17 +19,17 @@ def footer(c: CompanyCfg) -> str:
             "<p>이 서비스는 관측 정보와 AI 참고 의견을 제공하며 투자 자문·매매 권유가 아닙니다. 투자 판단과 결과의 책임은 이용자에게 있습니다.</p></footer>")
 
 
-def _doc(title: str, c: CompanyCfg, sections: list[tuple[str, str]]) -> str:
+def _doc(title: str, c: CompanyCfg, sections: list[tuple[str, str]], url: str = "") -> str:
     body = "".join(f"<h2>{e(h)}</h2>{t}" for h, t in sections)
     return auth._page(title, f'<article class="doc"><h1>{e(c.service)} {e(title)}</h1><p class="dim">시행일 {e(c.effective)}</p>{body}'
-                             f'<p class="links"><a href="/login">처음 화면으로</a></p></article>', wide=True)
+                             f'<p class="links"><a href="/login">처음 화면으로</a></p></article>', wide=True, canonical=url)
 
 
 def _won(n: int) -> str:
     return f"{n:,}원"
 
 
-def terms_page(c: CompanyCfg, b: BillingCfg) -> str:
+def terms_page(c: CompanyCfg, b: BillingCfg, home: str = "") -> str:
     return _doc("이용약관", c, [
         ("제1조 (목적)", f"<p>이 약관은 {e(c.name)}(이하 '회사')가 제공하는 {e(c.service)}(이하 '서비스')의 이용 조건과 회사·회원의 권리와 의무를 정합니다.</p>"),
         ("제2조 (서비스의 내용)", "<ul><li>가상자산 선물 시장의 공개 시세·거래량·미결제약정·펀딩비 등 <b>관측 정보</b>와 조건 검색, 알림</li>"
@@ -58,16 +58,16 @@ def terms_page(c: CompanyCfg, b: BillingCfg) -> str:
                                       "회사의 사정으로 유료 서비스를 끝낼 때는 30일 전에 알리고, 남은 이용 기간과 충전금을 환불합니다.</p>"),
         ("제9조 (분쟁의 해결)", "<p>이 약관은 대한민국 법에 따릅니다. 분쟁이 생기면 먼저 아래 연락처로 협의하고, 소송은 민사소송법이 정한 관할 법원에 제기합니다.</p>"),
         ("문의", f"<p>{e(c.name)} · {e(c.tel)} · {e(c.email)}</p>"),
-    ])
+    ], url=home and home + "/terms")
 
 
-def privacy_page(c: CompanyCfg) -> str:
+def privacy_page(c: CompanyCfg, home: str = "") -> str:
     return _doc("개인정보처리방침", c, [
         ("1. 수집하는 항목과 목적", "<table><tr><th>구분</th><th>항목</th><th>목적</th></tr>"
                                     "<tr><td>아이디 가입</td><td>아이디, 이름, 비밀번호(복원할 수 없게 변환한 값), 휴대폰 번호(대조용 변환값과 끝 4자리만 — 번호 전체는 저장하지 않음)</td><td>로그인, 아이디·비밀번호 찾기 때 본인 확인</td></tr>"
                                     "<tr><td>간편 로그인</td><td>구글·카카오가 주는 회원 고유 번호, 이름(별명). 메일 주소·전화번호·친구 목록은 받지 않음</td><td>로그인</td></tr>"
                                     "<tr><td>결제</td><td>주문번호, 상품, 금액, 결제수단 종류, 승인 여부. 카드 번호 등 결제 정보는 결제대행사가 처리하며 회사는 저장하지 않음</td><td>이용권·충전금 지급, 환불, 법정 보관</td></tr>"
-                                    "<tr><td>이용 중 생기는 정보</td><td>추적 종목·메모·조건, 직접 넣은 코인 일정(본인에게만 보임), 별명·댓글·매매 기록·신고 내용(별명, 댓글, 끝난 기록은 모두에게 공개), 복기노트에 적은 투자원칙·매매·느낌·복기(본인에게만 보임), AI에 보낸 질문과 받은 답, 알림을 받는 기기 정보(브라우저 푸시 주소), 접속 IP(로그인 시도 제한용, 저장하지 않고 메모리에서만 사용)</td><td>서비스 제공, 부정 이용 방지</td></tr></table>"),
+                                    "<tr><td>이용 중 생기는 정보</td><td>추적 종목·메모·조건, 직접 넣은 코인 일정(본인에게만 보임), 별명·댓글·매매 기록·신고 내용(별명, 댓글, 끝난 기록은 모두에게 공개), 복기노트에 적은 투자원칙·매매·느낌·복기(본인에게만 보임), AI에 보낸 질문과 받은 답, 알림을 받는 기기 정보(브라우저 푸시 주소), 접속 IP(로그인 시도 제한용, 저장하지 않고 메모리에서만 사용), 가입 경로(처음 들어온 사이트와 홍보 이름)</td><td>서비스 제공, 부정 이용 방지, 어느 홍보를 보고 가입했는지 집계</td></tr></table>"),
         ("2. 보유 기간", "<p>회원 정보와 이용 기록은 탈퇴할 때까지 보유하고, 탈퇴하면 지체 없이 지웁니다. 다만 전자상거래법에 따라 "
                          "계약·청약철회·대금 결제 기록은 5년, 소비자 불만·분쟁 처리 기록은 3년 동안 보관합니다.</p>"),
         ("3. 처리 위탁과 국외 이전", "<table><tr><th>받는 곳</th><th>맡기는 일</th><th>위치</th></tr>"
@@ -80,13 +80,13 @@ def privacy_page(c: CompanyCfg) -> str:
         ("4. 이용자의 권리", f"<p>회원은 자신의 정보를 보여 달라거나 고치거나 지워 달라고(탈퇴 포함) 요청할 수 있습니다. {e(c.email)} 로 요청하면 본인 확인 뒤 10일 안에 처리합니다. "
                              "만 14세 미만은 가입할 수 없습니다.</p>"),
         ("5. 안전 조치", "<p>비밀번호는 복원할 수 없게 변환해 저장하고, 통신은 암호화(HTTPS)하며, 서버 접근은 관리자로 제한합니다. 로그인을 여러 번 틀리면 잠시 차단합니다.</p>"),
-        ("6. 쿠키", "<p>로그인 상태를 유지하는 쿠키 1개와 간편 로그인 진행 중에만 쓰는 임시 쿠키를 씁니다. 광고·추적용 쿠키는 쓰지 않습니다.</p>"),
+        ("6. 쿠키", "<p>로그인 상태를 유지하는 쿠키 1개와 간편 로그인 진행 중에만 쓰는 임시 쿠키, 처음 들어온 사이트와 홍보 이름을 30일 동안 기억하는 쿠키 1개를 씁니다. 가입 경로 쿠키에는 사람을 알아볼 수 있는 값을 넣지 않고 다른 회사에 보내지 않습니다. 다른 회사의 광고·추적용 쿠키는 쓰지 않습니다.</p>"),
         ("7. 개인정보 보호책임자", f"<p>{e(c.ceo)} ({e(c.name)} 대표) · {e(c.tel)} · {e(c.email)}</p>"
                                    "<p>침해 신고·상담: 개인정보침해신고센터(privacy.kisa.or.kr, 118), 개인정보분쟁조정위원회(kopico.go.kr, 1833-6972)</p>"),
-    ])
+    ], url=home and home + "/privacy")
 
 
-def refund_page(c: CompanyCfg, b: BillingCfg) -> str:
+def refund_page(c: CompanyCfg, b: BillingCfg, home: str = "") -> str:
     return _doc("환불정책", c, [
         ("1. 환불 대상", "<ul><li><b>결제해서 충전한 AI 충전금(예치금) 중 쓰지 않은 금액</b>만 환불합니다.</li>"
                         "<li>AI 이용으로 이미 차감된 금액은 환불하지 않습니다. 답을 받지 못한 호출은 자동으로 충전금에 되돌려집니다.</li>"
@@ -102,7 +102,7 @@ def refund_page(c: CompanyCfg, b: BillingCfg) -> str:
                              f"<li>환불은 요청 후 <b>{b.refund_business_days}영업일</b> 소요됩니다. 결제한 수단으로 취소해 드리며, 카드사 사정에 따라 취소가 반영되기까지 며칠 더 걸릴 수 있습니다.</li>"
                              f"<li>화면에서 요청할 수 없으면 {e(b.refund_mail)} 또는 {e(c.tel)} 로 아이디와 결제한 날짜를 알려 주세요.</li></ul>"),
         ("4. 그 밖의 경우", "<p>약관을 어겨 정지된 계정도 남은 유료 충전금은 환불합니다. 회사가 유료 서비스를 끝낼 때는 남은 충전금을 모두 환불합니다.</p>"),
-    ])
+    ], url=home and home + "/refund")
 
 
 def subscribe_page() -> str:
@@ -121,7 +121,7 @@ def subscribe_page() -> str:
 <section class="card" id="refundBox" hidden><h2>충전금 환불</h2><p id="refundAmt" class="big">…</p>
 <p class="dim" id="refundNote"></p><button id="refundBtn">충전금 환불 요청</button></section>
 <section class="card"><h2>최근 내역</h2><div id="ledger" class="dim">…</div></section>
-<p class="links"><a href="/" id="home">화면으로</a><a href="/logout">로그아웃</a></p>
+<p class="links"><a href="/" id="home">화면으로</a><a href="/intro">홈페이지</a><a href="/logout">로그아웃</a></p>
 <form id="pay" method="post" hidden></form>
 <script>
 const $ = (id) => document.getElementById(id), won = (n) => n.toLocaleString("ko-KR") + "원";

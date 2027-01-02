@@ -147,10 +147,10 @@ def test_push_api_locked_but_install_files_open(cfg, tmp_path):
 
 def test_screen_wires_push_install_and_focus_settings():
     html = (STATIC / "index.html").read_text(encoding="utf-8")
-    for needle in ('rel="manifest"', "apple-touch-icon", 'id="pushCard"', 'id="condEditor"', 'id="condNew"', 'id="wCond"'):
+    for needle in ('rel="manifest"', "apple-touch-icon", 'id="pushCard"', 'id="homeInstall"', 'id="condEditor"', 'id="condNew"', 'id="wCond"'):
         assert needle in html, needle
     push = (STATIC / "push.js").read_text(encoding="utf-8")
-    for needle in ('register("/sw.js")', "pushManager.subscribe", "/api/push/subscribe", "beforeinstallprompt", "홈 화면에 추가"):
+    for needle in ('register("/sw.js")', "pushManager.subscribe", "/api/push/subscribe", "beforeinstallprompt", "홈 화면에 추가", "homeInstall", "KAKAOTALK", "install-close"):
         assert needle in push, needle
     trades = (STATIC / "menu-trades.js").read_text(encoding="utf-8")
     for needle in ("watchGroups", "data-key", "trail_pct", "/analysis", 'method: "PATCH"', "찾은 조건"):

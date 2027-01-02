@@ -129,7 +129,7 @@ live:
         pending_min: 30           # 간편 로그인 첫 가입: 구글·카카오 확인 뒤 휴대폰 인증을 마칠 때까지 주는 시간(분)
         timeout_sec: 10           # 문자 업체 응답을 기다리는 시간
         api_url: https://api.solapi.com/messages/v4/send-many/fast     # SOLAPI 문자 발송 주소
-        text: "[코인레이더] 인증번호 {code} ({min}분 안에 입력해 주세요)"
+        text: "[코인인베스트] 인증번호 {code} ({min}분 안에 입력해 주세요)"
     # 이용권·AI 충전(2026-12-17 지시). 회원 계정이 켜진 서버에서만 동작한다. 금액은 부가세 포함 결제 금액(원)
     billing:
       enabled: true
@@ -168,7 +168,7 @@ live:
       nick_min: 2
       nick_max: 12
       nick_change_days: 30      # 별명을 바꾼 뒤 이 날수가 지나야 다시 바꿀 수 있다
-      reserved_nicks: ["운영", "관리자", "코인레이더", "제이디엔드", "admin", "coinradar", "coininvest"]
+      reserved_nicks: ["운영", "관리자", "코인인베스트", "코인레이더", "제이디엔드", "admin", "coinradar", "coininvest"]
       comment_chars: 500
       comments_per_day: 20
       comment_gap_sec: 10       # 댓글을 이어 쓸 때 사이 간격(초)
@@ -191,12 +191,33 @@ live:
       max_feels: 30             # 매매 하나에 덧붙이는 느낌 수
       list_limit: 200           # 화면에 보내는 끝난 매매 수(새것부터). 모아 보기 숫자는 전부로 센다
       few: 10                   # 건수가 이보다 적으면 화면에 '아직 적음'이라고 표시
+    source:                     # 가입 경로 기록(2027-01-01 지시). app.api.source
+      enabled: true
+      cookie_days: 30           # 처음 들어온 곳을 기억하는 기간
+      report_days: 30           # 관리자 화면에서 묶어 보는 기간
+      max_chars: 40             # 경로·홍보 이름 글자 수 상한
+      max_rows_per_day: 200     # 하루에 새로 생길 수 있는 경로 수(넘으면 '그 밖'으로 모은다)
+      bots: ["bot", "spider", "crawl", "slurp", "yeti", "facebookexternalhit", "preview", "curl", "python", "monitor"]   # 세지 않는 접속
+      known:                    # 위에서부터 맞춰 본다(좁은 주소를 먼저)
+        instagram: {name: "인스타그램", hosts: ["instagram.com"], alias: ["ig", "insta"]}
+        youtube: {name: "유튜브", hosts: ["youtube.com", "youtu.be"], alias: ["yt", "shorts"]}
+        naver_clip: {name: "네이버 클립", hosts: ["clip.naver.com"], alias: ["clip"]}
+        naver_blog: {name: "네이버 블로그", hosts: ["blog.naver.com"], alias: ["blog"]}
+        naver: {name: "네이버 검색·기타", hosts: ["naver.com"]}
+        newswire: {name: "뉴스와이어 보도자료", hosts: ["newswire.co.kr"]}
+        google: {name: "구글 검색", hosts: ["google.com", "google.co.kr"]}
+        daum: {name: "다음", hosts: ["daum.net"]}
+        kakao: {name: "카카오톡", hosts: ["kakao.com"], alias: ["kakaotalk"]}
+        x: {name: "X", hosts: ["x.com", "twitter.com", "t.co"], alias: ["twitter"]}
     site:
       app_url: "https://r.coininvest.co.kr"
       home_hosts: ["coininvest.co.kr", "www.coininvest.co.kr"]
+      home_url: "https://www.coininvest.co.kr"   # 검색에 나올 대표 주소(canonical · 사이트맵 · robots.txt)
+      naver_verify: "d698ac140661f3fc345c6d498082375e71c4a691"            # 네이버 서치어드바이저 소유확인 값(HTML 태그의 content). 공개 값이며, 지우면 소유확인이 풀린다
+      google_verify: "CgIN_ub6vLcBlmydk9lSuUngNfCyNoL97XQSInWMZPA"           # 구글 서치콘솔 소유확인 값(HTML 태그의 content)
       cookie_domain: ".coininvest.co.kr"   # 로그인 쿠키를 세 주소가 함께 쓴다
     company:                    # 약관·화면 아래 사업자 정보(전자상거래법 표시)
-      service: "코인레이더(Coin Radar)"
+      service: "코인인베스트(Coininvest)"   # 2027-01-01 이름을 하나로 맞춤(옛 이름: 코인레이더, Coin Radar)
       name: "주식회사 제이디엔드"
       ceo: "박동천"
       biz_no: "766-86-02631"
@@ -428,7 +449,7 @@ live:
       ws_retry_max_sec: 30      # 끊겼을 때 다시 붙는 간격 상한
       ws_auth_ttl_ms: 10000     # 개인 통로 인증 서명의 유효 시간
       ws_account_fallback_sec: 5   # 소식이 없어도 이 간격마다 계좌를 다시 읽는다(시장가·미실현 손익 갱신, 통로가 조용히 죽었을 때 대비)
-    guard:                      # 손실 지킴이(app.live.guard, §9.48). 알리기만 하고 주문은 내지 않는다
+    guard:                      # 손실 지킴이(app.live.guard, §9.54). 알리기만 하고 주문은 내지 않는다
       enabled: false            # 서버에서 쓸지. 켜는 것은 사용자 승인 뒤. 켜도 [주문] 화면에서 사람이 따로 켜야 지켜본다
       category: "linear"
       settle_coin: "USDT"
@@ -467,6 +488,30 @@ live:
       interval_min: 1           # 자동 진입을 켤 때 조건 확인 간격의 처음 값(분). 실시간 항목만 쓰는 조건
       signal_ttl_min: 10        # 진입 방식이 'AI 판단'인 조건: 포착한 뒤 이 시간(분) 안에 분석하지 못하면 그 포착은 버린다(늦은 진입 방지)
       interval_ta_min: 5        # 지표(봉 자료)를 읽는 조건의 처음 값(분). 너무 짧으면 거래소 호출 제한에 걸린다
+    livermore:                  # 리버모어식 모의투자(app.live.livermore, §9.55, 2027-01-02 지시). 거래소 주문 없음. 켜고 끄는 것은 [모의투자] 화면
+      enabled: true             # 기능을 둘지. 화면의 스위치는 처음에 꺼져 있다
+      ver: "v1"                 # 아래 값을 바꾸면 이 이름도 바꾼다(성적을 나눠 센다)
+      check_sec: 2.0            # 더하기 · 손절선 확인 간격(초)
+      wait_sec: 15              # 정각 뒤 이만큼 기다려 확정 1시간봉이 들어온 다음 본다
+      fresh_min: 5              # 정각에서 이만큼(분) 지나면 그 시간의 진입은 건너뛴다
+      top: 20                   # 주도주: 7일 평균 거래대금 상위 몇 종목
+      scan_top: 80              # 순위를 셈할 후보(지금 24시간 거래대금 상위)
+      min_turnover_usdt: 20000000
+      market_symbol: "BTCUSDT"
+      market_hours: 480         # 시장 방향: 이 시간(20일) 평균보다 위면 롱만, 아래면 숏만
+      pivot_hours: 480          # 전환점: 앞 20일 최고가 · 최저가
+      vol_x: 1.5                # 24시간 거래대금 ÷ 7일 하루 평균
+      leverage: 5
+      full_pct: 30              # 다 실었을 때의 포지션 금액 = 자산의 30%(5배에서 증거금 6%)
+      parts: [0.2, 0.2, 0.2, 0.4]
+      step_pct: 5               # 첫 진입가보다 이만큼(%) 유리하게 갈 때마다 더한다
+      stop_pct: 10              # 마지막에 산 값에서 이만큼 반대로 가면 모두 정리
+      trail_pct: 15             # 한 번이라도 더한 뒤: 가장 좋았던 가격에서 이만큼 되돌리면 정리
+      idle_hours: 48            # 이 시간이 지나도 더하지 못했고 이익도 아니면 정리
+      cooldown_hours: 24        # 정리한 종목은 이 시간 안에 다시 들어가지 않는다
+      max_open: 8
+      max_hold_hours: 2160
+      slip_pct: 0.05            # 시장가 체결을 이만큼 불리하게 잡는다
     members: false              # false = [모의투자] 메뉴와 /api/paper 는 관리자만(2026-12-20 지시: "내 장부로만 먼저"). true 로 바꾸면 모든 회원에게 연다
   coin_info:                    # 코인 소개·주요 일정 (/api/coin/{symbol}/info). 모두 키 없는 공개 API
     coingecko_url: "https://api.coingecko.com/api/v3"

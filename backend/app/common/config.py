@@ -170,6 +170,9 @@ class SiteCfg(BaseModel):
     요청의 Host 가 home_hosts 에 없으면(로컬 PC·시험) 아무것도 바꾸지 않는다."""
     app_url: str = ""                     # 이용 화면 주소(끝에 / 없이). 비면 나누지 않는다
     home_hosts: list[str] = []            # 홈페이지로 쓰는 Host 들
+    home_url: str = ""                    # 검색에 나올 대표 주소(끝에 / 없이)
+    naver_verify: str = ""                # 네이버 서치어드바이저 소유확인 값. 비면 태그를 넣지 않는다
+    google_verify: str = ""               # 구글 서치콘솔 소유확인 값
     cookie_domain: str = ""               # 로그인 쿠키를 함께 쓸 도메인(예: .coininvest.co.kr). Host 가 여기에 속할 때만 붙인다
 
 
@@ -215,6 +218,23 @@ class DiaryCfg(BaseModel):
     few: int = 10
 
 
+class SourceSite(BaseModel):
+    name: str                             # 관리자 화면에 보이는 이름
+    hosts: list[str] = []                 # 이 호스트(또는 그 아래)에서 넘어오면 이 경로로 본다
+    alias: list[str] = []                 # utm_source 에 이렇게 적어도 같은 경로로 본다
+
+
+class SourceCfg(BaseModel):
+    """가입 경로 기록(app.api.source). known 의 순서대로 호스트를 맞춰 본다."""
+    enabled: bool = True
+    cookie_days: int = 30
+    report_days: int = 30
+    max_chars: int = 40
+    max_rows_per_day: int = 200
+    bots: list[str] = []
+    known: dict[str, SourceSite] = {}
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
@@ -226,6 +246,7 @@ class ServerCfg(BaseModel):
     admin: AdminCfg = AdminCfg()
     club: ClubCfg = ClubCfg()
     diary: DiaryCfg = DiaryCfg()
+    source: SourceCfg = SourceCfg()
 
 
 class BaselineCfg(BaseModel):
@@ -382,6 +403,33 @@ class PaperAutoCfg(BaseModel):
     signal_ttl_min: float = 10
 
 
+class LivermoreCfg(BaseModel):
+    """리버모어식 모의투자(app.live.livermore). 거래소 주문 없음. 규칙을 바꾸면 ver 도 바꿔 성적을 나눈다."""
+    enabled: bool = True
+    ver: str = "v1"
+    check_sec: float = Field(default=2.0, gt=0)
+    wait_sec: float = 15
+    fresh_min: float = 5
+    top: int = 20
+    scan_top: int = 80
+    min_turnover_usdt: float = 20_000_000
+    market_symbol: str = "BTCUSDT"
+    market_hours: int = 480
+    pivot_hours: int = Field(default=480, ge=168)
+    vol_x: float = 1.5
+    leverage: float = 5
+    full_pct: float = 30
+    parts: list[float] = [0.2, 0.2, 0.2, 0.4]
+    step_pct: float = 5
+    stop_pct: float = 10
+    trail_pct: float = 15
+    idle_hours: float = 48
+    cooldown_hours: float = 24
+    max_open: int = 8
+    max_hold_hours: float = 2160
+    slip_pct: float = 0.05
+
+
 class PaperCfg(BaseModel):
     """모의 투자 장부(app.live.paper): 가짜 자산으로 진입·손절·익절을 규칙대로 처리해 조언을 실측한다. 거래소 주문 없음."""
     enabled: bool = True
@@ -404,6 +452,7 @@ class PaperCfg(BaseModel):
     rule_chars: int = 200
     members: bool = False
     auto: PaperAutoCfg = PaperAutoCfg()
+    livermore: LivermoreCfg = LivermoreCfg()
 
 
 class TradeCfg(BaseModel):

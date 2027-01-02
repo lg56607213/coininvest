@@ -106,7 +106,7 @@ function renderUsers() {
     const st = u.stats || {}, member = u.role !== "admin";
     const acts = member ? (ACTS[u.status] || []).map(([a, n]) => `<button data-uid="${u.id}" data-act="${a}">${n}</button>`).join("") : "";
     return `<tr><td>${who(u)}${u.phone_tail ? `<div class="sub">휴대폰 끝 ${esc(u.phone_tail)}</div>` : ""}${u.memo ? `<div class="memo" title="${esc(u.memo.text)}">메모 ${u.memo.n}건 · ${esc(u.memo.text)}</div>` : ""}</td>
-      <td>${kstShort(u.created_ms)}<div class="sub">${u.via ? `${VIA[u.via] || esc(u.via)} 로그인` : "아이디 가입"}</div></td>
+      <td>${kstShort(u.created_ms)}<div class="sub">${u.via ? `${VIA[u.via] || esc(u.via)} 로그인` : "아이디 가입"}${u.source ? ` · ${srcName(u.source, u.campaign)}` : ""}</div></td>
       <td>${period(u)}</td>
       <td class="r">${member && u.billing ? won(u.billing.credit_won) : "-"}</td>
       <td class="r">${member && D.billing ? `${won(st.paid_won)}<div class="sub">${num(st.paid_n)}건${st.refund_won ? ` · 취소 ${won(st.refund_won)}` : ""}</div>` : "-"}</td>
@@ -135,7 +135,29 @@ function renderPay() {
       <td><div class="acts"><button data-check="${esc(p.order_no)}">결제 서버에 다시 확인</button></div></td></tr>`), "끝나지 않은 주문이 없습니다");
 }
 
+const srcName = (s, c) => `${esc(D.sources?.names[s] || s)}${c ? ` · ${esc(c)}` : ""}`;
+function renderSources() {                              // 경로별 방문 → 가입 → 결제(같은 기간에 가입한 회원)
+  $("srcBox").hidden = !D.sources;
+  if (!D.sources) return;
+  const { days, visits, link } = D.sources, rows = new Map(), from = dayNo(D.now) - days + 1;
+  const row = (s, c) => { const k = `${s}|${c || ""}`; if (!rows.has(k)) rows.set(k, { s, c, v: 0, j: 0, p: 0, w: 0 }); return rows.get(k); };
+  for (const v of visits) row(v.source, v.campaign).v += v.n;
+  let before = 0;
+  for (const u of members()) {
+    if (dayNo(u.created_ms) < from) continue;
+    if (!u.source) { before += 1; continue; }
+    const r = row(u.source, u.campaign), paid = net({ won: u.stats?.paid_won, refund_won: u.stats?.refund_won });
+    r.j += 1; r.w += paid; if (paid > 0) r.p += 1;
+  }
+  $("srcN").textContent = `최근 ${days}일`;
+  $("srcNote").textContent = `방문은 한 브라우저를 한 번만 셉니다. 결제는 이 기간에 가입한 회원의 누적 순매출입니다.${before ? ` 경로를 적기 전에 가입한 ${before}명은 빠져 있습니다.` : ""}`
+    + (link ? ` 홍보 글과 프로필에는 ${link}instagram 처럼 뒤에 경로를 붙인 주소를 쓰세요. 편을 나눠 보려면 &utm_campaign=reel01 을 더 붙입니다.` : "");
+  $("srcTable").innerHTML = table(["경로", "방문›", "가입›", "결제한 회원›", "순매출›"], [...rows.values()].sort((a, b) => b.v - a.v || b.j - a.j).map((r) =>
+    `<tr><td>${srcName(r.s, r.c)}</td><td class="r">${num(r.v)}</td><td class="r">${num(r.j)}</td><td class="r">${num(r.p)}</td><td class="r">${won(r.w)}</td></tr>`), "아직 기록이 없습니다");
+}
+
 function renderAccess() {
+  renderSources();
   const m = members(), seen = (h) => m.filter((u) => seenOf(u) > D.now - h * 3600000).length;
   $("accCards").innerHTML = kpi("최근 24시간 접속", `${seen(24)}<small>명</small>`, `전체 회원 ${m.length}명 중`)
     + kpi("최근 7일 접속", `${seen(168)}<small>명</small>`, `7일 넘게 안 들어온 회원 <b>${m.length - seen(168)}</b>명`)

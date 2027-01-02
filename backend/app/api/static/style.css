@@ -24,6 +24,8 @@ input[type=search], input[type=text], input:not([type]) { background: var(--pane
 header { display: flex; align-items: center; gap: 14px; height: var(--head); padding: 0 14px;
   border-bottom: 1px solid var(--line); background: var(--panel); position: relative; }
 header h1 { font-size: 17px; margin: 0; color: var(--accent); white-space: nowrap; }
+#toHome { flex: none; white-space: nowrap; border-color: var(--line); color: var(--text); }
+#toHome:hover { border-color: var(--accent); }
 #tabs { display: flex; gap: 2px; align-self: stretch; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 #tabs a { display: flex; align-items: center; padding: 0 14px; color: var(--dim); font-size: 14px;
   border-bottom: 2px solid transparent; white-space: nowrap; }

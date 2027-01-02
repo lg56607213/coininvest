@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#151a21">
 <meta name="robots" content="noindex">
 <link rel="icon" type="image/png" sizes="192x192" href="/static/icons/icon-192.png">
-<title>코인레이더 · 관리자</title>
+<title>코인인베스트 · 관리자</title>
 <link rel="stylesheet" href="/static/style.css">
 <style>
   html, body { height: auto; overflow: auto; }
@@ -73,7 +73,7 @@
 </head>
 <body>
 <div class="adm">
-  <div class="atop"><h1>코인레이더 관리자</h1><span class="dim" id="admNow"></span><span class="sp"></span>
+  <div class="atop"><h1>코인인베스트 관리자</h1><span class="dim" id="admNow"></span><span class="sp"></span>
     <a id="admHome" href="/intro">홈페이지</a><a id="admApp" href="/">이용 화면</a><button id="admReload">새로 고침</button></div>
   <nav class="tabs" id="admTabs">
     <button data-tab="dash">대시보드</button><button data-tab="users">회원·이용권</button><button data-tab="pay">결제</button>
@@ -120,6 +120,11 @@
 
   <section id="tab-access" hidden>
     <div class="cards" id="accCards"></div>
+    <div id="srcBox">
+    <h2>어디서 보고 왔나 <span class="dim" id="srcN"></span></h2>
+    <p class="note" id="srcNote"></p>
+    <div class="scroll"><table class="t" id="srcTable"></table></div>
+    </div>
     <h2>회원별 마지막 접속</h2>
     <p class="note">마지막 접속은 로그인을 유지한 채 화면을 연 시각입니다(2026-12-20부터 기록, 5분 단위). 그 전 회원은 마지막 로그인 시각만 있습니다. <b>마지막 로그인</b>은 아이디·비밀번호나 간편 로그인을 실제로 한 시각이라, 로그인이 유지된 채 계속 쓰는 회원은 며칠 전으로 보입니다 — 지금 쓰고 있는지는 마지막 접속을 보세요.</p>
     <div class="scroll"><table class="t" id="accTable"></table></div>

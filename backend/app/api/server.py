@@ -23,6 +23,7 @@ GET /api/symbol/{symbol}  종목 상세(최근 48h 1h봉·OI·펀딩, 5분봉, �
 GET /api/alerts           보낸 알림 기록·알림 설정 / POST /api/alerts/kind · /api/alerts/cond/{id}
 GET|PUT /api/guard · POST /api/guard/rebase   손실 지킴이: 알리기만 한다 (app.live.guard)
 GET|PUT /api/price-alerts · DELETE /api/price-alerts/{id}   가격 도달 알림 (app.live.levels)
+GET|PUT /api/paper/livermore  리버모어식 모의투자의 상태 · 켬/끔 (app.live.livermore)
 GET /api/events           최근 신호
 GET /api/health           상태 요약
 GET|POST /login           로그인(운영 서버에서만 켜짐, app.api.auth) · GET|POST /signup 가입(바로 로그인) · POST /signup/code 휴대폰 인증번호 문자 · GET|POST /signup/phone 간편 로그인 첫 가입의 휴대폰 인증(app.api.sms, 문자 키가 있을 때만) · GET /auth/{google|kakao}[/callback] 간편 로그인 · /find 아이디·비밀번호 찾기 · /logout
@@ -52,6 +53,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 import hmac
 import os
 import secrets
+import sqlite3
 
 from app.api.accounts import AccountError, Accounts
 from app.api.adminops import AdminOps, OpsError
@@ -59,6 +61,7 @@ from app.api.community import Club, ClubError
 from app.api.diary import Diary, DiaryError
 from app.api.oauth import PROVIDERS, OAuth, OAuthError
 from app.api.sms import PhoneVerify, SmsError
+from app.api.source import DIRECT, Sources
 from app.api import auth as auth_mod
 from app.api import landing, pages
 from app.api.landing import ChartFeed, Showcase
@@ -69,6 +72,7 @@ from app.live import conditions as user_conditions
 from app.live.advice import ADVICE_LABELS, AdviceBook, AdviceService, position_context, swing_facts
 from app.live.edge import baseline as edge_baseline, extra_facts
 from app.live.leading import lead_facts
+from app.live.livermore import H1 as HOUR, Livermore
 from app.live.paper import PaperBook, PaperError
 from app.live.journal import Journal, JournalError
 from app.live.trade import OrderBook, Trader
@@ -379,6 +383,10 @@ class TradeStops(BaseModel):
     stop_loss: float | None = Field(default=None, ge=0)
 
 
+class PaperSwitch(BaseModel):
+    enabled: bool
+
+
 class PaperAuto(BaseModel):
     cond: str
     enabled: bool = False
@@ -421,6 +429,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         watcher = asyncio.create_task(advice_loop(), name="advice") if start_agent else None
         expiry = asyncio.create_task(expiry_loop(), name="expiry") if start_agent else None
         papers = asyncio.create_task(paper_loop(), name="paper") if start_agent and paper is not None else None
+        livers = asyncio.create_task(livermore_loop(), name="livermore") if start_agent and liver is not None else None
         cal = asyncio.create_task(calendar_loop(), name="calendar") if start_agent else None
         lvl = asyncio.create_task(level_loop(), name="price_alerts") if start_agent and levels is not None else None
         journals = asyncio.create_task(journal_loop(), name="journal") if start_agent and journal is not None else None
@@ -436,6 +445,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 expiry.cancel()
             if papers:
                 papers.cancel()
+            if livers:
+                livers.cancel()
             if journals:
                 journals.cancel()
             if cal:
@@ -490,6 +501,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     ops = None if accounts is None else AdminOps(events_db, adm_cfg.notice_title_chars, adm_cfg.notice_body_chars, adm_cfg.note_chars,
                                                  **({"clock": billing._clock} if billing is not None else {}))
     app.state.ops = ops
+    src_cfg, site_cfg = agent.live.server.source, agent.live.server.site
+    sources = None if accounts is None or not src_cfg.enabled else Sources(      # 가입 경로(회원 계정이 있을 때만)
+        src_cfg, events_db, {*site_cfg.home_hosts, host_of({"host": site_cfg.app_url.split("://")[-1]})})
+    app.state.sources = sources
+    src_cookie = auth.cfg.cookie_name + "_src"
     club_cfg = agent.live.server.club
     club = None if accounts is None or not club_cfg.enabled else Club(events_db, club_cfg)      # 회원 계정이 있을 때만
     app.state.club = club
@@ -498,6 +514,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     app.state.diary = diary
     advisor.meter = Meter(billing) if billing is not None else None
     auth_mod.FOOTER = pages.footer(company)
+    landing.SITE = agent.live.server.site             # 대표 주소와 검색 소유확인 값
     labels = {**RULE_LABELS, **WATCH_LABELS, **ADVICE_LABELS, **user_conditions.COND_LABELS}
     agent.news_fn = coin_info.news
 
@@ -549,11 +566,30 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     app.state.push = push
     app.add_middleware(AuthMiddleware, auth=auth)
 
+    async def _mark_source(resp: Response, request: Request, signed: bool = False) -> Response:
+        """처음 온 방문자이면 어디에서 왔는지 쿠키에 적고 방문을 한 번 센다. 기록에 실패해도 화면은 그대로 보낸다."""
+        if sources is None or signed or auth.cfg.cookie_name in request.cookies:
+            return resp
+        h, host = request.headers, host_of(request.headers)
+        got = sources.first(request.cookies.get(src_cookie), request.query_params, h.get("referer", ""), host, h.get("user-agent", ""))
+        if got is not None:
+            try:
+                await asyncio.to_thread(sources.count, *got)
+            except sqlite3.Error:
+                log.exception("source visit not recorded")
+            resp.set_cookie(src_cookie, sources.pack(*got), max_age=src_cfg.cookie_days * 86400, httponly=True, samesite="lax",
+                            secure=h.get("x-forwarded-proto", request.url.scheme) == "https", domain=auth.cookie_domain(host))
+        return resp
+
+    def _source(request: Request) -> tuple[str, str] | None:
+        """가입하는 사람의 경로. 쿠키가 없으면 '직접'."""
+        return None if sources is None else sources.unpack(request.cookies.get(src_cookie)) or (DIRECT, "")
+
     @app.get("/login", include_in_schema=False)
     async def login_form(request: Request) -> Response:
         if not auth.enabled:
             return RedirectResponse("/", status_code=303)
-        return HTMLResponse(login_page(accounts=True, social=oauth.providers(), next=request.query_params.get("next", "")))
+        return await _mark_source(HTMLResponse(login_page(accounts=True, social=oauth.providers(), next=request.query_params.get("next", ""))), request)
 
     LOCKED = "잠시 후 다시 시도하세요 (여러 번 틀려 잠김)"
 
@@ -595,8 +631,10 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         return _drop_cookie(resp, request, auth.cfg.cookie_name)
 
     @app.get("/signup", include_in_schema=False)
-    async def signup_form() -> Response:
-        return HTMLResponse(signup_page(social=oauth.providers(), verify=_verify_on())) if auth.enabled else RedirectResponse("/", status_code=303)
+    async def signup_form(request: Request) -> Response:
+        if not auth.enabled:
+            return RedirectResponse("/", status_code=303)
+        return await _mark_source(HTMLResponse(signup_page(social=oauth.providers(), verify=_verify_on())), request)
 
     @app.post("/signup/code", include_in_schema=False)
     async def signup_code(request: Request) -> dict:
@@ -633,7 +671,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             if on:                                           # 문자로 받은 인증번호가 맞아야 계정을 만든다
                 await asyncio.to_thread(verify.check, form.get("phone", ""), form.get("code", ""))
             user = await asyncio.to_thread(accounts.signup, form.get("username", ""), form.get("password", ""),
-                                           form.get("name", ""), form.get("phone", ""), on and pv.one_account_per_phone)
+                                           form.get("name", ""), form.get("phone", ""), on and pv.one_account_per_phone, _source(request))
             if on:
                 await asyncio.to_thread(verify.consume, form.get("phone", ""))
         except (AccountError, SmsError) as e:
@@ -704,7 +742,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                             secure=request.headers.get("x-forwarded-proto", request.url.scheme) == "https", samesite="lax",
                             domain=auth.cookie_domain(host_of(request.headers)))
             return resp
-        user, msg = await asyncio.to_thread(accounts.social_login, provider, sub_id, name)
+        user, msg = await asyncio.to_thread(accounts.social_login, provider, sub_id, name, source=_source(request))
         if user is None:
             return _social_fail(msg, 403)
         log.info("social login: %s user %s", provider, user["id"])
@@ -730,7 +768,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             await asyncio.to_thread(verify.check, form.get("phone", ""), form.get("code", ""))
         except (AccountError, SmsError) as e:
             return HTMLResponse(phone_page(label, str(e), form), status_code=422)
-        user, msg = await asyncio.to_thread(accounts.social_login, d["p"], d["s"], d.get("n", ""), form.get("phone", ""), pv.one_account_per_phone)
+        user, msg = await asyncio.to_thread(accounts.social_login, d["p"], d["s"], d.get("n", ""), form.get("phone", ""), pv.one_account_per_phone,
+                                            _source(request))
         if user is None:
             return HTMLResponse(phone_page(label, msg, form), status_code=422)
         await asyncio.to_thread(verify.consume, form.get("phone", ""))
@@ -784,15 +823,15 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.get("/terms", include_in_schema=False)
     async def terms() -> Response:
-        return HTMLResponse(pages.terms_page(company, bill_cfg), headers=DOC_CACHE)
+        return HTMLResponse(pages.terms_page(company, bill_cfg, landing.SITE.home_url), headers=DOC_CACHE)
 
     @app.get("/privacy", include_in_schema=False)
     async def privacy() -> Response:
-        return HTMLResponse(pages.privacy_page(company), headers=DOC_CACHE)
+        return HTMLResponse(pages.privacy_page(company, landing.SITE.home_url), headers=DOC_CACHE)
 
     @app.get("/refund", include_in_schema=False)
     async def refund_policy() -> Response:
-        return HTMLResponse(pages.refund_page(company, bill_cfg), headers=DOC_CACHE)
+        return HTMLResponse(pages.refund_page(company, bill_cfg, landing.SITE.home_url), headers=DOC_CACHE)
 
     def need_billing(request: Request) -> tuple[Billing, dict]:
         u = me(request)
@@ -826,13 +865,18 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
 
     @app.post("/api/billing/refund")
     async def billing_refund(request: Request) -> dict:
-        """쓰지 않은 유료 충전금 환불 요청 → 담당자 메일(결제 서버 경유)."""
+        """쓰지 않은 유료 충전금 환불 요청 → 담당자 메일(결제 서버 경유)과 대표 관리자 휴대폰 알림."""
         b, u = need_billing(request)
         try:
             r = await asyncio.to_thread(b.request_refund, u, u.get("name", ""))
         except BillingError as e:
             raise HTTPException(422, str(e)) from None
         log.info("billing: refund requested %s %s", r["req_no"], r["amount"])
+        if push.ready:                                     # 대표 관리자 휴대폰으로 바로 알린다(회원 이름·아이디·요청 번호는 싣지 않는다)
+            days = b.c.refund_business_days
+            threading.Thread(target=push.send, args=({"title": "충전금 환불 요청이 들어왔습니다",
+                                                       "body": f"돌려줄 금액 {r['net']:,}원. {days}영업일 안에 처리해 주세요", "url": "/admin#req", "tag": "refund-request"},),
+                             kwargs={"owner": 0}, daemon=True).start()
         return {**r, "billing": await asyncio.to_thread(b.view, u), "ledger": await asyncio.to_thread(b.ledger, u["id"])}
 
     @app.post("/api/billing/notify", include_in_schema=False)
@@ -881,6 +925,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             u["memo"] = memos.get(u["id"])
         out = {"users": users, "resets": accounts.resets(), "billing": billing is not None, "refunds": refunds,
                "logins": accounts.logins(), "app_url": auth.site.app_url.rstrip("/"), "now": int(time.time() * 1000),
+               "sources": None if sources is None else {"days": src_cfg.report_days, "visits": sources.visits(), "names": sources.names(),
+                                                        "link": f"https://{site_cfg.home_hosts[0]}/?utm_source=" if site_cfg.home_hosts else ""},
                "notices": ops.notices(live_only=False), "push_ready": bool(push.ready), "notice_max_days": adm_cfg.notice_max_days}
         if billing is not None:                              # 대시보드: 결제·이용 기간·충전금·AI 이용 집계
             ov = billing.overview()
@@ -910,7 +956,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                 continue
             h = max(1, a["left_ms"] // 3_600_000)
             left = f"{h // 24}일 {h % 24}시간" if h >= 24 else f"{h}시간"
-            r = push.send({"title": "코인레이더 · 이용 기간이 곧 끝납니다", "url": "/subscribe", "tag": "billing:expiry",
+            r = push.send({"title": "코인인베스트 · 이용 기간이 곧 끝납니다", "url": "/subscribe", "tag": "billing:expiry",
                            "body": f"이용 기간이 약 {left} 남았습니다. 이어서 쓰려면 [이용권·충전]에서 이용권을 결제해 주세요."}, owner=a["user_id"])
             billing.mark_notified(a["user_id"], a["until_ms"])
             out["targets"] += 1
@@ -1017,7 +1063,7 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
             raise HTTPException(422, str(e)) from None
         pushed = None
         if body.push and push.ready:                       # 휴대폰 알림을 켠 모든 회원 기기로도 보낸다
-            pushed = await asyncio.to_thread(push.send, {"title": f"코인레이더 공지 · {n['title']}", "body": n["body"] or n["title"], "url": "/",
+            pushed = await asyncio.to_thread(push.send, {"title": f"코인인베스트 공지 · {n['title']}", "body": n["body"] or n["title"], "url": "/",
                                                          "tag": f"notice:{n['id']}"}, False, None, None, True)
         log.info("admin: notice %s pushed %s", n["id"], pushed)
         return {"pushed": pushed} | await asyncio.to_thread(admin_view)
@@ -1172,10 +1218,10 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     @app.get("/", response_model=None)
     async def index(request: Request):
         if request.scope.get("state", {}).get("guest"):      # 로그인 전이거나 홈페이지 주소이면 서비스 소개
-            return _landing(request, await asyncio.to_thread(front_chart.snapshot))
+            return await _landing(request, await asyncio.to_thread(front_chart.snapshot))
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "private, no-cache"})
 
-    def _landing(request: Request, chart: dict | None) -> HTMLResponse:
+    async def _landing(request: Request, chart: dict | None) -> Response:
         token = request.cookies.get(auth.cfg.cookie_name)
         user = auth.user(token) if auth.enabled and auth.accounts is not None else None
         signed = user is not None or bool(auth.enabled and auth.accounts is None and auth.valid(token))
@@ -1184,18 +1230,46 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                             headers={"Cache-Control": "no-cache"})
         if user is not None and auth.cookie_domain(host_of(request.headers)):
             _set_cookie(resp, request, user)                 # 주소를 나누기 전에 로그인한 사람도 이용 화면 주소에서 다시 로그인하지 않게
-        return resp
+        return await _mark_source(resp, request, signed)
 
     @app.get("/intro", include_in_schema=False)
-    async def intro(request: Request) -> HTMLResponse:
-        return _landing(request, await asyncio.to_thread(front_chart.snapshot))
+    async def intro(request: Request) -> Response:
+        return await _landing(request, await asyncio.to_thread(front_chart.snapshot))
 
     @app.get("/learn", include_in_schema=False)
-    async def learn(request: Request) -> HTMLResponse:
+    async def learn(request: Request) -> Response:
         user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
         talk = await asyncio.to_thread(_talk, user) if club is not None else None
-        return HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
-                                               talk=talk, nav=_club_nav()), headers={"Cache-Control": "no-cache"})
+        return await _mark_source(HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
+                                                                  talk=talk, nav=_club_nav()), headers={"Cache-Control": "no-cache"}), request, user is not None)
+
+    @app.get("/guide", include_in_schema=False)
+    async def guide(request: Request) -> Response:
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
+        return await _mark_source(HTMLResponse(landing.guide_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
+                                                                  ai_model=agent.live.advice.model, note_chars=acfg.note_chars, nav=_club_nav()),
+                                               headers={"Cache-Control": "no-cache"}), request, user is not None)
+
+    @app.get("/learn/{sid}", include_in_schema=False)
+    async def learn_one(sid: str, request: Request) -> Response:
+        if sid not in story_ids:
+            return RedirectResponse("/learn", status_code=303)
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
+        talk = await asyncio.to_thread(_talk, user) if club is not None else None
+        return await _mark_source(HTMLResponse(landing.learn_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
+                                                                  talk=talk, nav=_club_nav(), only=sid), headers={"Cache-Control": "no-cache"}), request, user is not None)
+
+    @app.get("/about", include_in_schema=False)
+    async def about(request: Request) -> Response:
+        return await _mark_source(HTMLResponse(landing.about_page(company, nav=_club_nav()), headers={"Cache-Control": "no-cache"}), request)
+
+    @app.get("/robots.txt", include_in_schema=False)
+    async def robots() -> Response:
+        return Response(landing.robots_txt(), media_type="text/plain; charset=utf-8", headers=DOC_CACHE)
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    async def sitemap() -> Response:
+        return Response(landing.sitemap_xml(records=_club_nav()), media_type="application/xml; charset=utf-8", headers=DOC_CACHE)
 
     # ---- 커뮤니티 1단계: 별명 · 기법 이야기 댓글 · 기록 인증 · 신고 (§9.40) -------------------
     story_ids = {s["id"] for s in STORIES}
@@ -1237,8 +1311,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled else None
         await asyncio.to_thread(c.sweep, _paper_prices)
         rows = await asyncio.to_thread(c.records, user["uid"] if user else None)
-        return HTMLResponse(landing.records_page(rows, company, bill_cfg, club_cfg.record_max_days, logged_in=user is not None,
-                                                 app=auth.app_prefix(host_of(request.headers))), headers={"Cache-Control": "no-cache"})
+        return await _mark_source(HTMLResponse(landing.records_page(rows, company, bill_cfg, club_cfg.record_max_days, logged_in=user is not None,
+                                                                    app=auth.app_prefix(host_of(request.headers))), headers={"Cache-Control": "no-cache"}), request, user is not None)
 
     @app.get("/api/club/board")
     async def club_board() -> dict:
@@ -1686,6 +1760,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
     pcfg = agent.live.paper
     paper = PaperBook(events_db, pcfg) if pcfg.enabled else None
     app.state.paper = paper
+    liver = Livermore(events_db, pcfg.livermore, paper) if paper is not None and pcfg.livermore.enabled else None      # 대표 장부에만. 거래소 주문 없음
+    app.state.livermore = liver
 
     def _paper_prices(syms) -> dict:
         """실시간 값이 살아 있는 종목의 지금 가격. 오래된 값으로는 체결·정리하지 않는다."""
@@ -1790,6 +1866,58 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
                     log.info("paper: #%s %s %s %s realized %.2f", t["id"], t["symbol"], t["side"], ev["what"], t["realized_usdt"])
             except Exception:
                 log.exception("paper loop failed")
+
+    def _hour_bars(sym: str, hour: int, n: int) -> list[tuple]:
+        """hour 직전까지 이어진 확정 1시간봉 n 개(시작, 고가, 저가, 종가, 거래대금). 저장본이 먼저이고 아직 저장 전인 봉은 실시간 확정봉. 빠진 봉이 있으면 빈 목록."""
+        import polars as pl
+        want = [hour - HOUR * i for i in range(n, 0, -1)]
+        df = agent.store.read("kline", sym)
+        have = {} if df is None else {r[0]: r for r in df.filter(pl.col("open_time") >= want[0]).select("open_time", "high", "low", "close", "turnover").rows()}
+        st = agent.state.symbols.get(sym)
+        for b in list(st.confirmed_60.values()) if st else []:
+            have.setdefault(b.start, (b.start, b.high, b.low, b.close, b.turnover))
+        return [have[t] for t in want] if all(t in have for t in want) else []
+
+    def livermore_plan(hour: int) -> list[dict]:
+        c = pcfg.livermore
+        live = sorted((r for r in list(agent.rows.values()) if r.get("turnover_24h") and not r.get("stale")), key=lambda r: -r["turnover_24h"])
+        syms = list(dict.fromkeys([c.market_symbol] + [r["symbol"] for r in live[:c.scan_top]]))
+        n = max(c.pivot_hours, c.market_hours) + 1
+        return liver.plan(hour, {s: _hour_bars(s, hour, n) for s in syms}, _paper_prices(syms))
+
+    def livermore_tick(now: int) -> None:
+        for ev in liver.step(_paper_prices(paper.symbols())):
+            log.info("livermore: #%s %s %s @ %s", ev["trade"]["id"], ev["trade"]["symbol"], ev["what"], ev["price"])
+        hour = liver.due(now - agent.clock_offset_ms) if liver.enabled else None
+        if hour is not None:
+            for t in livermore_plan(hour):
+                log.info("livermore: #%s %s %s @ %s", t["id"], t["symbol"], t["side"], t["fill_price"])
+    app.state.livermore_tick = livermore_tick
+
+    async def livermore_loop() -> None:
+        while True:
+            await asyncio.sleep(pcfg.livermore.check_sec)
+            try:
+                await asyncio.to_thread(livermore_tick, user_conditions.now_ms())
+            except Exception:
+                log.exception("livermore loop failed")
+
+    def _liver_view(request: Request) -> dict:
+        if liver is None or _paper_mine(request) != 0:
+            raise HTTPException(404, "대표 관리자 장부에서만 씁니다")
+        return liver.view()
+
+    @app.get("/api/paper/livermore")
+    async def paper_livermore(request: Request) -> dict:
+        return await asyncio.to_thread(_liver_view, request)
+
+    @app.put("/api/paper/livermore")
+    async def paper_livermore_set(body: PaperSwitch, request: Request) -> dict:
+        """켬 · 끔. 끄면 새 진입만 멈추고 열린 건은 규칙대로 끝까지 본다."""
+        _liver_view(request)
+        await asyncio.to_thread(liver.enable, body.enabled)
+        log.info("livermore: %s", "on" if body.enabled else "off")
+        return await asyncio.to_thread(liver.view)
 
     @app.get("/api/tool/paper", include_in_schema=False)
     async def tool_paper(request: Request, uid: int = 0) -> dict:
@@ -2486,11 +2614,11 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         if not push.ready:
             raise HTTPException(503, push.error or "푸시 알림이 꺼져 있습니다")
         return await asyncio.to_thread(push.send, {
-            "title": "Coin Radar 알림 시험", "body": "이 알림이 보이면 휴대폰 푸시가 켜진 것입니다.", "url": "/#/trades", "tag": "test"})
+            "title": "코인인베스트 알림 시험", "body": "이 알림이 보이면 휴대폰 푸시가 켜진 것입니다.", "url": "/#/trades", "tag": "test"})
 
     @app.get("/favicon.ico", include_in_schema=False)
-    async def favicon() -> Response:
-        return Response(status_code=204)
+    async def favicon() -> FileResponse:            # 네이버 · 구글 검색 결과에서 주소 옆에 붙는 그림
+        return FileResponse(STATIC / "icons" / "icon-192.png", media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
     @app.get("/api/snapshot")
     async def api_snapshot() -> dict:

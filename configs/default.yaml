@@ -237,7 +237,7 @@ live:
       addr: "서울특별시 영등포구 여의대방로 379, 6층 605호(여의도동, 제일빌딩)"   # 사업자등록증 기준
       tel: "02-6925-0517"
       email: "jdgp@jdgp.co.kr"
-      effective: "2026년 12월 17일"   # 약관·방침 시행일
+      effective: "2027년 1월 2일"   # 약관·방침 시행일
   baseline:
     turnover_days: 14           # 같은 UTC 시간대 1h 거래대금 중앙값 기준 기간
     turnover_min_samples: 5     # 부족하면 전체 시간대 중앙값으로 대체

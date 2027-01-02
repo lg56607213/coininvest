@@ -570,3 +570,9 @@ button.odLong:hover, button.odShort:hover { filter: brightness(1.1); }
 #view-calendar details + details { margin-top: 10px; } #view-calendar summary { cursor: pointer; color: var(--accent); } #view-calendar details > form { margin-top: 10px; }
 #view-calendar select, #view-calendar input[type=date], #view-calendar input[type=time], #view-calendar input[type=url] { background: var(--panel2); color: var(--text); color-scheme: dark; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
 @media (max-width: 720px) { .clDay { min-height: 66px; padding: 4px 3px; } .clChip { font-size: 10.5px; } .clChip i { display: none; } .clDay small { font-size: 10px; } .clRow { gap: 8px; } .clTag { flex-basis: 62px; font-size: 12px; } #view-calendar form input[name], #view-calendar form select[name] { font-size: 16px; } }
+
+/* 첫 화면: 처음 온 회원의 세 가지 안내. 보이는 동안에는 '앱처럼 쓰기' 안내를 겹쳐 띄우지 않는다 */
+#homeStart{text-align:left;margin:0 0 22px}#homeStart:not([hidden])~#homeInstall{display:none}
+#homeStart .stHead{display:flex;justify-content:space-between;align-items:center;gap:12px}#homeStart h3{margin:0;font-size:16px}
+#homeStart ol{list-style:none;margin:8px 0 0;padding:0}#homeStart li{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+#homeStart .stN{flex:none;width:24px;text-align:center;font-weight:700}#homeStart li.done{opacity:.6}#homeStart li p{margin:3px 0 9px}#homeStart li a{margin-left:10px}#homeStart li p+a{margin-left:0}#homeStart .stEnd{margin:0}

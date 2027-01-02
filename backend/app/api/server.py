@@ -59,6 +59,7 @@ from app.api.community import Club, ClubError
 from app.api.diary import Diary, DiaryError
 from app.api.oauth import PROVIDERS, OAuth, OAuthError
 from app.api.sms import PhoneVerify, SmsError
+from app.api.quiz import QuizScores
 from app.api.source import DIRECT, Sources
 from app.api import auth as auth_mod
 from app.api import landing, pages
@@ -247,6 +248,11 @@ class CommentIn(BaseModel):
     story: str
     text: str
     nick: str = ""
+
+
+class QuizIn(BaseModel):
+    score: int = Field(ge=0, le=10)
+    count: bool = True
 
 
 class ReportIn(BaseModel):
@@ -486,6 +492,8 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         src_cfg, events_db, {*site_cfg.home_hosts, host_of({"host": site_cfg.app_url.split("://")[-1]})})
     app.state.sources = sources
     src_cookie = auth.cfg.cookie_name + "_src"
+    quiz_cfg = agent.live.server.quiz
+    quiz_scores = QuizScores(quiz_cfg, events_db) if quiz_cfg.enabled else None
     club_cfg = agent.live.server.club
     club = None if accounts is None or not club_cfg.enabled else Club(events_db, club_cfg)      # 회원 계정이 있을 때만
     app.state.club = club
@@ -1229,6 +1237,20 @@ def create_app(agent, start_agent: bool = True, auth: Auth | None = None,
         return await _mark_source(HTMLResponse(landing.guide_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)),
                                                                   ai_model=agent.live.advice.model, note_chars=acfg.note_chars, nav=_club_nav()),
                                                headers={"Cache-Control": "no-cache"}), request, user is not None)
+
+    @app.get("/quiz", include_in_schema=False)
+    async def quiz(request: Request) -> Response:
+        if quiz_scores is None:
+            return RedirectResponse("/learn", status_code=303)
+        user = auth.user(request.cookies.get(auth.cfg.cookie_name)) if auth.enabled and auth.accounts is not None else None
+        return await _mark_source(HTMLResponse(landing.quiz_page(company, bill_cfg, logged_in=user is not None, app=auth.app_prefix(host_of(request.headers)), nav=_club_nav()),
+                                               headers={"Cache-Control": "no-cache"}), request, user is not None)
+
+    @app.post("/api/quiz", include_in_schema=False)
+    async def quiz_score(body: QuizIn, request: Request) -> dict:
+        if quiz_scores is None:
+            raise HTTPException(404, "퀴즈가 꺼져 있습니다")
+        return await asyncio.to_thread(quiz_scores.add, body.score, _ip(request), body.count)
 
     @app.get("/learn/{sid}", include_in_schema=False)
     async def learn_one(sid: str, request: Request) -> Response:

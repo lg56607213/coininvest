@@ -235,6 +235,21 @@ class SourceCfg(BaseModel):
     known: dict[str, SourceSite] = {}
 
 
+class QuizCfg(BaseModel):
+    """차트 퀴즈(/quiz). 문제 파일은 app.jobs.quiz_build 가 이 값으로 만든다."""
+    enabled: bool = True
+    horizon_days: int = Field(default=7, ge=1)
+    show_bars: int = Field(default=60, ge=30)
+    warm_bars: int = Field(default=40, ge=20)
+    min_move_pct: float = Field(default=3, ge=0)
+    quiet_days: int = Field(default=20, ge=1)
+    swing_pct: float = Field(default=8, gt=0)
+    seed: int = 1
+    coins: list[str] = []
+    compare_min: int = Field(default=100, ge=1)
+    per_ip_day: int = Field(default=5, ge=1)
+
+
 class ServerCfg(BaseModel):
     host: str
     port: int
@@ -247,6 +262,7 @@ class ServerCfg(BaseModel):
     club: ClubCfg = ClubCfg()
     diary: DiaryCfg = DiaryCfg()
     source: SourceCfg = SourceCfg()
+    quiz: QuizCfg = QuizCfg()
 
 
 class BaselineCfg(BaseModel):

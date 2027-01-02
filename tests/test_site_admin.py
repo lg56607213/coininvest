@@ -252,9 +252,11 @@ def test_expiry_notice_goes_once_per_period(cfg, tmp_path):
     uid = user.get("/api/me").json()["user"]["id"]
     v = user.get("/api/billing").json()["billing"]
     assert v["soon_ms"] == int(b.expiry_push_days * DAY)
-    assert bill.expiring() == []                                                           # 무료 3일 회원에게 가입 직후에는 보내지 않는다
+    assert bill.expiring() == [] and bill.expiring(force=True) == []                       # 무료 회원에게 가입 직후에는 보내지 않는다
+    clock.t += int((b.trial_days - b.expiring_days) * DAY) + 1
+    assert bill.expiring() == []
     assert [a["user_id"] for a in bill.expiring(force=True)] == [uid]                       # 관리자 화면의 '곧 끝나는 회원'(3일 안)에는 있다
-    clock.t += int((b.trial_days - b.expiry_push_days) * DAY) + 1
+    clock.t += int((b.expiring_days - b.expiry_push_days) * DAY)
     assert [a["user_id"] for a in bill.expiring()] == [uid]
     d = admin.post("/api/admin/billing/expiry-notify").json()                              # 휴대폰 알림을 켠 기기가 없어도 '보냄'으로 적는다
     assert d["notified"] == {"targets": 1, "sent": 0}
